@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted — Phase 4 implementation (media library, playback history, resume and favorites).
+Accepted — Phase 4 / 4.1 implementation (media library, playback history, resume,
+favorites, incremental rescan, prune, and folder picker).
 
 ## Context
 
@@ -41,8 +42,9 @@ must not touch SQLite directly and that scanning must not block the UI thread.
    alone never decides inclusion) and resolves covers in that worker. Results
    are upserted by `source_path`; the application polls a channel and the UI
    progress pump keeps running while a scan is in flight. Entry points:
-   Library page buttons "Scan Music Folder" (platform Music folder) and
-   "Scan Demo" (bundled demo folder).
+   Library page buttons "Scan Music Folder" (platform Music folder),
+   "Scan Demo" (bundled demo folder), and "Choose Folder" (system directory
+   picker → `LibraryScanScope::Folder`).
 6. **History and resume**: progress is saved on pause, stop, media switch and
    `AppState` drop. On load, a saved position is auto-applied only when it is
    greater than 5 seconds and (when duration is known) at least 5 seconds away
@@ -70,12 +72,19 @@ must not touch SQLite directly and that scanning must not block the UI thread.
   should move to a database worker in a later increment.
 - `lofty` covers common audio containers; FFmpeg-based probing and video-frame
   covers are still pending.
-- Rescanning upserts new/updated files but does not prune rows whose files
-  were deleted; a folder picker for arbitrary imports is still future work.
+- Phase 4.1 stores `file_size_bytes` / `mtime_ms` on `media_items` so rescans
+  skip unchanged files, prune rows missing under the scanned root, and expose
+  a Library “Choose Folder” picker (`LibraryScanScope::Folder`). Prune runs only
+  when `ScanReport.inventory_complete` is true; incomplete walks (unreadable
+  subtrees) skip prune and surface that in the library status message.
+- Library path keys are normalized (`\` → `/`, Windows ASCII-lowercase) so
+  fingerprints and prune stay stable across picker/shell path variants. Drive
+  roots are rejected; Choose Folder is blocked while a scan is already running.
 
 ## Related
 
 - [ARCHITECTURE.md](../ARCHITECTURE.md)
 - [MAIN.md](../MAIN.md) — Phase 4
 - [MEDIA_ENGINE.md](../MEDIA_ENGINE.md)
-- Migration: [0001_phase4_media_library.sql](../../migrations/0001_phase4_media_library.sql)
+- Migrations: [0001_phase4_media_library.sql](../../migrations/0001_phase4_media_library.sql),
+  [0002_media_item_fingerprints.sql](../../migrations/0002_media_item_fingerprints.sql)

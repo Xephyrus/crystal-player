@@ -3,8 +3,12 @@
 use crate::database::{
     default_database_path, open_connection, open_in_memory_connection, storage_error,
 };
+use crate::filesystem::{
+    is_under_library_root, normalize_library_path, normalize_library_path_str,
+};
 use crystal_player_domain::{
-    LibraryError, LibraryMedia, MediaLibrary, PlaybackHistoryEntry, PlaybackProgress, ScannedMedia,
+    LibraryError, LibraryMedia, MediaFingerprint, MediaLibrary, PlaybackHistoryEntry,
+    PlaybackProgress, ScannedMedia,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::{Path, PathBuf};
@@ -12,6 +16,13 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const HISTORY_LIMIT: i64 = 100;
+
+/// SQLite expression that mirrors [`normalize_library_path_str`] closely enough
+/// for a prefix prefilter. Windows lowercases; Unix preserves case.
+#[cfg(windows)]
+const PATH_KEY_SQL: &str = "replace(lower(source_path), '\\', '/')";
+#[cfg(not(windows))]
+const PATH_KEY_SQL: &str = "replace(source_path, '\\', '/')";
 
 /// SQLite implementation of the [`MediaLibrary`] persistence port.
 #[derive(Debug)]
@@ -165,13 +176,15 @@ impl MediaLibrary for SqliteMediaLibrary {
                 .prepare(
                     "INSERT INTO media_items \
                      (source_path, title, artist, album, duration_ms, thumbnail_path, \
-                      added_at_ms, updated_at_ms) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7) \
+                      added_at_ms, updated_at_ms, file_size_bytes, mtime_ms) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8, ?9) \
                      ON CONFLICT(source_path) DO UPDATE SET \
                       title = excluded.title, artist = excluded.artist, \
                       album = excluded.album, duration_ms = excluded.duration_ms, \
                       thumbnail_path = excluded.thumbnail_path, \
-                      updated_at_ms = excluded.updated_at_ms",
+                      updated_at_ms = excluded.updated_at_ms, \
+                      file_size_bytes = excluded.file_size_bytes, \
+                      mtime_ms = excluded.mtime_ms",
                 )
                 .map_err(storage_error)?;
             for item in items {
@@ -184,6 +197,8 @@ impl MediaLibrary for SqliteMediaLibrary {
                         duration_to_ms(item.duration),
                         item.thumbnail.as_deref().map(path_to_db_string),
                         now,
+                        item.file_size_bytes.map(|size| size as i64),
+                        item.mtime_ms,
                     ])
                     .map_err(storage_error)?;
                 written += 1;
@@ -191,6 +206,80 @@ impl MediaLibrary for SqliteMediaLibrary {
         }
         transaction.commit().map_err(storage_error)?;
         Ok(written)
+    }
+
+    fn list_fingerprints_under(&self, root: &Path) -> Result<Vec<MediaFingerprint>, LibraryError> {
+        let connection = self.lock()?;
+        let root_prefix = path_to_db_string(root);
+        let mut statement = connection
+            .prepare(&format!(
+                "SELECT source_path, file_size_bytes, mtime_ms FROM media_items \
+                 WHERE {PATH_KEY_SQL} = ?1 OR {PATH_KEY_SQL} LIKE ?1 || '/%'"
+            ))
+            .map_err(storage_error)?;
+        let rows = statement
+            .query_map(params![root_prefix], |row| {
+                let source_path: String = row.get(0)?;
+                let size: Option<i64> = row.get(1)?;
+                let mtime_ms: Option<i64> = row.get(2)?;
+                Ok((source_path, size, mtime_ms))
+            })
+            .map_err(storage_error)?;
+        let mut fingerprints = Vec::new();
+        for row in rows {
+            let (source_path, size, mtime_ms) = row.map_err(storage_error)?;
+            // Defend against SQL `LIKE` edge cases (e.g. roots that share a prefix).
+            if !is_under_library_root(&source_path, &root_prefix) {
+                continue;
+            }
+            fingerprints.push(MediaFingerprint {
+                source_path: PathBuf::from(normalize_library_path_str(&source_path)),
+                file_size_bytes: size.filter(|value| *value >= 0).map(|value| value as u64),
+                mtime_ms,
+            });
+        }
+        Ok(fingerprints)
+    }
+
+    fn prune_missing_under(
+        &self,
+        root: &Path,
+        present_paths: &[PathBuf],
+    ) -> Result<usize, LibraryError> {
+        let connection = self.lock()?;
+        let root_prefix = path_to_db_string(root);
+        let present: std::collections::HashSet<String> = present_paths
+            .iter()
+            .map(|path| path_to_db_string(path))
+            .collect();
+        let mut statement = connection
+            .prepare(&format!(
+                "SELECT id, source_path FROM media_items \
+                 WHERE {PATH_KEY_SQL} = ?1 OR {PATH_KEY_SQL} LIKE ?1 || '/%'"
+            ))
+            .map_err(storage_error)?;
+        let rows = statement
+            .query_map(params![root_prefix], |row| {
+                let id: i64 = row.get(0)?;
+                let source_path: String = row.get(1)?;
+                Ok((id, source_path))
+            })
+            .map_err(storage_error)?;
+        let mut stale_ids = Vec::new();
+        for row in rows {
+            let (id, source_path) = row.map_err(storage_error)?;
+            let normalized = normalize_library_path_str(&source_path);
+            if is_under_library_root(&normalized, &root_prefix) && !present.contains(&normalized) {
+                stale_ids.push(id);
+            }
+        }
+        let mut deleted = 0usize;
+        for id in stale_ids {
+            deleted += connection
+                .execute("DELETE FROM media_items WHERE id = ?1", params![id])
+                .map_err(storage_error)?;
+        }
+        Ok(deleted)
     }
 
     fn record_progress(&self, progress: &PlaybackProgress) -> Result<(), LibraryError> {
@@ -257,7 +346,7 @@ fn row_to_history_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<PlaybackHis
 }
 
 fn path_to_db_string(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
+    normalize_library_path(path)
 }
 
 fn duration_to_ms(duration: Option<Duration>) -> Option<i64> {
@@ -281,6 +370,16 @@ mod tests {
     use super::*;
 
     fn scanned(path: &str, title: &str, seconds: u64) -> ScannedMedia {
+        scanned_with_fingerprint(path, title, seconds, Some(1_024), Some(1_700_000_000_000))
+    }
+
+    fn scanned_with_fingerprint(
+        path: &str,
+        title: &str,
+        seconds: u64,
+        file_size_bytes: Option<u64>,
+        mtime_ms: Option<i64>,
+    ) -> ScannedMedia {
         ScannedMedia {
             source_path: PathBuf::from(path),
             title: title.into(),
@@ -288,6 +387,8 @@ mod tests {
             album: Some("Album".into()),
             duration: Some(Duration::from_secs(seconds)),
             thumbnail: None,
+            file_size_bytes,
+            mtime_ms,
         }
     }
 
@@ -432,6 +533,106 @@ mod tests {
 
         // Favoriting an unknown row is rejected by the foreign key.
         assert!(library.set_favorite(999_999, true).is_err());
+    }
+
+    #[test]
+    fn should_store_fingerprints_and_list_them_under_root() {
+        let library = SqliteMediaLibrary::open_in_memory().expect("in-memory library");
+        library
+            .upsert_scanned_media(&[
+                scanned_with_fingerprint(
+                    "F:/music/album/a.wav",
+                    "Alpha",
+                    12,
+                    Some(2_048),
+                    Some(1_700_000_000_100),
+                ),
+                scanned_with_fingerprint(
+                    "F:/other/b.wav",
+                    "Beta",
+                    20,
+                    Some(4_096),
+                    Some(1_700_000_000_200),
+                ),
+            ])
+            .expect("seed");
+
+        let under_music = library
+            .list_fingerprints_under(Path::new(r"F:\Music"))
+            .expect("list under music");
+        assert_eq!(under_music.len(), 1);
+        assert_eq!(
+            under_music[0].source_path,
+            PathBuf::from(normalize_library_path(Path::new("F:/music/album/a.wav")))
+        );
+        assert_eq!(under_music[0].file_size_bytes, Some(2_048));
+        assert_eq!(under_music[0].mtime_ms, Some(1_700_000_000_100));
+
+        let under_other = library
+            .list_fingerprints_under(Path::new("F:/other"))
+            .expect("list under other");
+        assert_eq!(under_other.len(), 1);
+        assert_eq!(
+            under_other[0].source_path,
+            PathBuf::from(normalize_library_path(Path::new("F:/other/b.wav")))
+        );
+    }
+
+    #[test]
+    fn should_find_and_prune_with_mixed_path_separators() {
+        let library = SqliteMediaLibrary::open_in_memory().expect("in-memory library");
+        library
+            .upsert_scanned_media(&[scanned("F:/music/keep.wav", "Keep", 10)])
+            .expect("seed");
+        let found = library
+            .find_media_by_path(Path::new(r"F:\Music\keep.wav"))
+            .expect("lookup")
+            .expect("row exists across separator/case variants");
+        assert_eq!(found.title, "Keep");
+
+        let pruned = library
+            .prune_missing_under(
+                Path::new(r"F:\Music"),
+                &[PathBuf::from(r"F:\Music\keep.wav")],
+            )
+            .expect("prune with mixed separators");
+        assert_eq!(pruned, 0);
+        assert_eq!(library.list_library().expect("list").len(), 1);
+    }
+
+    #[test]
+    fn should_prune_missing_paths_only_under_scanned_root() {
+        let library = SqliteMediaLibrary::open_in_memory().expect("in-memory library");
+        library
+            .upsert_scanned_media(&[
+                scanned("F:/music/keep.wav", "Keep", 10),
+                scanned("F:/music/gone.wav", "Gone", 11),
+                scanned("F:/other/stay.wav", "Stay", 12),
+            ])
+            .expect("seed");
+        let gone_id = library
+            .find_media_by_path(Path::new("F:/music/gone.wav"))
+            .expect("find gone")
+            .expect("gone exists")
+            .id;
+        library
+            .set_favorite(gone_id, true)
+            .expect("favorite gone so cascade can be checked");
+
+        let pruned = library
+            .prune_missing_under(Path::new("F:/music"), &[PathBuf::from("F:/music/keep.wav")])
+            .expect("prune");
+        assert_eq!(pruned, 1);
+
+        let items = library.list_library().expect("list after prune");
+        let titles: Vec<_> = items.iter().map(|item| item.title.as_str()).collect();
+        assert_eq!(titles, vec!["Keep", "Stay"]);
+        assert!(
+            library
+                .list_favorites()
+                .expect("favorites after cascade")
+                .is_empty()
+        );
     }
 
     #[test]

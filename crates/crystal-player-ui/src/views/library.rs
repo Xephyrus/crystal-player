@@ -13,6 +13,7 @@ pub fn library_view(
     snapshot: &PlaybackSnapshot,
     on_scan_music: ClickHandler,
     on_scan_demo: ClickHandler,
+    on_choose_folder: ClickHandler,
     on_play_library: IdClickHandler,
     on_toggle_favorite: IdClickHandler,
 ) -> impl IntoElement {
@@ -23,7 +24,7 @@ pub fn library_view(
     let status: SharedString = snapshot
         .library_message
         .clone()
-        .unwrap_or_else(|| "Scan your Music folder or the demo folder to build the library.".into())
+        .unwrap_or_else(|| "Scan Music, Demo, or choose any folder to build the library.".into())
         .into();
     let status_color = if scanning {
         theme.accent()
@@ -55,7 +56,9 @@ pub fn library_view(
                 div()
                     .text_size(font_size(FONT_CAPTION))
                     .text_color(theme.text_muted())
-                    .child("Use Scan Music Folder or Scan Demo to import local audio."),
+                    .child(
+                        "Use Scan Music Folder, Scan Demo, or Choose Folder to import local audio.",
+                    ),
             )
             .into_any_element()
     } else {
@@ -102,6 +105,13 @@ pub fn library_view(
                             !scanning,
                             theme,
                             on_scan_demo,
+                        ))
+                        .child(scan_button(
+                            "library-choose-folder",
+                            "Choose Folder",
+                            !scanning,
+                            theme,
+                            on_choose_folder,
                         )),
                 ),
         )

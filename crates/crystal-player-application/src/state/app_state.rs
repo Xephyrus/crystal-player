@@ -6,11 +6,14 @@ use crystal_player_domain::{
     PlaybackProgress, PlaybackQueue, PlaybackState, QueueError,
 };
 use crystal_player_engine::{EngineError, MediaEngine, create_default_engine};
+use crystal_player_infrastructure::absolute_library_path;
+use crystal_player_infrastructure::is_filesystem_root;
+use crystal_player_infrastructure::normalize_library_path;
 use crystal_player_infrastructure::platform::default_music_dir;
 use crystal_player_infrastructure::repositories::SqliteMediaLibrary;
 use crystal_player_infrastructure::resolve_cover_path;
 use crystal_player_infrastructure::scanner::scan_media_folder;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -174,6 +177,11 @@ impl AppState {
         self.navigation.navigate_to(section);
     }
 
+    /// Sets the library status message shown on Library / History pages.
+    pub fn set_library_message(&mut self, message: impl Into<String>) {
+        self.library_message = Some(message.into());
+    }
+
     /// Returns the active navigation section.
     pub fn current_section(&self) -> NavigationSection {
         self.navigation.current()
@@ -225,6 +233,9 @@ impl AppState {
             }
             Err(error) => {
                 self.status_message = Some(error.to_string());
+                if matches!(error, PlaybackCommandError::Library(_)) {
+                    self.library_message = Some(error.to_string());
+                }
                 Err(error)
             }
         }
@@ -528,6 +539,12 @@ impl AppState {
         }
         let library = self.require_library()?;
         let root = self.resolve_scan_root(scope)?;
+        if is_filesystem_root(&root) {
+            return Err(LibraryError::Unavailable(
+                "refusing to scan a drive root; choose a specific folder instead".into(),
+            )
+            .into());
+        }
         if !root.is_dir() {
             return Err(LibraryError::Unavailable(format!(
                 "scan folder not found: {}",
@@ -541,24 +558,49 @@ impl AppState {
         std::thread::Builder::new()
             .name("crystal-library-scan".into())
             .spawn(move || {
-                let report = scan_media_folder(&thread_root);
-                let outcome = library
-                    .upsert_scanned_media(&report.items)
-                    .and_then(|imported| {
-                        let library_rows = library.list_library()?;
-                        let details = if report.errors.is_empty() {
-                            String::new()
-                        } else {
-                            format!(", {} error(s)", report.errors.len())
-                        };
-                        Ok(ScanCompletion {
-                            library: library_rows,
-                            message: format!(
-                                "Scanned {} file(s): imported/updated {}, skipped {}{}",
-                                report.scanned_files, imported, report.skipped_files, details
-                            ),
+                let outcome = (|| {
+                    let fingerprints: HashMap<String, (u64, i64)> = library
+                        .list_fingerprints_under(&thread_root)?
+                        .into_iter()
+                        .filter_map(|fingerprint| {
+                            Some((
+                                normalize_library_path(&fingerprint.source_path),
+                                (fingerprint.file_size_bytes?, fingerprint.mtime_ms?),
+                            ))
                         })
-                    });
+                        .collect();
+                    let report = scan_media_folder(&thread_root, &fingerprints);
+                    let imported = library.upsert_scanned_media(&report.items)?;
+                    let pruned = resolve_prune_count(report.inventory_complete, || {
+                        library.prune_missing_under(&thread_root, &report.seen_paths)
+                    })?;
+                    let library_rows = library.list_library()?;
+                    let mut details = Vec::new();
+                    if !report.errors.is_empty() {
+                        details.push(format!("{} error(s)", report.errors.len()));
+                    }
+                    if !report.inventory_complete {
+                        details.push("prune skipped (incomplete folder walk)".into());
+                    }
+                    let details = if details.is_empty() {
+                        String::new()
+                    } else {
+                        format!(", {}", details.join(", "))
+                    };
+                    Ok(ScanCompletion {
+                        library: library_rows,
+                        message: format!(
+                            "Scanned {} file(s): imported/updated {}, unchanged {}, \
+                             skipped {}, pruned {}{}",
+                            report.scanned_files,
+                            imported,
+                            report.unchanged_files,
+                            report.skipped_files,
+                            pruned,
+                            details
+                        ),
+                    })
+                })();
                 let _ = sender.send(outcome);
             })
             .map_err(|error| {
@@ -581,7 +623,7 @@ impl AppState {
                 .ok_or_else(|| {
                     LibraryError::Unavailable("demo media folder was not found".into()).into()
                 }),
-            LibraryScanScope::Folder(path) => Ok(path),
+            LibraryScanScope::Folder(path) => Ok(absolute_library_path(&path)),
         }
     }
 
@@ -773,6 +815,14 @@ fn should_resume(position: Duration, duration: Option<Duration>) -> bool {
     const END_MARGIN: Duration = Duration::from_secs(5);
     position > MIN_RESUME_POSITION
         && duration.is_none_or(|duration| position.saturating_add(END_MARGIN) < duration)
+}
+
+/// Runs prune only when the folder walk finished without gaps.
+fn resolve_prune_count(
+    inventory_complete: bool,
+    prune: impl FnOnce() -> Result<usize, LibraryError>,
+) -> Result<usize, LibraryError> {
+    if inventory_complete { prune() } else { Ok(0) }
 }
 
 fn media_item_with_cover(path: impl AsRef<Path>) -> MediaItem {
@@ -1282,12 +1332,100 @@ mod tests {
         assert!(matches!(error, PlaybackCommandError::Library(_)));
     }
 
+    #[test]
+    fn should_refuse_filesystem_root_scans() {
+        let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
+        let mut state = AppState::with_engine_and_library(Box::new(MockEngine::new()), library);
+        #[cfg(windows)]
+        let root = PathBuf::from(r"C:\");
+        #[cfg(not(windows))]
+        let root = PathBuf::from("/");
+        let error = state
+            .dispatch_playback(PlaybackCommand::ScanLibrary(LibraryScanScope::Folder(root)))
+            .expect_err("drive root must be rejected");
+        assert!(matches!(error, PlaybackCommandError::Library(_)));
+        assert!(
+            state
+                .playback_snapshot()
+                .library_message
+                .as_deref()
+                .is_some_and(|message| message.contains("drive root")),
+            "expected library_message for rejected root"
+        );
+    }
+
     fn temp_test_dir(label: &str) -> PathBuf {
         let dir =
             std::env::temp_dir().join(format!("crystal-player-app-{label}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("create temp test dir");
         dir
+    }
+
+    fn wait_for_scan(state: &mut AppState) -> PlaybackSnapshot {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let snapshot = state.playback_snapshot();
+            if !snapshot.is_scanning {
+                return snapshot;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "scan did not complete in time: {snapshot:?}"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn should_skip_prune_when_inventory_is_incomplete() {
+        let mut prune_called = false;
+        let skipped = resolve_prune_count(false, || {
+            prune_called = true;
+            Ok(99)
+        })
+        .expect("incomplete inventory should not error");
+        assert_eq!(skipped, 0);
+        assert!(!prune_called);
+
+        let pruned = resolve_prune_count(true, || Ok(2)).expect("complete inventory");
+        assert_eq!(pruned, 2);
+
+        // Incomplete walk must not delete rows that were simply not enumerated.
+        let library = SqliteMediaLibrary::open_in_memory().expect("in-memory library");
+        library
+            .upsert_scanned_media(&[
+                ScannedMedia {
+                    source_path: PathBuf::from("F:/music/visible.wav"),
+                    title: "Visible".into(),
+                    artist: None,
+                    album: None,
+                    duration: Some(Duration::from_secs(10)),
+                    thumbnail: None,
+                    file_size_bytes: Some(100),
+                    mtime_ms: Some(1),
+                },
+                ScannedMedia {
+                    source_path: PathBuf::from("F:/music/hidden.wav"),
+                    title: "Hidden".into(),
+                    artist: None,
+                    album: None,
+                    duration: Some(Duration::from_secs(10)),
+                    thumbnail: None,
+                    file_size_bytes: Some(100),
+                    mtime_ms: Some(1),
+                },
+            ])
+            .expect("seed");
+        let guarded = resolve_prune_count(false, || {
+            library.prune_missing_under(
+                Path::new("F:/music"),
+                &[PathBuf::from("F:/music/visible.wav")],
+            )
+        })
+        .expect("guarded prune");
+        assert_eq!(guarded, 0);
+        assert_eq!(library.list_library().expect("list").len(), 2);
     }
 
     #[test]
@@ -1311,25 +1449,54 @@ mod tests {
             .expect("start scan");
         assert!(state.playback_snapshot().is_scanning);
 
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let snapshot = loop {
-            let snapshot = state.playback_snapshot();
-            if !snapshot.is_scanning {
-                break snapshot;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "scan did not complete in time: {snapshot:?}"
-            );
-            thread::sleep(Duration::from_millis(10));
-        };
+        let snapshot = wait_for_scan(&mut state);
         assert_eq!(snapshot.library.len(), 1, "{snapshot:?}");
         assert_eq!(snapshot.library[0].title, "Scan Song");
         assert_eq!(snapshot.library[0].subtitle, "Local audio");
-        assert!(snapshot
-            .library_message
-            .as_deref()
-            .is_some_and(|message| message.starts_with("Scanned 1 file(s): imported/updated 1")));
+        assert!(
+            snapshot.library_message.as_deref().is_some_and(|message| {
+                message.starts_with(
+                    "Scanned 1 file(s): imported/updated 1, unchanged 0, skipped 0, pruned 0",
+                )
+            }),
+            "unexpected scan message: {:?}",
+            snapshot.library_message
+        );
+
+        // Rescan without changes: skip probe via fingerprints, prune nothing.
+        state
+            .execute_playback(PlaybackCommand::ScanLibrary(LibraryScanScope::Folder(
+                dir.clone(),
+            )))
+            .expect("start rescan");
+        let rescan = wait_for_scan(&mut state);
+        assert_eq!(rescan.library.len(), 1);
+        assert!(
+            rescan.library_message.as_deref().is_some_and(|message| {
+                message.contains("imported/updated 0")
+                    && message.contains("unchanged 1")
+                    && message.contains("pruned 0")
+            }),
+            "unexpected rescan message: {:?}",
+            rescan.library_message
+        );
+
+        // Delete the on-disk file and rescan: prune the stale library row.
+        fs::remove_file(album.join("Scan Song.wav")).expect("delete scanned file");
+        state
+            .execute_playback(PlaybackCommand::ScanLibrary(LibraryScanScope::Folder(
+                dir.clone(),
+            )))
+            .expect("start prune scan");
+        let pruned = wait_for_scan(&mut state);
+        assert!(pruned.library.is_empty(), "{pruned:?}");
+        assert!(
+            pruned.library_message.as_deref().is_some_and(|message| {
+                message.contains("imported/updated 0") && message.contains("pruned 1")
+            }),
+            "unexpected prune message: {:?}",
+            pruned.library_message
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1345,6 +1512,8 @@ mod tests {
                 album: Some("Album".into()),
                 duration: Some(Duration::from_secs(180)),
                 thumbnail: None,
+                file_size_bytes: None,
+                mtime_ms: None,
             }])
             .expect("seed library");
 
@@ -1426,6 +1595,8 @@ mod tests {
                 album: None,
                 duration: Some(Duration::from_secs(30)),
                 thumbnail: None,
+                file_size_bytes: None,
+                mtime_ms: None,
             }])
             .expect("seed library");
         let mut state =

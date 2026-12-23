@@ -54,19 +54,46 @@ pub struct ScannedMedia {
     pub duration: Option<Duration>,
     /// Optional cover path (resolved during scanning).
     pub thumbnail: Option<PathBuf>,
+    /// On-disk file size in bytes (fingerprint for incremental rescans).
+    pub file_size_bytes: Option<u64>,
+    /// On-disk modified time as UTC Unix milliseconds.
+    pub mtime_ms: Option<i64>,
+}
+
+/// Stored on-disk fingerprint used to skip unchanged files during rescans.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MediaFingerprint {
+    /// Source path on disk.
+    pub source_path: PathBuf,
+    /// On-disk file size in bytes, when known.
+    pub file_size_bytes: Option<u64>,
+    /// On-disk modified time as UTC Unix milliseconds, when known.
+    pub mtime_ms: Option<i64>,
 }
 
 /// Result of one folder scan (before or alongside persistence).
+///
+/// `inventory_complete` defaults to `false` so callers must not prune until the
+/// scanner confirms the folder walk finished without gaps.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ScanReport {
     /// Number of audio-extension files attempted.
     pub scanned_files: usize,
     /// Number of files that could not be probed.
     pub skipped_files: usize,
-    /// Probed media items.
+    /// Files skipped because size/mtime matched an existing library fingerprint.
+    pub unchanged_files: usize,
+    /// Every audio-extension path found under the scan root (for prune).
+    pub seen_paths: Vec<PathBuf>,
+    /// Probed media items that need upsert (new or changed).
     pub items: Vec<ScannedMedia>,
     /// Human-readable errors, limited by the scanner.
     pub errors: Vec<String>,
+    /// Whether directory enumeration finished without gaps.
+    ///
+    /// When `false`, callers must not prune: `seen_paths` may omit files that
+    /// still exist under unreadable subtrees. Defaults to `false`.
+    pub inventory_complete: bool,
 }
 
 /// Last known playback position for a local media file.
@@ -134,6 +161,19 @@ pub trait MediaLibrary: Send + Sync {
     fn set_favorite(&self, media_id: i64, is_favorite: bool) -> Result<(), LibraryError>;
     /// Inserts or refreshes scanned media rows and returns how many items were written.
     fn upsert_scanned_media(&self, items: &[ScannedMedia]) -> Result<usize, LibraryError>;
+    /// Lists stored file fingerprints for media rows under `root` (inclusive prefix).
+    ///
+    /// Missing fingerprint columns are returned as `None` so the scanner re-probes
+    /// those rows.
+    fn list_fingerprints_under(&self, root: &Path) -> Result<Vec<MediaFingerprint>, LibraryError>;
+    /// Deletes media rows under `root` whose paths are not in `present_paths`.
+    ///
+    /// Returns how many rows were removed. Favorite rows cascade via FK.
+    fn prune_missing_under(
+        &self,
+        root: &Path,
+        present_paths: &[PathBuf],
+    ) -> Result<usize, LibraryError>;
     /// Records (or updates) the last known playback progress for a source path.
     fn record_progress(&self, progress: &PlaybackProgress) -> Result<(), LibraryError>;
     /// Returns the saved position for a source path, if any.

@@ -7,7 +7,7 @@ use crate::views::{ContentHandlers, render_section};
 use crystal_player_application::{AppState, LibraryScanScope, NavigationSection, PlaybackCommand};
 use gpui::{
     Bounds, ClickEvent, Context, FocusHandle, Focusable, IntoElement, KeyBinding, MouseDownEvent,
-    Pixels, Render, Task, Window, div, prelude::*,
+    PathPromptOptions, Pixels, Render, SharedString, Task, Window, div, prelude::*,
 };
 use std::rc::Rc;
 use std::time::Duration;
@@ -24,6 +24,7 @@ pub struct AppShell {
     focus_handle: FocusHandle,
     progress_pump_active: bool,
     _progress_task: Task<()>,
+    _folder_pick_task: Task<()>,
     progress_bounds: Option<Bounds<Pixels>>,
     volume_bounds: Option<Bounds<Pixels>>,
 }
@@ -36,6 +37,7 @@ impl AppShell {
             focus_handle: cx.focus_handle(),
             progress_pump_active: false,
             _progress_task: Task::ready(()),
+            _folder_pick_task: Task::ready(()),
             progress_bounds: None,
             volume_bounds: None,
         }
@@ -309,6 +311,66 @@ impl Render for AppShell {
                                                     ),
                                                     cx,
                                                 );
+                                            });
+                                        },
+                                    )
+                                },
+                                on_choose_folder: {
+                                    let weak = weak.clone();
+                                    Rc::new(
+                                        move |_event: &ClickEvent,
+                                              _window: &mut Window,
+                                              app: &mut gpui::App| {
+                                            let _ = weak.update(app, |this, cx| {
+                                                if this.state.playback_snapshot().is_scanning {
+                                                    this.state.set_library_message(
+                                                        "A library scan is already running.",
+                                                    );
+                                                    cx.notify();
+                                                    return;
+                                                }
+                                                let receiver = cx.prompt_for_paths(
+                                                    PathPromptOptions {
+                                                        files: false,
+                                                        directories: true,
+                                                        multiple: false,
+                                                        prompt: Some(SharedString::from(
+                                                            "Choose a folder to scan",
+                                                        )),
+                                                    },
+                                                );
+                                                this._folder_pick_task =
+                                                    cx.spawn(async move |this, cx| {
+                                                        let outcome = receiver.await;
+                                                        let _ = this.update(cx, |this, cx| {
+                                                            match outcome {
+                                                                Ok(Ok(Some(paths))) => {
+                                                                    if let Some(path) =
+                                                                        paths.into_iter().next()
+                                                                    {
+                                                                        this.dispatch(
+                                                                            PlaybackCommand::ScanLibrary(
+                                                                                LibraryScanScope::Folder(
+                                                                                    path,
+                                                                                ),
+                                                                            ),
+                                                                            cx,
+                                                                        );
+                                                                    }
+                                                                }
+                                                                Ok(Ok(None)) => {}
+                                                                Ok(Err(error)) => {
+                                                                    this.state.set_library_message(
+                                                                        format!(
+                                                                            "Folder picker failed: {error}"
+                                                                        ),
+                                                                    );
+                                                                    cx.notify();
+                                                                }
+                                                                Err(_canceled) => {}
+                                                            }
+                                                        });
+                                                    });
                                             });
                                         },
                                     )

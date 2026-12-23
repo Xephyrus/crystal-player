@@ -57,12 +57,12 @@ GPUI View
 ## Media library, history and resume (Phase 4)
 
 - `SqliteMediaLibrary` owns a mutex-guarded `rusqlite` connection. Schema migrations live in root `migrations/` and are embedded with `include_str!`; `PRAGMA user_version` records the applied version.
-- Tables: `media_items` (unique `source_path`, title/artist/album, duration, cover path, UTC-ms timestamps), `playback_history_entries` (unique `source_path`, title, position/duration ms, last-played UTC ms), and `favorite_media` (`media_id` FK with cascade delete + `added_at_ms`). One history row per source path; history rows remain even if a library row is removed.
-- Scanning: `PlaybackCommand::ScanLibrary(scope)` starts a `crystal-library-scan` thread. `scanner::scan_media_folder` recursively filters known audio extensions, then requires a successful `lofty` probe (extension alone never decides inclusion) and resolves covers off the UI thread. The thread upserts rows and sends the new list back over an mpsc channel. `AppState::playback_snapshot()` polls that channel; the UI pump runs while `is_playing() || is_scanning`.
+- Tables: `media_items` (unique normalized `source_path`, title/artist/album, duration, cover path, `file_size_bytes` / `mtime_ms` fingerprints, UTC-ms timestamps), `playback_history_entries` (unique `source_path`, title, position/duration ms, last-played UTC ms), and `favorite_media` (`media_id` FK with cascade delete + `added_at_ms`). One history row per source path; history rows remain even if a library row is removed.
+- Scanning: `PlaybackCommand::ScanLibrary(scope)` (`MusicFolder` / `DemoFolder` / `Folder`) starts a `crystal-library-scan` thread. The thread loads fingerprints under the root, runs `scanner::scan_media_folder` (extension prefilter + lofty probe; matching size/mtime skips re-probe), upserts changed rows, and prunes missing paths under the root only when `inventory_complete`. Results return over mpsc; `AppState::playback_snapshot()` polls that channel; the UI pump runs while `is_playing() || is_scanning`. Drive roots are refused; Choose Folder is blocked while a scan is already running.
 - Resume: `persist_current_progress()` (pause, stop, media switch, `AppState::drop`) writes `PlaybackProgress` for local files. `load_media()` consults `resume_position(path)` and seeks only when the position is older than 5 s and at least 5 s before the end (when duration is known).
 - Favorites: `MediaLibrary::set_favorite` / `list_favorites` back a `ToggleFavorite(id)` command; `AppState` caches favorite ids and `LibraryEntryView.is_favorite` drives the Favorites page filter. Library rows use sibling play and star buttons rather than nested click targets.
 - `AppState` carries `library_cache`, `history_cache`, `favorite_ids`, `library_message`, and the in-flight scan receiver; `PlaybackSnapshot` exposes view-ready `LibraryEntryView` / `HistoryEntryView` rows and `is_scanning`.
-- Known limits: only lofty-supported audio containers are scanned; rescan does not prune deleted files; small DB reads/writes outside scanning still run on the UI thread. See [ADR-003](decisions/ADR-003-LOCAL-LIBRARY-PERSISTENCE.md).
+- Known limits: only lofty-supported audio containers are scanned; small DB reads/writes outside scanning still run on the UI thread. Rescans under a root skip unchanged size/mtime fingerprints and prune missing files under that root, but only when the folder walk reports `inventory_complete` (partial `read_dir` failures skip prune to avoid deleting still-present files). Library paths are normalized (`/` separators; Windows ASCII-lowercase) for fingerprint/prune matching; drive roots are refused. Tag-only edits that preserve size/mtime are not re-probed. See [ADR-003](decisions/ADR-003-LOCAL-LIBRARY-PERSISTENCE.md).
 
 ## State ownership
 
@@ -110,7 +110,7 @@ AppState
   ```
 
   It drives the real `MpvEngine` through `AppState` with a generated 4-second WAV: playback position advance, natural EOF → `Ended`, replay after `Ended`, `Stopped` persistence, and queue auto-advance. Without `CRYSTAL_MPV_SMOKE=1` the test returns immediately.
-- Phase 4 tests use in-memory SQLite: migration idempotency, library/history/favorite repository operations, scanner recursion/probing, background scan flow, metadata overlay and resume after restart. `AppState::new()` opens the per-user database; tests inject an in-memory library so they never touch real app data.
+- Phase 4 / 4.1 tests use in-memory SQLite: migration idempotency (including fingerprint columns), library/history/favorite repository operations, scanner recursion/probing/unchanged skip, incomplete-walk prune guard, path-normalization matching, background scan + rescan/prune flow, drive-root refusal, metadata overlay and resume after restart. `AppState::new()` opens the per-user database; tests inject an in-memory library so they never touch real app data.
 
 ## Related decisions
 

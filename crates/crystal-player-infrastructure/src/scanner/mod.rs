@@ -1,12 +1,15 @@
 //! Recursive local audio library scanning with lofty metadata probing.
 
+use crate::filesystem::normalize_library_path;
 use crate::metadata::resolve_cover_path;
 use crystal_player_domain::{ScanReport, ScannedMedia};
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::probe::Probe;
 use lofty::tag::Accessor;
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 const AUDIO_EXTENSIONS: &[&str] = &[
     "mp3", "flac", "wav", "m4a", "m4b", "mp4", "aac", "ogg", "opus", "wma", "aiff", "aif", "ape",
@@ -18,9 +21,11 @@ const MAX_ERRORS: usize = 10;
 ///
 /// Files are filtered by known audio container extensions as a cheap first
 /// pass and must then probe successfully with `lofty`; extension alone never
-/// decides inclusion. Scanning is synchronous — callers must run it off the UI
-/// thread.
-pub fn scan_media_folder(root: &Path) -> ScanReport {
+/// decides inclusion. When `fingerprints` contains a matching size/mtime for a
+/// candidate path key ([`normalize_library_path`]), probing is skipped and the
+/// file is counted as unchanged. Scanning is synchronous — callers must run it
+/// off the UI thread.
+pub fn scan_media_folder(root: &Path, fingerprints: &HashMap<String, (u64, i64)>) -> ScanReport {
     let mut report = ScanReport::default();
     if !root.is_dir() {
         push_error(
@@ -30,13 +35,31 @@ pub fn scan_media_folder(root: &Path) -> ScanReport {
         return report;
     }
 
+    report.inventory_complete = true;
     let mut candidates = Vec::new();
     collect_audio_candidates(root, &mut candidates, &mut report);
     candidates.sort();
 
     for path in candidates {
         report.scanned_files += 1;
-        match probe_audio_file(&path) {
+        let path_key = normalize_library_path(&path);
+        report.seen_paths.push(PathBuf::from(&path_key));
+
+        let Some((size, mtime_ms)) = read_file_fingerprint(&path) else {
+            report.skipped_files += 1;
+            push_error(
+                &mut report,
+                format!("could not read file metadata: {}", path.display()),
+            );
+            continue;
+        };
+
+        if fingerprints.get(&path_key) == Some(&(size, mtime_ms)) {
+            report.unchanged_files += 1;
+            continue;
+        }
+
+        match probe_audio_file(&path, &path_key, size, mtime_ms) {
             Some(item) => report.items.push(item),
             None => {
                 report.skipped_files += 1;
@@ -54,12 +77,33 @@ fn collect_audio_candidates(dir: &Path, out: &mut Vec<PathBuf>, report: &mut Sca
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) => {
+            report.inventory_complete = false;
             push_error(report, format!("could not read {}: {error}", dir.display()));
             return;
         }
     };
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                report.inventory_complete = false;
+                push_error(
+                    report,
+                    format!("could not read entry in {}: {error}", dir.display()),
+                );
+                continue;
+            }
+        };
         let Ok(file_type) = entry.file_type() else {
+            report.inventory_complete = false;
+            push_error(
+                report,
+                format!(
+                    "could not determine type for {}: {}",
+                    dir.display(),
+                    entry.path().display()
+                ),
+            );
             continue;
         };
         let path = entry.path();
@@ -79,7 +123,23 @@ fn has_audio_extension(path: &Path) -> bool {
         .is_some_and(|extension| AUDIO_EXTENSIONS.contains(&extension.as_str()))
 }
 
-fn probe_audio_file(path: &Path) -> Option<ScannedMedia> {
+fn read_file_fingerprint(path: &Path) -> Option<(u64, i64)> {
+    let metadata = fs::metadata(path).ok()?;
+    let size = metadata.len();
+    let mtime_ms = metadata
+        .modified()
+        .ok()
+        .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
+        .and_then(|duration| i64::try_from(duration.as_millis()).ok())?;
+    Some((size, mtime_ms))
+}
+
+fn probe_audio_file(
+    path: &Path,
+    path_key: &str,
+    file_size_bytes: u64,
+    mtime_ms: i64,
+) -> Option<ScannedMedia> {
     let tagged = Probe::open(path).ok()?.read().ok()?;
     let duration = tagged.properties().duration();
     let duration = (!duration.is_zero()).then_some(duration);
@@ -104,12 +164,14 @@ fn probe_audio_file(path: &Path) -> Option<ScannedMedia> {
         .filter(|album| !album.is_empty());
 
     Some(ScannedMedia {
-        source_path: path.to_path_buf(),
+        source_path: PathBuf::from(path_key),
         title,
         artist,
         album,
         duration,
         thumbnail: resolve_cover_path(path),
+        file_size_bytes: Some(file_size_bytes),
+        mtime_ms: Some(mtime_ms),
     })
 }
 
@@ -143,20 +205,110 @@ mod tests {
         fs::write(nested.join("My Track.wav"), SAMPLE_WAV).expect("write audio fixture");
         fs::write(dir.join("notes.txt"), b"not audio").expect("write non-audio fixture");
 
-        let report = scan_media_folder(&dir);
+        let report = scan_media_folder(&dir, &HashMap::new());
+        assert!(
+            report.errors.is_empty(),
+            "unexpected errors: {:?}",
+            report.errors
+        );
+        assert!(report.inventory_complete);
+        assert_eq!(report.scanned_files, 1);
+        assert_eq!(report.skipped_files, 0);
+        assert_eq!(report.unchanged_files, 0);
+        assert_eq!(report.items.len(), 1);
+        let expected = PathBuf::from(normalize_library_path(&nested.join("My Track.wav")));
+        assert_eq!(report.seen_paths, vec![expected.clone()]);
+        let item = &report.items[0];
+        assert_eq!(item.source_path, expected);
+        assert_eq!(item.title, "My Track");
+        assert!(item.duration.is_some_and(|d| d > Duration::ZERO));
+        assert!(item.file_size_bytes.is_some_and(|size| size > 0));
+        assert!(item.mtime_ms.is_some_and(|mtime| mtime > 0));
+        assert!(item.thumbnail.is_none() || item.thumbnail.as_ref().is_some_and(|p| p.is_file()));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn should_skip_unchanged_files_matching_fingerprints() {
+        let dir = temp_dir("unchanged");
+        fs::create_dir_all(&dir).expect("create fixture dir");
+        let path = dir.join("cached.wav");
+        fs::write(&path, SAMPLE_WAV).expect("write audio fixture");
+        let (size, mtime_ms) = read_file_fingerprint(&path).expect("fingerprint");
+
+        let mut fingerprints = HashMap::new();
+        fingerprints.insert(normalize_library_path(&path), (size, mtime_ms));
+
+        let report = scan_media_folder(&dir, &fingerprints);
         assert!(
             report.errors.is_empty(),
             "unexpected errors: {:?}",
             report.errors
         );
         assert_eq!(report.scanned_files, 1);
-        assert_eq!(report.skipped_files, 0);
+        assert_eq!(report.unchanged_files, 1);
+        assert!(report.items.is_empty());
+        assert_eq!(
+            report.seen_paths,
+            vec![PathBuf::from(normalize_library_path(&path))]
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn should_match_fingerprints_across_separator_case_variants() {
+        let dir = temp_dir("path-key");
+        fs::create_dir_all(&dir).expect("create fixture dir");
+        let path = dir.join("Track.wav");
+        fs::write(&path, SAMPLE_WAV).expect("write audio fixture");
+        let (size, mtime_ms) = read_file_fingerprint(&path).expect("fingerprint");
+
+        // Simulate a DB key that used different separators / casing than the walk.
+        let mut alternate = path.to_string_lossy().replace('/', "\\");
+        #[cfg(windows)]
+        {
+            alternate = alternate.to_ascii_uppercase();
+        }
+        let mut fingerprints = HashMap::new();
+        fingerprints.insert(
+            normalize_library_path_str_for_test(&alternate),
+            (size, mtime_ms),
+        );
+
+        let report = scan_media_folder(&dir, &fingerprints);
+        assert_eq!(report.unchanged_files, 1);
+        assert!(report.items.is_empty());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn normalize_library_path_str_for_test(path: &str) -> String {
+        crate::filesystem::normalize_library_path_str(path)
+    }
+
+    #[test]
+    fn should_reprobe_when_fingerprint_mismatches() {
+        let dir = temp_dir("changed");
+        fs::create_dir_all(&dir).expect("create fixture dir");
+        let path = dir.join("changed.wav");
+        fs::write(&path, SAMPLE_WAV).expect("write audio fixture");
+        let (size, mtime_ms) = read_file_fingerprint(&path).expect("fingerprint");
+
+        let mut fingerprints = HashMap::new();
+        fingerprints.insert(
+            normalize_library_path(&path),
+            (size.saturating_add(1), mtime_ms),
+        );
+
+        let report = scan_media_folder(&dir, &fingerprints);
+        assert_eq!(report.unchanged_files, 0);
         assert_eq!(report.items.len(), 1);
-        let item = &report.items[0];
-        assert_eq!(item.source_path, nested.join("My Track.wav"));
-        assert_eq!(item.title, "My Track");
-        assert!(item.duration.is_some_and(|d| d > Duration::ZERO));
-        assert!(item.thumbnail.is_none() || item.thumbnail.as_ref().is_some_and(|p| p.is_file()));
+        assert_eq!(
+            report.items[0].source_path,
+            PathBuf::from(normalize_library_path(&path))
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -164,10 +316,101 @@ mod tests {
     #[test]
     fn should_report_missing_scan_root() {
         let dir = temp_dir("missing");
-        let report = scan_media_folder(&dir.join("does-not-exist"));
+        let report = scan_media_folder(&dir.join("does-not-exist"), &HashMap::new());
         assert!(report.items.is_empty());
         assert_eq!(report.scanned_files, 0);
+        assert!(!report.inventory_complete);
         assert_eq!(report.errors.len(), 1);
         assert!(report.errors[0].contains("not a directory"));
+    }
+
+    #[test]
+    fn should_mark_inventory_incomplete_when_subdirectory_unreadable() {
+        let dir = temp_dir("unreadable-subdir");
+        let locked = dir.join("locked");
+        fs::create_dir_all(&locked).expect("create locked dir");
+        fs::write(locked.join("hidden.wav"), SAMPLE_WAV).expect("write hidden audio");
+        fs::write(dir.join("visible.wav"), SAMPLE_WAV).expect("write visible audio");
+
+        // Best-effort: deny directory listing. On platforms where this is a
+        // no-op, the assertion below is skipped rather than failing CI.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o000))
+                .expect("lock subdirectory");
+        }
+        #[cfg(windows)]
+        {
+            let _ = std::process::Command::new("icacls")
+                .args([
+                    locked.to_str().expect("utf-8 path"),
+                    "/deny",
+                    "*S-1-1-0:(OI)(CI)(R)",
+                ])
+                .status();
+        }
+
+        let report = scan_media_folder(&dir, &HashMap::new());
+
+        #[cfg(unix)]
+        {
+            let _ = fs::set_permissions(&locked, fs::Permissions::from_mode(0o755));
+            assert!(
+                !report.inventory_complete,
+                "expected incomplete inventory, errors={:?}",
+                report.errors
+            );
+            assert!(
+                report
+                    .seen_paths
+                    .iter()
+                    .any(|path| { path.file_name().is_some_and(|name| name == "visible.wav") })
+            );
+            assert!(
+                !report
+                    .seen_paths
+                    .iter()
+                    .any(|path| { path.file_name().is_some_and(|name| name == "hidden.wav") })
+            );
+        }
+        #[cfg(windows)]
+        {
+            let _ = std::process::Command::new("icacls")
+                .args([
+                    locked.to_str().expect("utf-8 path"),
+                    "/remove:d",
+                    "*S-1-1-0",
+                ])
+                .status();
+            if !report.inventory_complete {
+                assert!(
+                    report
+                        .seen_paths
+                        .iter()
+                        .any(|path| { path.file_name().is_some_and(|name| name == "visible.wav") })
+                );
+                assert!(
+                    !report
+                        .seen_paths
+                        .iter()
+                        .any(|path| { path.file_name().is_some_and(|name| name == "hidden.wav") })
+                );
+            }
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fingerprint_helper_reads_size_and_mtime() {
+        let dir = temp_dir("meta");
+        fs::create_dir_all(&dir).expect("create fixture dir");
+        let path = dir.join("meta.wav");
+        fs::write(&path, SAMPLE_WAV).expect("write audio fixture");
+        let (size, mtime_ms) = read_file_fingerprint(&path).expect("fingerprint");
+        assert_eq!(size, SAMPLE_WAV.len() as u64);
+        assert!(mtime_ms > 0);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

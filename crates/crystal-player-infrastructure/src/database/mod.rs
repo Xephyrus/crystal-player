@@ -10,10 +10,16 @@ use std::path::{Path, PathBuf};
 /// Embedded migrations: `(version, SQL)`. `PRAGMA user_version` tracks the
 /// applied version, so new schema changes add a file + entry and never edit an
 /// already-released migration.
-const MIGRATIONS: &[(i64, &str)] = &[(
-    1,
-    include_str!("../../../../migrations/0001_phase4_media_library.sql"),
-)];
+const MIGRATIONS: &[(i64, &str)] = &[
+    (
+        1,
+        include_str!("../../../../migrations/0001_phase4_media_library.sql"),
+    ),
+    (
+        2,
+        include_str!("../../../../migrations/0002_media_item_fingerprints.sql"),
+    ),
+];
 
 /// Returns the default SQLite database path inside the per-user data directory.
 pub fn default_database_path() -> Result<PathBuf, LibraryError> {
@@ -120,9 +126,32 @@ mod tests {
             let version: i64 = connection
                 .pragma_query_value(None, "user_version", |row| row.get(0))
                 .expect("read version");
-            assert_eq!(version, 1);
+            assert_eq!(version, MIGRATIONS.last().map(|(v, _)| *v).unwrap_or(0));
         }
         drop(open_connection(&path).expect("reopen without re-running migration"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn should_add_fingerprint_columns_in_migration_2() {
+        let connection = open_in_memory_connection().expect("open in-memory database");
+        let has_size: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('media_items') \
+                 WHERE name = 'file_size_bytes'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("check file_size_bytes");
+        let has_mtime: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('media_items') \
+                 WHERE name = 'mtime_ms'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("check mtime_ms");
+        assert_eq!(has_size, 1);
+        assert_eq!(has_mtime, 1);
     }
 }

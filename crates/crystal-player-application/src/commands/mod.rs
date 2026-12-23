@@ -13,7 +13,7 @@ pub enum LibraryScanScope {
     MusicFolder,
     /// The repository's bundled demo media folder.
     DemoFolder,
-    /// An explicit folder (used by tests and future folder-picker UI).
+    /// An explicit folder chosen by the user or by tests.
     Folder(PathBuf),
 }
 

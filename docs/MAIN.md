@@ -25,7 +25,7 @@
 | 探测 / 视频帧封面 | FFmpeg（按需，非第二播放器；后续） |
 | 封面 / 标签 | sidecar + lofty 嵌入图提取与缓存（Phase 3.3+） |
 | 存储 | SQLite（rusqlite bundled，Phase 4） |
-| 媒体库扫描 | 后台线程递归扫描 + lofty 元数据/封面（Phase 4） |
+| 媒体库扫描 | 后台线程递归扫描 + lofty；Phase 4.1 增量指纹与 prune |
 | 日志 | tracing |
 | 错误 | thiserror / anyhow |
 
@@ -44,7 +44,8 @@ crystal-player/
 ├── docs/
 │   └── decisions/
 ├── migrations/
-│   └── 0001_phase4_media_library.sql
+│   ├── 0001_phase4_media_library.sql
+│   └── 0002_media_item_fingerprints.sql
 ├── resources/
 │   └── demo/
 │       ├── sample.wav
@@ -136,18 +137,23 @@ crystal-player-app
 - SQLite（`rusqlite` bundled）+ 版本化迁移：`migrations/0001_phase4_media_library.sql` 创建 `media_items` 与 `playback_history_entries`，`PRAGMA user_version` 跟踪版本；时间戳 UTC 毫秒，进度毫秒
 - 领域端口 `MediaLibrary` + `SqliteMediaLibrary` 实现；`AppState` 通过 `Arc<dyn MediaLibrary>` 访问，UI 只读 `PlaybackSnapshot`
 - 后台 `crystal-library-scan` 线程递归扫描文件夹：已知音频扩展名初筛 + `lofty` 探测标题/歌手/专辑/时长，后台解析封面；按 source_path upsert
-- Library 页：Scan Music Folder / Scan Demo 按钮、状态文案、媒体列表、点击播放（使用库中标题/封面覆盖引擎基础元数据）
+- Phase 4.1（已完成）：
+  - 迁移 `0002_media_item_fingerprints.sql`：`file_size_bytes` / `mtime_ms`
+  - 增量重扫：指纹匹配则跳过 lofty/封面探测；状态含 unchanged 计数
+  - 扫描根 prune：仅当 `ScanReport.inventory_complete`；不完整 walk 跳过 prune 并提示
+  - Library「Choose Folder」：`prompt_for_paths`（仅目录）；拒绝盘符根；扫描中不可再开 picker
+  - 路径规范化（`/` 分隔，Windows ASCII 小写）保证指纹/prune 稳定
+- Library 页：Scan Music Folder / Scan Demo / Choose Folder、状态文案（imported/unchanged/skipped/pruned）、媒体列表、点击播放（库内标题/封面覆盖引擎基础元数据）
 - History 页：最近 100 条记录倒序展示、点击按保存位置续播
 - 收藏：`favorite_media` 表（FK 级联删除）、Library 行 ☆/★ 按钮切换、Favorites 页展示并可播放/取消收藏
 - 断点续播：暂停/停止/切歌/替换加载与 `AppState` 析构时保存；重新加载时仅当进度 > 5 秒且距结尾 > 5 秒（duration 已知时）才自动 seek
 - 扫描进行时扩展 UI 进度泵（playing 或 scanning）并轮询扫描结果
 - 架构记录：`docs/decisions/ADR-003-LOCAL-LIBRARY-PERSISTENCE.md`
-- 已知限制：扫描仅覆盖 lofty 支持的音频容器，无 FFmpeg/视频帧封面；重扫不清理已删除文件；除扫描外的小型 DB 读写仍在 UI 线程同步执行；`LoadDemo` 的封面解析与 `MpvEngine::load` 仍同步
+- 已知限制：扫描仅覆盖 lofty 支持的音频容器，无 FFmpeg/视频帧封面；仅改标签且 size/mtime 不变时不重探测；除扫描外的小型 DB 读写仍在 UI 线程同步执行；`LoadDemo` 的封面解析与 `MpvEngine::load` 仍同步
 
 #### Phase 4 后续增强（待做）
 
-- 任意目录选择/导入界面（目前为 Music 文件夹 + Demo 文件夹两个入口）
-- 扫描删除清理、增量重扫、可能的数据库 worker 线程
+- 可能的数据库 worker 线程（将库/历史小型读写移出 UI 线程）
 - FFmpeg 元数据探测 / 视频帧封面
 
 ### Phase 5 — 高级功能（规划）

@@ -35,6 +35,8 @@ pub struct ContentHandlers<Select, Clear, Fullscreen> {
     pub on_scan_music: ClickHandler,
     /// Scan the bundled demo folder.
     pub on_scan_demo: ClickHandler,
+    /// Open a system folder picker and scan the chosen directory.
+    pub on_choose_folder: ClickHandler,
     /// Play a library row by id.
     pub on_play_library: IdClickHandler,
     /// Play/resume a history row by id.
@@ -61,6 +63,7 @@ where
             snapshot,
             handlers.on_scan_music,
             handlers.on_scan_demo,
+            handlers.on_choose_folder,
             handlers.on_play_library,
             handlers.on_toggle_favorite,
         )

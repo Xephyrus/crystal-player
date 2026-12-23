@@ -12,5 +12,9 @@ pub mod platform;
 pub mod repositories;
 pub mod scanner;
 
+pub use filesystem::{
+    absolute_library_path, is_filesystem_root, is_under_library_root, normalize_library_path,
+    normalize_library_path_str,
+};
 pub use metadata::resolve_cover_path;
 pub use repositories::SqliteMediaLibrary;
