@@ -11,10 +11,13 @@ use gpui::{
 };
 
 /// Callbacks wired by the shell into the control bar.
+#[allow(clippy::type_complexity)]
 pub struct PlaybackControlHandlers<
     Toggle,
     Stop,
     Load,
+    Prev,
+    Next,
     SeekBack,
     SeekFwd,
     Mute,
@@ -28,6 +31,8 @@ pub struct PlaybackControlHandlers<
     pub on_toggle: Toggle,
     pub on_stop: Stop,
     pub on_load_demo: Load,
+    pub on_previous: Prev,
+    pub on_next: Next,
     pub on_seek_back: SeekBack,
     pub on_seek_forward: SeekFwd,
     pub on_toggle_mute: Mute,
@@ -40,10 +45,13 @@ pub struct PlaybackControlHandlers<
 }
 
 /// Renders the bottom playback controls bar with progress and volume tracks.
+#[allow(clippy::type_complexity)]
 pub fn playback_controls<
     Toggle,
     Stop,
     Load,
+    Prev,
+    Next,
     SeekBack,
     SeekFwd,
     Mute,
@@ -60,6 +68,8 @@ pub fn playback_controls<
         Toggle,
         Stop,
         Load,
+        Prev,
+        Next,
         SeekBack,
         SeekFwd,
         Mute,
@@ -75,6 +85,8 @@ where
     Toggle: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     Stop: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     Load: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    Prev: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    Next: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     SeekBack: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     SeekFwd: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     Mute: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -191,6 +203,11 @@ where
                             handlers.on_load_demo,
                         ))
                         .child(control_button(
+                            "Prev",
+                            theme.bg_tertiary(),
+                            handlers.on_previous,
+                        ))
+                        .child(control_button(
                             "-10s",
                             theme.bg_tertiary(),
                             handlers.on_seek_back,
@@ -209,6 +226,11 @@ where
                             "+10s",
                             theme.bg_tertiary(),
                             handlers.on_seek_forward,
+                        ))
+                        .child(control_button(
+                            "Next",
+                            theme.bg_tertiary(),
+                            handlers.on_next,
                         )),
                 )
                 .child(

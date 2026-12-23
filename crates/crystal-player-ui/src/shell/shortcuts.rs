@@ -12,5 +12,8 @@ actions!(
         VolumeDown,
         ToggleMute,
         StopPlayback,
+        PlayNext,
+        PlayPrevious,
+        ToggleFullscreen,
     ]
 );

@@ -1,17 +1,28 @@
-//! Player page: audio artwork placeholder and now-playing chrome.
+//! Player page: audio artwork placeholder, now-playing chrome, and queue.
 //!
 //! Video embedding remains deferred (ADR-002); this surface is the Phase 3
 //! stand-in until a GPUI×libmpv render path is validated.
 
+use crate::components::player::queue_list;
 use crate::theme::{
-    FONT_BODY, FONT_BRAND, FONT_CAPTION, RADIUS_LG, SPACE_2, SPACE_3, SPACE_4, SPACE_6, Theme,
-    font_size, radius, size_px, space,
+    FONT_BODY, FONT_BRAND, FONT_CAPTION, RADIUS_LG, RADIUS_MD, SPACE_2, SPACE_3, SPACE_4, SPACE_6,
+    Theme, font_size, radius, size_px, space,
 };
 use crystal_player_application::PlaybackSnapshot;
-use gpui::{IntoElement, SharedString, div, prelude::*};
+use gpui::{App, ClickEvent, IntoElement, SharedString, Window, div, prelude::*};
+
+use super::ContentHandlers;
 
 /// Renders the Player section for the current playback snapshot.
-pub fn player_view(snapshot: &PlaybackSnapshot) -> impl IntoElement {
+pub fn player_view<Select, Clear, Fullscreen>(
+    snapshot: &PlaybackSnapshot,
+    handlers: ContentHandlers<Select, Clear, Fullscreen>,
+) -> impl IntoElement
+where
+    Select: Fn(usize, &ClickEvent, &mut Window, &mut App) + Clone + 'static,
+    Clear: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    Fullscreen: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+{
     let theme = Theme;
     let title: SharedString = snapshot.title().into();
     let state: SharedString = snapshot.state_label().into();
@@ -35,8 +46,10 @@ pub fn player_view(snapshot: &PlaybackSnapshot) -> impl IntoElement {
     let hint: SharedString = if has_media {
         "Audio artwork placeholder · video surface arrives after ADR-002 spike".into()
     } else {
-        "Load Demo from the control bar, then use Space / ← → for playback".into()
+        "Load Demo from the control bar, then use Space / ← → / N / P / F".into()
     };
+    let queue_count = snapshot.queue.len();
+    let queue_heading: SharedString = format!("Queue ({queue_count})").into();
 
     div()
         .flex()
@@ -46,9 +59,20 @@ pub fn player_view(snapshot: &PlaybackSnapshot) -> impl IntoElement {
         .gap(space(SPACE_4))
         .child(
             div()
-                .text_size(font_size(FONT_BRAND))
-                .text_color(theme.text_primary())
-                .child("Player"),
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(font_size(FONT_BRAND))
+                        .text_color(theme.text_primary())
+                        .child("Player"),
+                )
+                .child(page_button(
+                    "Fullscreen",
+                    theme,
+                    handlers.on_toggle_fullscreen,
+                )),
         )
         .child(
             div()
@@ -112,4 +136,44 @@ pub fn player_view(snapshot: &PlaybackSnapshot) -> impl IntoElement {
                         ),
                 ),
         )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(space(SPACE_2))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_size(font_size(FONT_BODY))
+                                .text_color(theme.text_secondary())
+                                .child(queue_heading),
+                        )
+                        .child(page_button("Clear Queue", theme, handlers.on_clear_queue)),
+                )
+                .child(queue_list(&snapshot.queue, handlers.on_queue_select)),
+        )
+}
+
+fn page_button(
+    label: impl Into<SharedString>,
+    theme: Theme,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let label = label.into();
+    div()
+        .id(SharedString::from(format!("page-btn-{label}")))
+        .px(space(SPACE_3))
+        .py(space(SPACE_2))
+        .rounded(radius(RADIUS_MD))
+        .bg(theme.bg_tertiary())
+        .text_size(font_size(FONT_CAPTION))
+        .text_color(theme.text_primary())
+        .hover(|style| style.opacity(0.9))
+        .cursor_pointer()
+        .child(label)
+        .on_click(on_click)
 }

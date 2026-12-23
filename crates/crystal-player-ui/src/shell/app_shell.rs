@@ -3,7 +3,7 @@
 use crate::components::navigation::{build_nav_item, sidebar};
 use crate::components::player::{PlaybackControlHandlers, playback_controls};
 use crate::theme::Theme;
-use crate::views::render_section;
+use crate::views::{ContentHandlers, render_section};
 use crystal_player_application::{AppState, NavigationSection, PlaybackCommand};
 use gpui::{
     Bounds, ClickEvent, Context, FocusHandle, Focusable, IntoElement, KeyBinding, MouseDownEvent,
@@ -13,7 +13,8 @@ use std::time::Duration;
 use tracing::warn;
 
 use super::shortcuts::{
-    SeekBackward, SeekForward, StopPlayback, ToggleMute, TogglePlayPause, VolumeDown, VolumeUp,
+    PlayNext, PlayPrevious, SeekBackward, SeekForward, StopPlayback, ToggleFullscreen, ToggleMute,
+    TogglePlayPause, VolumeDown, VolumeUp,
 };
 
 /// Top-level Crystal Player shell.
@@ -49,6 +50,9 @@ impl AppShell {
             KeyBinding::new("down", VolumeDown, None),
             KeyBinding::new("m", ToggleMute, None),
             KeyBinding::new("s", StopPlayback, None),
+            KeyBinding::new("n", PlayNext, None),
+            KeyBinding::new("p", PlayPrevious, None),
+            KeyBinding::new("f", ToggleFullscreen, None),
         ]);
     }
 
@@ -201,6 +205,15 @@ impl Render for AppShell {
             .on_action(cx.listener(|this, _: &StopPlayback, _window, cx| {
                 this.dispatch(PlaybackCommand::Stop, cx);
             }))
+            .on_action(cx.listener(|this, _: &PlayNext, _window, cx| {
+                this.dispatch(PlaybackCommand::PlayNext, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PlayPrevious, _window, cx| {
+                this.dispatch(PlaybackCommand::PlayPrevious, cx);
+            }))
+            .on_action(cx.listener(|_this, _: &ToggleFullscreen, window, _cx| {
+                window.toggle_fullscreen();
+            }))
             .flex()
             .flex_col()
             .bg(theme.bg_primary())
@@ -216,7 +229,42 @@ impl Render for AppShell {
                             .flex_col()
                             .flex_1()
                             .bg(theme.bg_primary())
-                            .child(render_section(current, &snapshot)),
+                            .child(render_section(
+                            current,
+                            &snapshot,
+                            ContentHandlers {
+                                on_queue_select: {
+                                    let weak = weak.clone();
+                                    move |index: usize,
+                                          _event: &ClickEvent,
+                                          _window: &mut Window,
+                                          app: &mut gpui::App| {
+                                        let _ = weak.update(app, |this, cx| {
+                                            this.dispatch(
+                                                PlaybackCommand::PlayQueueIndex(index),
+                                                cx,
+                                            );
+                                        });
+                                    }
+                                },
+                                on_clear_queue: {
+                                    let weak = weak.clone();
+                                    move |_event: &ClickEvent,
+                                          _window: &mut Window,
+                                          app: &mut gpui::App| {
+                                        let _ = weak.update(app, |this, cx| {
+                                            this.dispatch(PlaybackCommand::ClearQueue, cx);
+                                        });
+                                    }
+                                },
+                                on_toggle_fullscreen:
+                                    |_event: &ClickEvent,
+                                     window: &mut Window,
+                                     _cx: &mut gpui::App| {
+                                        window.toggle_fullscreen();
+                                    },
+                            },
+                        )),
                     ),
             )
             .child(playback_controls(
@@ -231,6 +279,12 @@ impl Render for AppShell {
                     }),
                     on_load_demo: cx.listener(|this, _: &ClickEvent, _window, cx| {
                         this.dispatch(PlaybackCommand::LoadDemo, cx);
+                    }),
+                    on_previous: cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.dispatch(PlaybackCommand::PlayPrevious, cx);
+                    }),
+                    on_next: cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.dispatch(PlaybackCommand::PlayNext, cx);
                     }),
                     on_seek_back: cx.listener(|this, _: &ClickEvent, _window, cx| {
                         this.dispatch(PlaybackCommand::SeekBy(-10), cx);

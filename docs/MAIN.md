@@ -86,12 +86,15 @@ infrastructure → domain （及后续 engine）
 - 脚本：`setup-mpv-windows.ps1` / `gen-demo-wav.ps1`
 - ADR-002：视频嵌入推迟到 Phase 3 spike
 
-### Phase 3 — 播放器 UI（进行中 / 3.1 已落地）
+### Phase 3 — 播放器 UI（进行中 / 3.1–3.2 已落地）
 
-- 控制栏：进度条点击 seek、音量轨、静音、停止、±10s
-- Player 页：封面占位 + now-playing 信息（视频面仍见 ADR-002）
-- 快捷键：Space / ← → / ↑ ↓ / M / S
-- 待办：播放队列、全屏、真实封面与视频嵌入
+- 控制栏：进度条点击 seek、音量轨、静音、停止、±10s、上一曲 / 下一曲
+- Player 页：封面占位 + now-playing + 内存队列列表（视频面仍见 ADR-002）
+- Playlist 页：展示同一内存队列（持久化播放列表留待后续）
+- 队列：`PlaybackQueue`、自动下一曲、Clear Queue、点击切歌
+- 全屏：`Window::toggle_fullscreen` + 快捷键 `F`
+- 快捷键：Space / ← → / ↑ ↓ / M / S / N / P / F
+- 待办：真实封面与视频嵌入（ADR-002 spike）
 
 ### Phase 4 — 媒体管理
 

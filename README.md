@@ -9,7 +9,7 @@
 
 基于 **Rust + GPUI + libmpv** 的跨平台桌面音视频播放器（模块化单体架构）。
 
-当前处于 **Phase 2：libmpv 音频优先（已完成）**。默认构建使用 `MockEngine`（CI 无需 DLL）；启用 `--features mpv` 且本机有 libmpv 时，走工作线程中的 `MpvEngine`（`vo=null`，视频内嵌见 ADR-002，推迟到 Phase 3）。
+当前处于 **Phase 3.2：播放队列与全屏（已落地）**。默认构建使用 `MockEngine`（CI 无需 DLL）；启用 `--features mpv` 且本机有 libmpv 时，走工作线程中的 `MpvEngine`（`vo=null`，视频内嵌见 ADR-002）。
 
 ## 目标
 
@@ -73,7 +73,7 @@ pwsh -File .\scripts\setup-mpv-windows.ps1
 cargo run -p crystal-player-app --features mpv
 ```
 
-**Load Demo** 会通过 `resolve_demo_media_path()` 定位 `resources/demo/sample.wav` 并跳转 Player。控制栏支持进度条 seek、音量轨、静音与 ±10s；快捷键：`Space` 播放/暂停，`←`/`→` seek，`↑`/`↓` 音量，`M` 静音，`S` 停止。无媒体 / 加载失败时控制栏显示错误文案。
+**Load Demo** 会通过 `resolve_demo_media_path()` 定位 `resources/demo/sample.wav`，加入内存队列并跳转 Player。控制栏支持进度条 seek、音量轨、静音、±10s、上一曲 / 下一曲；Player / Playlist 可点选队列项或 Clear Queue。快捷键：`Space` 播放/暂停，`←`/`→` seek，`↑`/`↓` 音量，`M` 静音，`S` 停止，`N`/`P` 下一曲/上一曲，`F` 全屏。无媒体 / 加载失败时控制栏显示错误文案。
 
 质量检查（与 CI 一致，**不**启用 `mpv`）：
 
@@ -107,7 +107,8 @@ pwsh -File .\scripts\clean.ps1
 
 - Phase 1 / 1.1：骨架与 Mock 联调 — **已完成**
 - Phase 2：libmpv feature、工作线程、音频优先、健壮性收口、ADR-002 — **已完成**
-- Phase 3.1：控制栏进度/音量、Player 占位页、快捷键 — **已完成**（队列/全屏/视频面待续）
+- Phase 3.1：控制栏进度/音量、Player 占位页、快捷键 — **已完成**
+- Phase 3.2：内存播放队列、上一曲/下一曲、全屏 — **已完成**（视频面仍见 ADR-002）
 - Phase 4+：媒体库 / 历史等
 - Phase 6（规划）：Release 产物与下载页（见 MAIN）
 

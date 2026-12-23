@@ -8,4 +8,4 @@ pub mod playback;
 
 pub use error::DomainError;
 pub use media::{MediaId, MediaItem, MediaSource};
-pub use playback::PlaybackState;
+pub use playback::{PlaybackQueue, PlaybackState, QueueError};

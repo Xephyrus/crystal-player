@@ -1,18 +1,22 @@
 //! Root application state.
 
 use crystal_player_common::resolve_demo_media_path;
+use crystal_player_domain::{MediaItem, PlaybackQueue, PlaybackState};
 use crystal_player_engine::{EngineError, MediaEngine, create_default_engine};
 use std::time::Duration;
 use tracing::info;
 
-use super::{NavigationSection, NavigationState, PlaybackSnapshot};
+use super::{NavigationSection, NavigationState, PlaybackSnapshot, QueueEntryView};
 use crate::commands::{PlaybackCommand, PlaybackCommandError};
 
 /// Coordinates navigation and playback for the desktop shell.
 pub struct AppState {
     navigation: NavigationState,
     engine: Box<dyn MediaEngine>,
+    queue: PlaybackQueue,
     status_message: Option<String>,
+    /// Prevents repeatedly auto-advancing from the same ended index.
+    auto_advanced_from: Option<usize>,
 }
 
 impl Default for AppState {
@@ -26,6 +30,7 @@ impl std::fmt::Debug for AppState {
         f.debug_struct("AppState")
             .field("navigation", &self.navigation)
             .field("status_message", &self.status_message)
+            .field("queue_len", &self.queue.len())
             .field("playback", &self.engine.get_state())
             .finish_non_exhaustive()
     }
@@ -48,7 +53,9 @@ impl AppState {
         Self {
             navigation: NavigationState::new(),
             engine,
+            queue: PlaybackQueue::new(),
             status_message: None,
+            auto_advanced_from: None,
         }
     }
 
@@ -94,6 +101,7 @@ impl AppState {
         if let Some(error) = self.engine.take_runtime_error() {
             self.status_message = Some(error);
         }
+        self.maybe_auto_advance();
 
         PlaybackSnapshot {
             state: self.engine.get_state(),
@@ -103,6 +111,9 @@ impl AppState {
             volume: self.engine.get_volume(),
             speed: self.engine.get_speed(),
             is_muted: self.engine.is_muted(),
+            queue: self.queue_views(),
+            has_previous: self.queue.has_previous(),
+            has_next: self.queue.has_next(),
         }
     }
 
@@ -123,7 +134,7 @@ impl AppState {
         }
     }
 
-    /// Executes a playback command against the engine.
+    /// Executes a playback command against the engine / queue.
     pub fn execute_playback(
         &mut self,
         command: PlaybackCommand,
@@ -137,6 +148,8 @@ impl AppState {
                     self.engine.pause()?;
                 } else if self.engine.current_media().is_some() {
                     self.engine.play()?;
+                } else if let Some(item) = self.queue.current().cloned() {
+                    self.load_and_play(&item, true)?;
                 } else {
                     return Err(PlaybackCommandError::NoMedia);
                 }
@@ -145,12 +158,14 @@ impl AppState {
                 if self.engine.current_media().is_none() {
                     return Err(PlaybackCommandError::NoMedia);
                 }
+                self.auto_advanced_from = None;
                 self.engine.seek(position)?;
             }
             PlaybackCommand::SeekBy(delta_secs) => {
                 if self.engine.current_media().is_none() {
                     return Err(PlaybackCommandError::NoMedia);
                 }
+                self.auto_advanced_from = None;
                 let current = self.engine.get_position();
                 let duration = self.engine.get_duration().unwrap_or(current);
                 let target = if delta_secs >= 0 {
@@ -177,13 +192,82 @@ impl AppState {
                             .into(),
                     )
                 })?;
-                let source = crystal_player_domain::MediaSource::from_file(path);
-                self.engine.load(&source)?;
+                let item = MediaItem::from_file_path(path);
+                self.queue.push(item.clone(), true);
+                self.auto_advanced_from = None;
+                self.engine.load(&item.source)?;
                 self.navigate_to(NavigationSection::Player);
+            }
+            PlaybackCommand::PlayNext => {
+                let item = self.queue.select_next()?.clone();
+                self.auto_advanced_from = None;
+                self.load_and_play(&item, true)?;
+            }
+            PlaybackCommand::PlayPrevious => {
+                let item = self.queue.select_previous()?.clone();
+                self.auto_advanced_from = None;
+                self.load_and_play(&item, true)?;
+            }
+            PlaybackCommand::PlayQueueIndex(index) => {
+                let item = self.queue.select(index)?.clone();
+                self.auto_advanced_from = None;
+                self.load_and_play(&item, true)?;
+                self.navigate_to(NavigationSection::Player);
+            }
+            PlaybackCommand::ClearQueue => {
+                self.queue.clear();
+                self.auto_advanced_from = None;
             }
         }
 
         Ok(())
+    }
+
+    fn load_and_play(
+        &mut self,
+        item: &MediaItem,
+        autoplay: bool,
+    ) -> Result<(), PlaybackCommandError> {
+        self.engine.load(&item.source)?;
+        if autoplay {
+            self.engine.play()?;
+        }
+        Ok(())
+    }
+
+    fn queue_views(&self) -> Vec<QueueEntryView> {
+        let current = self.queue.current_index();
+        self.queue
+            .items()
+            .iter()
+            .enumerate()
+            .map(|(index, item)| QueueEntryView {
+                index,
+                title: item.title.clone(),
+                is_current: current == Some(index),
+            })
+            .collect()
+    }
+
+    fn maybe_auto_advance(&mut self) {
+        if self.engine.get_state() != PlaybackState::Ended {
+            return;
+        }
+        let Some(index) = self.queue.current_index() else {
+            return;
+        };
+        if self.auto_advanced_from == Some(index) {
+            return;
+        }
+        if !self.queue.has_next() {
+            return;
+        }
+        self.auto_advanced_from = Some(index);
+        if let Ok(item) = self.queue.select_next().cloned() {
+            if let Err(error) = self.load_and_play(&item, true) {
+                self.status_message = Some(error.to_string());
+            }
+        }
     }
 }
 
@@ -211,13 +295,8 @@ mod tests {
         assert!(snapshot.current_media.is_some());
         assert_eq!(snapshot.state, PlaybackState::Paused);
         assert_eq!(snapshot.duration, Some(Duration::from_secs(180)));
-        assert_eq!(
-            snapshot
-                .current_media
-                .as_ref()
-                .and_then(|media| media.duration),
-            Some(Duration::from_secs(180))
-        );
+        assert_eq!(snapshot.queue.len(), 1);
+        assert!(snapshot.queue[0].is_current);
     }
 
     #[test]
@@ -288,5 +367,73 @@ mod tests {
             .execute_playback(PlaybackCommand::ToggleMute)
             .expect("mute");
         assert!(state.playback_snapshot().is_muted);
+    }
+
+    #[test]
+    fn should_navigate_queue_next_and_previous() {
+        let mut state = test_state();
+        state
+            .execute_playback(PlaybackCommand::LoadDemo)
+            .expect("load demo");
+        state
+            .execute_playback(PlaybackCommand::LoadDemo)
+            .expect("load demo again");
+        assert_eq!(state.playback_snapshot().queue.len(), 2);
+        assert!(state.playback_snapshot().has_previous);
+        assert!(!state.playback_snapshot().has_next);
+
+        state
+            .execute_playback(PlaybackCommand::PlayPrevious)
+            .expect("previous");
+        let snapshot = state.playback_snapshot();
+        assert_eq!(snapshot.queue.iter().filter(|e| e.is_current).count(), 1);
+        assert!(snapshot.queue[0].is_current);
+        assert!(snapshot.has_next);
+
+        state
+            .execute_playback(PlaybackCommand::PlayNext)
+            .expect("next");
+        assert!(state.playback_snapshot().queue[1].is_current);
+    }
+
+    #[test]
+    fn should_clear_queue_without_stopping_engine() {
+        let mut state = test_state();
+        state
+            .execute_playback(PlaybackCommand::LoadDemo)
+            .expect("load demo");
+        state
+            .execute_playback(PlaybackCommand::TogglePlayPause)
+            .expect("play");
+        assert!(state.playback_snapshot().is_playing());
+
+        state
+            .execute_playback(PlaybackCommand::ClearQueue)
+            .expect("clear queue");
+
+        let snapshot = state.playback_snapshot();
+        assert!(snapshot.queue.is_empty());
+        assert!(snapshot.current_media.is_some());
+        assert!(snapshot.is_playing());
+    }
+
+    #[test]
+    fn should_play_queue_index() {
+        let mut state = test_state();
+        state
+            .execute_playback(PlaybackCommand::LoadDemo)
+            .expect("load demo");
+        state
+            .execute_playback(PlaybackCommand::LoadDemo)
+            .expect("load demo again");
+
+        state
+            .execute_playback(PlaybackCommand::PlayQueueIndex(0))
+            .expect("play index 0");
+
+        let snapshot = state.playback_snapshot();
+        assert!(snapshot.queue[0].is_current);
+        assert_eq!(snapshot.state, PlaybackState::Playing);
+        assert_eq!(state.current_section(), NavigationSection::Player);
     }
 }

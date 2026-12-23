@@ -3,6 +3,17 @@
 use crystal_player_domain::{MediaItem, PlaybackState};
 use std::time::Duration;
 
+/// One row in the UI-facing playback queue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueueEntryView {
+    /// Zero-based index in the queue.
+    pub index: usize,
+    /// Display title.
+    pub title: String,
+    /// Whether this entry is the current selection.
+    pub is_current: bool,
+}
+
 /// Immutable view of playback state used by the presentation layer.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlaybackSnapshot {
@@ -20,6 +31,12 @@ pub struct PlaybackSnapshot {
     pub speed: f64,
     /// Whether audio is muted.
     pub is_muted: bool,
+    /// Queue rows for the Player / Playlist pages.
+    pub queue: Vec<QueueEntryView>,
+    /// Whether previous track is available.
+    pub has_previous: bool,
+    /// Whether next track is available.
+    pub has_next: bool,
 }
 
 impl Default for PlaybackSnapshot {
@@ -32,6 +49,9 @@ impl Default for PlaybackSnapshot {
             volume: crystal_player_common::DEFAULT_VOLUME,
             speed: crystal_player_common::DEFAULT_PLAYBACK_SPEED,
             is_muted: false,
+            queue: Vec::new(),
+            has_previous: false,
+            has_next: false,
         }
     }
 }

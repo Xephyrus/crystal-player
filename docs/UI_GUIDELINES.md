@@ -22,7 +22,7 @@ GPUI is the only desktop UI framework. Theme and layout tokens must stay central
 
 Pages: Home, Player, Library, Playlist, History, Favorites, Settings — each under `views/<name>/` (or a single module per page while thin).
 
-Phase 3.1 control bar: clickable progress/volume tracks, stop/mute/seek buttons, and `status_message` for failures. Global shortcuts are registered on `AppShell` (`Space` / arrows / `M` / `S`).
+Phase 3.1–3.2 control bar: clickable progress/volume tracks, stop/mute/seek/prev/next buttons, and `status_message` for failures. Player / Playlist show the in-memory queue. Global shortcuts on `AppShell`: `Space` / arrows / `M` / `S` / `N` / `P` / `F` (fullscreen).
 
 ## Design tokens
 

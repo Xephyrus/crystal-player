@@ -1,5 +1,6 @@
 ﻿//! Application command types.
 
+use crystal_player_domain::QueueError;
 use crystal_player_engine::EngineError;
 use std::time::Duration;
 use thiserror::Error;
@@ -27,8 +28,16 @@ pub enum PlaybackCommand {
     SetMuted(bool),
     /// Toggle mute state.
     ToggleMute,
-    /// Load the demo media at `DEMO_MEDIA_RELATIVE_PATH`.
+    /// Load the demo media, enqueue it, and select it.
     LoadDemo,
+    /// Play the next queue item.
+    PlayNext,
+    /// Play the previous queue item.
+    PlayPrevious,
+    /// Play a specific queue index.
+    PlayQueueIndex(usize),
+    /// Clear the in-memory queue (does not stop the engine).
+    ClearQueue,
 }
 
 /// Errors returned while handling playback commands.
@@ -37,6 +46,9 @@ pub enum PlaybackCommandError {
     /// No media is available for the requested command.
     #[error("no media is loaded")]
     NoMedia,
+    /// Queue navigation failed.
+    #[error(transparent)]
+    Queue(#[from] QueueError),
     /// The underlying engine rejected the command.
     #[error(transparent)]
     Engine(#[from] EngineError),
