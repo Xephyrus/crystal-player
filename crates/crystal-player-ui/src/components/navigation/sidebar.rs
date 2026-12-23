@@ -2,14 +2,15 @@
 
 use super::navigation_item;
 use crate::theme::{
-    FONT_BRAND, SIDEBAR_WIDTH, SPACE_2, SPACE_3, SPACE_4, Theme, font_size, size_px, space,
+    FONT_BRAND, FONT_CAPTION, SIDEBAR_WIDTH, SPACE_2, SPACE_3, SPACE_4, Theme, font_size, size_px,
+    space,
 };
 use crystal_player_application::NavigationSection;
 use crystal_player_common::APP_NAME;
 use gpui::{AnyElement, IntoElement, div, prelude::*};
 
 /// Renders the left navigation sidebar.
-pub fn sidebar(_current: NavigationSection, items: Vec<AnyElement>) -> impl IntoElement {
+pub fn sidebar(current: NavigationSection, items: Vec<AnyElement>) -> impl IntoElement {
     let theme = Theme;
 
     div()
@@ -28,6 +29,13 @@ pub fn sidebar(_current: NavigationSection, items: Vec<AnyElement>) -> impl Into
                 .text_size(font_size(FONT_BRAND))
                 .text_color(theme.accent())
                 .child(APP_NAME),
+        )
+        .child(
+            div()
+                .mb(space(SPACE_2))
+                .text_size(font_size(FONT_CAPTION))
+                .text_color(theme.text_muted())
+                .child(format!("Section · {}", current.label())),
         )
         .children(items)
 }

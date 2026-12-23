@@ -20,8 +20,16 @@ Implemented in `crates/crystal-player-engine`:
 - `load` / `play` / `pause` / `stop` / `seek`
 - `set_volume` / `set_speed` / `set_muted`
 - `get_position` / `get_duration` / `get_state` / volume/speed/mute getters
+- `current_media` — currently loaded `MediaItem`, if any
+- `poll` — optional bookkeeping before reading state (mock uses this to finalize `Ended`)
 
-Phase 1 ships `MockEngine` for UI development and unit tests. `MpvEngine` arrives in Phase 2.
+Phase 1.x ships `MockEngine` for UI development and unit tests:
+
+- Wall-clock position while `Playing` (scaled by playback speed)
+- Default demo duration aligned on both engine duration and `MediaItem.duration`
+- Deterministic enough for AppState / engine unit tests
+
+`MpvEngine` arrives in Phase 2.
 
 ## Threading model (target)
 

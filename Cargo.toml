@@ -39,3 +39,16 @@ unsafe_op_in_unsafe_fn = "deny"
 [workspace.lints.clippy]
 dbg_macro = "warn"
 todo = "warn"
+
+# Keep local `target/` smaller: line-tables for workspace crates, no debuginfo for deps.
+[profile.dev]
+debug = 1
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.test]
+debug = 1
+
+[profile.test.package."*"]
+debug = false

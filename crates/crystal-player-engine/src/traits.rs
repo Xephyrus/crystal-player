@@ -1,6 +1,6 @@
 ﻿//! Media engine trait definition.
 
-use crystal_player_domain::{MediaSource, PlaybackState};
+use crystal_player_domain::{MediaItem, MediaSource, PlaybackState};
 use std::time::Duration;
 
 use crate::EngineError;
@@ -51,4 +51,12 @@ pub trait MediaEngine: Send {
 
     /// Returns whether audio is muted.
     fn is_muted(&self) -> bool;
+
+    /// Returns the currently loaded media item, if any.
+    fn current_media(&self) -> Option<&MediaItem>;
+
+    /// Advances time-based mock/runtime bookkeeping before reading state.
+    ///
+    /// Real backends may no-op; mock engines use this to finalize Ended.
+    fn poll(&mut self) {}
 }

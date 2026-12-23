@@ -49,4 +49,25 @@ impl PlaybackSnapshot {
             .map(|media| media.title.as_str())
             .unwrap_or("No media")
     }
+
+    /// Returns a human-readable playback lifecycle label.
+    pub fn state_label(&self) -> &'static str {
+        self.state.label()
+    }
+
+    /// Formats `position / duration` for the control bar.
+    pub fn progress_label(&self) -> String {
+        let position = format_clock(self.position);
+        match self.duration {
+            Some(duration) => format!("{position} / {}", format_clock(duration)),
+            None => format!("{position} / --:--"),
+        }
+    }
+}
+
+fn format_clock(duration: Duration) -> String {
+    let total_seconds = duration.as_secs();
+    let minutes = total_seconds / 60;
+    let seconds = total_seconds % 60;
+    format!("{minutes}:{seconds:02}")
 }

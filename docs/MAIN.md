@@ -64,6 +64,15 @@ infrastructure → domain （及后续 engine）
 - tracing / 错误类型骨架
 - `MockEngine` + `AppState`
 - README / ADR-001 / 架构类文档
+- GitHub Actions CI（fmt + Windows clippy/test、缓存）
+
+### Phase 1.1 — Shell / Mock 联调收口（已完成）
+
+- `AppState` 持有 `Box<dyn MediaEngine>`，命令经抽象下发
+- `MockEngine` 按墙钟推进播放进度；时长与 `MediaItem.duration` 对齐
+- Load Demo 后跳转 Player；无媒体播放时控制栏展示错误文案
+- 播放中定时 `cx.notify()` 刷新进度；AppState / Mock 单测补齐
+- 本地 `scripts/clean.ps1` 与 slim `dev`/`test` profile，控制 `target/` 体积
 
 ### Phase 2 — 媒体引擎
 

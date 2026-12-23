@@ -10,12 +10,15 @@ use gpui::{ClickEvent, IntoElement, Rgba, SharedString, Window, div, prelude::*}
 /// Renders the bottom playback controls bar.
 pub fn playback_controls(
     snapshot: &PlaybackSnapshot,
+    status_message: Option<&str>,
     on_toggle: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     on_load_demo: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
     let theme = Theme;
     let title: SharedString = snapshot.title().into();
-    let state_label: SharedString = format!("{:?}", snapshot.state).into();
+    let state_label: SharedString = snapshot.state_label().into();
+    let progress_label: SharedString = snapshot.progress_label().into();
+    let status: Option<SharedString> = status_message.map(SharedString::from);
     let play_label: SharedString = if snapshot.is_playing() {
         "Pause".into()
     } else {
@@ -50,8 +53,16 @@ pub fn playback_controls(
                     div()
                         .text_size(font_size(FONT_CAPTION))
                         .text_color(theme.text_muted())
-                        .child(state_label),
-                ),
+                        .child(format!("{state_label} · {progress_label}")),
+                )
+                .when_some(status, |this, message| {
+                    this.child(
+                        div()
+                            .text_size(font_size(FONT_CAPTION))
+                            .text_color(theme.error())
+                            .child(message),
+                    )
+                }),
         )
         .child(
             div()

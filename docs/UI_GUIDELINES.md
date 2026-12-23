@@ -6,7 +6,7 @@ GPUI is the only desktop UI framework. Theme and layout tokens must stay central
 
 ```text
 ┌────────────────────────────────────────────────┐
-│ Brand / Title                                  │
+│ Brand / current section                        │
 ├────────────┬───────────────────────────────────┤
 │ Sidebar    │ Main view                         │
 │ Home       │ (page empty-states / content)     │
@@ -14,11 +14,14 @@ GPUI is the only desktop UI framework. Theme and layout tokens must stay central
 │ Library    │                                   │
 │ ...        │                                   │
 ├────────────┴───────────────────────────────────┤
-│ Playback controls                              │
+│ Title · state · position/duration · errors     │
+│ Load Demo / Play-Pause · volume                │
 └────────────────────────────────────────────────┘
 ```
 
 Pages: Home, Player, Library, Playlist, History, Favorites, Settings — each under `views/<name>/` (or a single module per page while thin).
+
+Phase 1.1 control bar shows friendly `PlaybackState` labels (not Debug dumps), mock progress text, and `AppState.status_message` for failed commands (for example Play with no media).
 
 ## Design tokens
 
@@ -62,6 +65,8 @@ Interaction states to cover: default, hover, active, focused, disabled, loading 
 
 ## State
 
-- Shared playback/navigation: `AppState` in application layer.
+- Shared playback/navigation: `AppState` in application layer (`Box<dyn MediaEngine>` + optional status message).
+- UI reads `PlaybackSnapshot`; it does not own a parallel play/pause boolean.
+- While Playing, `AppShell` may schedule a short timer to `cx.notify()` so progress labels update.
 - Page-local UI only in the view.
 - No libmpv / SQLite access from components.

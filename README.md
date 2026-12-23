@@ -9,7 +9,7 @@
 
 基于 **Rust + GPUI + libmpv** 的跨平台桌面音视频播放器（模块化单体架构）。
 
-当前处于 **Phase 1：工程骨架与 GPUI Shell**。可运行深色主窗口与侧边栏导航；真实媒体播放（libmpv）尚未接入，底部控制栏通过 `MockEngine` 联调。
+当前处于 **Phase 1.1：Shell 骨架 + Mock 播放联调**。可运行深色主窗口、侧边栏导航与底部控制栏；真实媒体播放（libmpv）尚未接入，由 `MockEngine` 驱动进度与状态。
 
 ## 目标
 
@@ -42,7 +42,9 @@ crates/
   crystal-player-infrastructure/  # 数据库 / 扫描等占位
   crystal-player-common/          # 跨 crate 常量
 docs/                             # 规划与设计文档
-scripts/check.ps1                 # 本地质量检查
+scripts/
+  check.ps1                       # 本地质量检查（fmt / check / clippy / test）
+  clean.ps1                       # 清理 target/ 构建产物
 ```
 
 ## 环境要求
@@ -50,6 +52,7 @@ scripts/check.ps1                 # 本地质量检查
 1. Rust stable（与 `rust-toolchain.toml` 一致）
 2. Windows 上需 MSVC 工具链（Visual Studio Build Tools，含 C++ 工作负载）及可用的 Windows SDK
 3. 构建产物默认落在仓库 `target/`；勿将 `CARGO_TARGET_DIR` 指到无关目录
+4. 脚本优先使用 **PowerShell 7（`pwsh`）**
 
 ## 快速开始
 
@@ -57,12 +60,18 @@ scripts/check.ps1                 # 本地质量检查
 cargo run -p crystal-player-app
 ```
 
-窗口内可切换侧边栏页面；点击 **Load Demo** / **Play** 可驱动 Mock 播放状态。
+窗口内可切换侧边栏页面。点击 **Load Demo** 会加载演示媒体并跳转到 Player；**Play / Pause** 驱动 Mock 播放，控制栏显示状态、`position / duration` 与错误提示。
 
-质量检查（优先 PowerShell 7）：
+质量检查：
 
 ```powershell
 pwsh -File .\scripts\check.ps1
+```
+
+清理本地构建产物（`target/`，体积可能很大）：
+
+```powershell
+pwsh -File .\scripts\clean.ps1
 ```
 
 ## 文档索引
@@ -90,6 +99,7 @@ pwsh -File .\scripts\check.ps1
 ## 当前阶段说明
 
 - Phase 1：Workspace、主题、Shell、日志、MockEngine — **已完成**
+- Phase 1.1：引擎抽象收口、Mock 进度、控制栏反馈与 AppState 测试 — **已完成**
 - Phase 2：libmpv 集成与播放控制
 - Phase 3：完整播放器 UI
 - Phase 4+：媒体库、历史、高级功能

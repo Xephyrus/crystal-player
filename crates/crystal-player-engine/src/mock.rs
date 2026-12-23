@@ -1,22 +1,31 @@
-﻿//! In-memory media engine used for UI and application development.
+//! In-memory media engine used for UI and application development.
 
 use crystal_player_common::{DEFAULT_PLAYBACK_SPEED, DEFAULT_VOLUME, MAX_VOLUME, MIN_VOLUME};
 use crystal_player_domain::{MediaItem, MediaSource, PlaybackState};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tracing::{debug, info};
 
 use crate::{EngineError, MediaEngine};
 
+const DEFAULT_MOCK_DURATION: Duration = Duration::from_secs(180);
+
 /// A deterministic mock engine that does not depend on libmpv.
+///
+/// While [`PlaybackState::Playing`], position advances based on wall-clock time
+/// and the configured playback speed so the UI can refresh progress without a
+/// real decoder.
 #[derive(Debug)]
 pub struct MockEngine {
     state: PlaybackState,
     current_media: Option<MediaItem>,
+    /// Frozen position when not actively playing.
     position: Duration,
     duration: Option<Duration>,
     volume: f32,
     speed: f64,
     is_muted: bool,
+    /// Wall-clock anchor used to compute live position while playing.
+    playing_since: Option<Instant>,
 }
 
 impl Default for MockEngine {
@@ -36,38 +45,75 @@ impl MockEngine {
             volume: DEFAULT_VOLUME,
             speed: DEFAULT_PLAYBACK_SPEED,
             is_muted: false,
+            playing_since: None,
         }
     }
 
-    /// Returns the currently loaded media item, if any.
-    pub fn current_media(&self) -> Option<&MediaItem> {
-        self.current_media.as_ref()
+    fn freeze_position(&mut self) {
+        if let Some(started) = self.playing_since.take() {
+            let elapsed = started.elapsed().mul_f64(self.speed.max(0.0));
+            self.position = self.clamp_position(self.position.saturating_add(elapsed));
+        }
+    }
+
+    fn clamp_position(&self, position: Duration) -> Duration {
+        match self.duration {
+            Some(duration) => position.min(duration),
+            None => position,
+        }
+    }
+
+    fn live_position(&self) -> Duration {
+        let mut position = self.position;
+        if let Some(started) = self.playing_since {
+            let elapsed = started.elapsed().mul_f64(self.speed.max(0.0));
+            position = self.clamp_position(position.saturating_add(elapsed));
+        }
+        position
+    }
+
+    fn maybe_finish_playback(&mut self) {
+        let Some(duration) = self.duration else {
+            return;
+        };
+        if self.live_position() >= duration && matches!(self.state, PlaybackState::Playing) {
+            self.freeze_position();
+            self.position = duration;
+            self.state = PlaybackState::Ended;
+            debug!("mock engine reached end of media");
+        }
     }
 }
 
 impl MediaEngine for MockEngine {
     fn load(&mut self, source: &MediaSource) -> Result<(), EngineError> {
+        self.freeze_position();
         self.state = PlaybackState::Loading;
         debug!(source = ?source, "mock engine loading media");
 
-        let media = match source {
+        let mut media = match source {
             MediaSource::File(path) => MediaItem::from_file_path(path.clone()),
             MediaSource::Url(url) => MediaItem {
                 id: url.as_str().into(),
                 source: source.clone(),
                 title: source.display_label(),
-                duration: Some(Duration::from_secs(180)),
+                duration: Some(DEFAULT_MOCK_DURATION),
                 thumbnail: None,
             },
         };
 
-        let duration = media.duration.unwrap_or(Duration::from_secs(180));
+        if media.duration.is_none() {
+            media.duration = Some(DEFAULT_MOCK_DURATION);
+        }
+
+        let duration = media.duration.unwrap_or(DEFAULT_MOCK_DURATION);
         self.current_media = Some(media);
         self.duration = Some(duration);
         self.position = Duration::ZERO;
+        self.playing_since = None;
         self.state = PlaybackState::Paused;
 
-        info!("mock engine media loaded");
+        info!(?duration, "mock engine media loaded");
         Ok(())
     }
 
@@ -76,7 +122,14 @@ impl MediaEngine for MockEngine {
             return Err(EngineError::InvalidState("no media loaded".to_owned()));
         }
 
+        self.maybe_finish_playback();
+        if matches!(self.state, PlaybackState::Ended) {
+            self.position = Duration::ZERO;
+        }
+
+        self.freeze_position();
         self.state = PlaybackState::Playing;
+        self.playing_since = Some(Instant::now());
         debug!("mock engine playing");
         Ok(())
     }
@@ -91,12 +144,16 @@ impl MediaEngine for MockEngine {
             ));
         }
 
+        self.freeze_position();
         self.state = PlaybackState::Paused;
         debug!("mock engine paused");
         Ok(())
     }
 
     fn stop(&mut self) -> Result<(), EngineError> {
+        self.freeze_position();
+        self.playing_since = None;
+
         if self.current_media.is_none() {
             self.state = PlaybackState::Idle;
             self.position = Duration::ZERO;
@@ -114,11 +171,21 @@ impl MediaEngine for MockEngine {
             return Err(EngineError::InvalidState("no media loaded".to_owned()));
         }
 
-        let duration = self.duration.unwrap_or(Duration::ZERO);
-        self.position = position.min(duration);
-        if matches!(self.state, PlaybackState::Ended) && self.position < duration {
+        let was_playing = matches!(self.state, PlaybackState::Playing);
+        self.freeze_position();
+        self.position = self.clamp_position(position);
+
+        if matches!(self.state, PlaybackState::Ended)
+            && self.position < self.duration.unwrap_or(Duration::ZERO)
+        {
             self.state = PlaybackState::Paused;
         }
+
+        if was_playing && !matches!(self.state, PlaybackState::Ended) {
+            self.state = PlaybackState::Playing;
+            self.playing_since = Some(Instant::now());
+        }
+
         debug!(?position, "mock engine seeked");
         Ok(())
     }
@@ -142,6 +209,11 @@ impl MediaEngine for MockEngine {
             )));
         }
 
+        if matches!(self.state, PlaybackState::Playing) {
+            self.freeze_position();
+            self.playing_since = Some(Instant::now());
+        }
+
         self.speed = speed;
         debug!(speed, "mock engine speed updated");
         Ok(())
@@ -154,7 +226,7 @@ impl MediaEngine for MockEngine {
     }
 
     fn get_position(&self) -> Duration {
-        self.position
+        self.live_position()
     }
 
     fn get_duration(&self) -> Option<Duration> {
@@ -176,6 +248,14 @@ impl MediaEngine for MockEngine {
     fn is_muted(&self) -> bool {
         self.is_muted
     }
+
+    fn current_media(&self) -> Option<&MediaItem> {
+        self.current_media.as_ref()
+    }
+
+    fn poll(&mut self) {
+        self.maybe_finish_playback();
+    }
 }
 
 #[cfg(test)]
@@ -196,6 +276,11 @@ mod tests {
         engine.load(&source).expect("load should succeed");
         assert_eq!(engine.get_state(), PlaybackState::Paused);
         assert!(engine.current_media().is_some());
+        assert_eq!(engine.get_duration(), Some(DEFAULT_MOCK_DURATION));
+        assert_eq!(
+            engine.current_media().and_then(|media| media.duration),
+            Some(DEFAULT_MOCK_DURATION)
+        );
     }
 
     #[test]
@@ -215,5 +300,20 @@ mod tests {
         let mut engine = MockEngine::new();
         let result = engine.play();
         assert!(matches!(result, Err(EngineError::InvalidState(_))));
+    }
+
+    #[test]
+    fn should_advance_position_while_playing() {
+        let mut engine = MockEngine::new();
+        engine
+            .load(&MediaSource::from_file("demo.mp3"))
+            .expect("load");
+        engine.play().expect("play");
+        std::thread::sleep(Duration::from_millis(30));
+        let position = engine.get_position();
+        assert!(position > Duration::ZERO);
+        engine.pause().expect("pause");
+        let paused_at = engine.get_position();
+        assert!(paused_at >= position);
     }
 }

@@ -36,4 +36,19 @@ impl PlaybackState {
     pub fn is_busy(self) -> bool {
         matches!(self, Self::Loading | Self::Buffering | Self::Seeking)
     }
+
+    /// Returns a stable English label suitable for UI chrome.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Idle => "Idle",
+            Self::Loading => "Loading",
+            Self::Playing => "Playing",
+            Self::Paused => "Paused",
+            Self::Buffering => "Buffering",
+            Self::Seeking => "Seeking",
+            Self::Stopped => "Stopped",
+            Self::Ended => "Ended",
+            Self::Error => "Error",
+        }
+    }
 }
