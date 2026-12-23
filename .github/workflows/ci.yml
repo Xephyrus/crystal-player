@@ -57,5 +57,10 @@ jobs:
       - name: cargo clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      # Type-check the real mpv backend without linking libmpv. This catches
+      # feature-gated compile/lint regressions while tests stay on MockEngine.
+      - name: cargo clippy (mpv feature)
+        run: cargo clippy --workspace --all-targets --locked --features crystal-player-app/mpv -- -D warnings
+
       - name: cargo test
         run: cargo test --workspace --locked

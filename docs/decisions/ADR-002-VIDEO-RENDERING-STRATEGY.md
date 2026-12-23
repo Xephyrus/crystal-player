@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (Phase 2 interim) — video embedding deferred to a Phase 3 spike.
+Accepted (interim) — audio-first remains in effect through Phase 3.3; the planned video-embedding spike has not started and is carried beyond Phase 3.
 
 ## Context
 
@@ -12,9 +12,9 @@ Phase 2 goals prioritize a reliable **audio** path and a threaded `MediaEngine` 
 
 ## Decision
 
-1. **Phase 2 ships audio-first**: initialize libmpv with `vo=null` (and related embedding-friendly options). Video pixels are not presented in the GPUI window yet.
+1. **Phase 2 and the completed Phase 3.1–3.3 ship audio-first**: initialize libmpv with `vo=null` (and related embedding-friendly options). Video pixels are not presented in the GPUI window yet.
 2. **Do not claim a video strategy is validated** until a documented spike proves: local MP4 loads, frames appear, audio plays, pause/seek/resize work, and resources release on window close (Windows first).
-3. **Candidate approaches for the Phase 3 spike** (to evaluate, not pre-commit):
+3. **Candidate approaches for the video-embedding spike** (still open after Phase 3; to evaluate, not pre-commit):
    - libmpv **Render API** (OpenGL/software) feeding a GPUI-compatible texture/surface
    - Platform **HWND / child window** VO hosted beside or under the GPUI view (Windows-first)
    - Temporary external VO only for debugging (not a product path)
@@ -29,7 +29,7 @@ Phase 2 goals prioritize a reliable **audio** path and a threaded `MediaEngine` 
 
 ### Negative / risks
 
-- Player page remains a placeholder for video/artwork until Phase 3.
+- The Player page has real cover artwork since Phase 3.3, but still has no video surface.
 - Some video-only edge cases cannot be tested end-to-end yet.
 
 ## Impact on architecture
@@ -37,6 +37,7 @@ Phase 2 goals prioritize a reliable **audio** path and a threaded `MediaEngine` 
 - `MpvEngine` lives in `crystal-player-engine` behind the `mpv` feature; the worker owns the `libmpv2::Mpv` handle.
 - UI continues to consume `PlaybackSnapshot` only.
 - When video lands, expect a dedicated render adapter module and an update to this ADR (status → superseded or expanded with the chosen path).
+- Status check after Phase 3.3: `MpvEngine` still sets `vo=null`, no GPUI render adapter exists, and video playback must not be advertised as supported.
 
 ## Related
 

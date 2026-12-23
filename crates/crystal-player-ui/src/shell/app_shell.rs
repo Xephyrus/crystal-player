@@ -73,11 +73,14 @@ impl AppShell {
                 let keep_going = this
                     .update(cx, |this, cx| {
                         let playing = this.state.playback_snapshot().is_playing();
-                        if playing {
-                            cx.notify();
-                        } else {
+                        if !playing {
                             this.progress_pump_active = false;
                         }
+                        // Notify on the final tick as well: transitioning out of
+                        // Playing (for example at the end of the last queued
+                        // track) must repaint the snapshot or the UI stays on
+                        // the previous "Playing" frame.
+                        cx.notify();
                         playing
                     })
                     .unwrap_or(false);

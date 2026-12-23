@@ -22,7 +22,8 @@
 | 语言 | Rust |
 | UI | GPUI + gpui_platform |
 | 播放 | libmpv |
-| 探测 / 封面 | FFmpeg（按需，非第二播放器） |
+| 探测 / 视频帧封面 | FFmpeg（按需，非第二播放器；后续） |
+| 封面 / 标签 | sidecar + lofty 嵌入图提取与缓存（Phase 3.3） |
 | 存储 | SQLite（rusqlite） |
 | 日志 | tracing |
 | 错误 | thiserror / anyhow |
@@ -99,9 +100,9 @@ crystal-player-app
 - 事件通道有界；Refresh 合并；`take_runtime_error` 上浮到控制栏
 - 音频优先：`vo=null`；demo 经 `resolve_demo_media_path()`
 - 脚本：`setup-mpv-windows.ps1` / `gen-demo-wav.ps1`
-- ADR-002：视频嵌入推迟到 Phase 3 spike
+- ADR-002：视频嵌入持续推迟；Phase 3.3 完成时仍未开始 video spike
 
-### Phase 3 — 播放器 UI（进行中 / 3.1–3.3 已落地）
+### Phase 3 — 播放器 UI（3.1–3.3 已完成）
 
 - 控制栏：进度条点击 seek、音量轨、静音、停止、±10s、上一曲 / 下一曲、倍速循环
 - Player 页：真实封面（sidecar / 嵌入标签）+ now-playing + 内存队列列表（视频面仍见 ADR-002）
@@ -111,15 +112,26 @@ crystal-player-app
 - 倍速：预设循环（0.5–2.0x），命令 `SetSpeed` / `CycleSpeed*`，快捷键 `[` / `]`
 - 封面：`infrastructure::resolve_cover_path`（sidecar + lofty 嵌入图缓存）；demo 含 `cover.png`
 - 快捷键：Space / ← → / ↑ ↓ / M / S / N / P / F / [ ]
-- 已知限制：`engine.load` / lofty 封面提取仍在 UI 线程同步等待（后台化留待后续）；字母快捷键暂无输入框上下文隔离
-- 待办：视频嵌入（ADR-002 spike）；完整 FFmpeg 探测 / 视频帧封面留待 Phase 4+
+- 已知限制：`engine.load` / lofty 封面提取仍在 UI 线程同步等待（后台化留待后续）；加载 15s 超时后不会取消 mpv 中仍在进行的加载；字母快捷键暂无输入框上下文隔离；进度/音量轨仅按下点击、无拖动；按钮 Tooltip 与完整 Active/Focus 视觉未补齐
+- 待办：视频嵌入（ADR-002 spike 尚未开始）；完整 FFmpeg 探测 / 视频帧封面留待 Phase 4+
 
-### Phase 4 — 媒体管理
+### Phase 3 复检与加固（已完成）
+
+- 真实 mpv 自然 EOF 改由观察 `eof-reached` 判定：`keep-open=yes` 下不产生 `EndFile(eof)`，原实现不会进入 `Ended`、不会自动下一曲、`Ended` 后重播也无效
+- 抽出纯状态机 `crystal-player-engine::state_machine`（flags → `PlaybackState`、`Stopped`/`Error` 防被动刷新覆盖），并补单测
+- 进度泵最后一次 tick 也 `cx.notify()`，修复最后一首播完界面停在旧 `Playing` 帧
+- `SeekBy` 在 duration 未知时正确相对前进；`LoadDemo` 加载失败不再污染队列选择
+- 控制栏按钮使用显式、稳定、唯一的 Element ID；`wait_until_file_ready` 不再用旧 duration 误判 `FileLoaded`
+- `setup-mpv-windows.ps1` 同时检查 DLL 与 MSVC import library，README 改为 dot-source 用法；`check.ps1` 与 CI 增加 `--features crystal-player-app/mpv` 的 clippy 检查
+- 新增 opt-in 真实 mpv 冒烟测试 `crystal-player-application/tests/mpv_runtime_smoke.rs`（播放位置推进 → 自然 EOF → `Ended` 重播 → `Stopped` 保持 → 队列自动下一曲）；本机 Windows x64 已通过
+- 真实 mpv 冒烟需本地 DLL + `mpv.lib`，不进入 CI；验证命令见 README / MEDIA_ENGINE
+
+### Phase 4 — 媒体管理（未开始）
 
 - 本地导入与扫描、元数据、SQLite
 - 历史与断点续播、收藏
 
-### Phase 5 — 高级功能
+### Phase 5 — 高级功能（规划）
 
 - 字幕 / 多音轨、均衡器、截图、流媒体、可视化等
 

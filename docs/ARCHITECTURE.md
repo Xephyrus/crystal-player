@@ -32,6 +32,7 @@ Rules:
 - Domain never imports GPUI, SQLite, or libmpv types.
 - UI never opens SQLite or holds libmpv pointers.
 - Application depends on `MediaEngine` via `Box<dyn MediaEngine>` (Phase 1.1+). Concrete backends stay behind the trait; `AppState::with_engine` supports injection in tests.
+- Known Phase 3.3 coupling: `crystal-player-application` calls `crystal_player_infrastructure::resolve_cover_path` directly and runs cover resolution on the UI thread. Moving cover resolution behind an application port / background task is follow-up debt.
 
 ## Runtime communication
 
@@ -46,7 +47,8 @@ GPUI View
 ```
 
 - **MockEngine** (default / CI): runs on the UI thread; wall-clock progress.
-- **MpvEngine** (`--features mpv`): worker owns `libmpv2::Mpv`; handle uses sync RPC for mutations and cached getters. `AppShell` keeps a short timer pump while `Playing`.
+- **MpvEngine** (`--features mpv`): worker owns `libmpv2::Mpv`; handle uses sync RPC for mutations and cached getters. Natural EOF is detected from the observed `eof-reached` property because `keep-open=yes` pauses at the end without sending `EndFile(eof)`. Pure flag→state rules and terminal-state preservation (`Stopped`/`Error`) live in `crystal-player-engine/src/state_machine.rs` and are unit-tested.
+- **Progress UI**: `AppShell` keeps a short timer pump while `Playing`; each tick polls `playback_snapshot()` and calls `cx.notify()`, including the final tick that leaves `Playing`, so `Ended`/`Paused` transitions repaint.
 - `create_default_engine()` returns `DefaultEngine { engine, startup_notice }`: prefers mpv when the feature is on; on failure uses Mock and a UI-visible notice.
 - Async engine errors can surface via `MediaEngine::take_runtime_error` into `status_message`.
 
@@ -79,6 +81,19 @@ AppState
 | `PlayerEvent` | engine | Engine → app notifications |
 | `PlaybackCommand` | application | UI → app intents |
 | `AppShell` | ui | Root GPUI view |
+
+## Testing
+
+- Default gate (same as CI): `pwsh -File .\scripts\check.ps1` — fmt, check, clippy (default and `crystal-player-app/mpv` without linking), and Mock-based workspace tests.
+- Opt-in real-backend smoke test (requires a local libmpv DLL + MSVC `mpv.lib`; not run in CI):
+
+  ```powershell
+  . .\scripts\setup-mpv-windows.ps1
+  $env:CRYSTAL_MPV_SMOKE = '1'
+  cargo test -p crystal-player-application --features crystal-player-engine/mpv --test mpv_runtime_smoke -- --nocapture
+  ```
+
+  It drives the real `MpvEngine` through `AppState` with a generated 4-second WAV: playback position advance, natural EOF → `Ended`, replay after `Ended`, `Stopped` persistence, and queue auto-advance. Without `CRYSTAL_MPV_SMOKE=1` the test returns immediately.
 
 ## Related decisions
 

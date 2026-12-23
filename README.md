@@ -9,7 +9,7 @@
 
 基于 **Rust + GPUI + libmpv** 的跨平台桌面音视频播放器（模块化单体架构）。
 
-当前处于 **Phase 3.3：倍速与真实封面（已落地）**。默认构建使用 `MockEngine`（CI 无需 DLL）；启用 `--features mpv` 且本机有 libmpv 时，走工作线程中的 `MpvEngine`（`vo=null`，视频内嵌见 ADR-002）。
+当前已完成 **Phase 3.1–3.3：播放控制、内存队列、倍速与真实封面**，下一阶段为 Phase 4 媒体管理。默认构建使用 `MockEngine`（CI 无需 DLL）；启用 `--features mpv` 且本机有 libmpv 时，走工作线程中的 `MpvEngine`（`vo=null`，Windows x64 已通过真实 mpv 运行冒烟验证；视频内嵌仍见 ADR-002）。
 
 ## 目标
 
@@ -25,7 +25,8 @@
 | 语言 | Rust (stable) |
 | UI | GPUI 0.3 + gpui_platform |
 | 播放引擎 | libmpv（feature `mpv`）/ MockEngine（默认） |
-| 媒体探测 | FFmpeg（按需，后续） |
+| 媒体探测 | FFmpeg（按需，后续；Phase 4+） |
+| 封面 / 标签 | sidecar 文件 + lofty 嵌入图提取与缓存（Phase 3.3） |
 | 数据库 | SQLite（Phase 4+） |
 | 日志 | tracing |
 | 错误 | thiserror |
@@ -38,6 +39,7 @@ crystal-player/
 │   ├── crystal-player-app/               # 进程入口；透传 feature mpv
 │   ├── crystal-player-ui/                # GPUI 视图、主题、组件
 │   ├── crystal-player-application/       # 用例、命令、AppState
+│   │   └── tests/mpv_runtime_smoke.rs    # 可选真实 mpv 冒烟测试（默认跳过）
 │   ├── crystal-player-domain/            # 领域模型（无 GPUI / 无引擎依赖）
 │   ├── crystal-player-engine/            # MediaEngine + Mock + Mpv（feature）
 │   ├── crystal-player-infrastructure/    # 封面解析等；数据库 / 扫描后续
@@ -50,7 +52,7 @@ crystal-player/
 └── scripts/
     ├── check.ps1                         # fmt / check / clippy / test
     ├── clean.ps1                         # 清理 target/
-    ├── setup-mpv-windows.ps1             # 检查 libmpv DLL
+    ├── setup-mpv-windows.ps1             # 检查 libmpv DLL + MSVC import library
     └── gen-demo-wav.ps1                  # 生成 demo WAV
 ```
 
@@ -60,7 +62,7 @@ crystal-player/
 2. Windows：MSVC + Windows SDK
 3. 构建产物默认在仓库 `target/`；勿把 `CARGO_TARGET_DIR` 指到无关目录
 4. 脚本优先 **PowerShell 7（`pwsh`）**
-5. 真实播放还需本机 **libmpv** DLL
+5. 真实播放还需本机 **libmpv**：运行 DLL（`mpv-2.dll` 等）以及 MSVC 链接用的 import library（`mpv.lib` 等）
 
 ## 快速开始
 
@@ -73,13 +75,28 @@ cargo run -p crystal-player-app
 真实 libmpv（音频优先）：
 
 ```powershell
-pwsh -File .\scripts\setup-mpv-windows.ps1
+# 在当前 pwsh 会话里 dot-source，PATH / LIB 才会保留到后续命令
+. .\scripts\setup-mpv-windows.ps1
 cargo run -p crystal-player-app --features mpv
 ```
 
+脚本会同时检查 DLL 与 MSVC import library，并把所在目录加入当前进程的 `PATH` / `LIB`。如果只拿到 DLL（例如只有 Scoop 的 `mpv` 包），`cargo build --features mpv` 会在链接阶段报 `LNK1181: mpv.lib`，需要补一个 libmpv dev 包中的 import library 或把它的目录加入 `LIB`。shinchiro 的 `mpv-dev` 包带 `libmpv.dll.a`（MinGW）但不含 MSVC `mpv.lib`，可从 DLL 导出生成，步骤见 [docs/MEDIA_ENGINE.md](docs/MEDIA_ENGINE.md#windows-libmpv-准备)。
+
+真实 libmpv 运行冒烟验证（需要已准备 DLL + import library；普通测试不依赖 libmpv）：
+
+```powershell
+. .\scripts\setup-mpv-windows.ps1
+$env:CRYSTAL_MPV_SMOKE = '1'
+cargo test -p crystal-player-application --features crystal-player-engine/mpv --test mpv_runtime_smoke -- --nocapture
+```
+
+该测试用临时生成的 4 秒 WAV 走真实 `MpvEngine`，覆盖播放后位置推进、自然 EOF 到 `Ended`、`Ended` 后重播、`Stopped` 不被被动刷新覆盖，以及队列自动下一曲。没有设置 `CRYSTAL_MPV_SMOKE=1` 时会立即跳过。
+
+> 真实 mpv 冒烟测试需要 DLL + import library，**不在 CI 中运行**；CI 只对 `mpv` feature 做不链接的 clippy 检查。
+
 **Load Demo** 会通过 `resolve_demo_media_path()` 定位 `resources/demo/sample.wav`，解析 sidecar `cover.png` 后加入内存队列并跳转 Player。控制栏支持进度条 seek、音量轨、静音、±10s、上一曲 / 下一曲、倍速循环；Player / Playlist 可点选队列项或 Clear Queue。快捷键：`Space` 播放/暂停，`←`/`→` seek，`↑`/`↓` 音量，`M` 静音，`S` 停止，`N`/`P` 下一曲/上一曲，`[`/`]` 倍速，`F` 全屏。无媒体 / 加载失败时控制栏显示错误文案。
 
-质量检查（与 CI 一致，**不**启用 `mpv`）：
+质量检查（与 CI 一致；测试与 clippy 默认不链接 libmpv，另对 `mpv` feature 做一次不链接的 clippy check）：
 
 ```powershell
 pwsh -File .\scripts\check.ps1
@@ -105,7 +122,8 @@ pwsh -File .\scripts\clean.ps1
 ## CI
 
 - **Format**（Ubuntu）：`cargo fmt --check`
-- **Clippy & Test**（Windows）：缓存；不加 `--features mpv`
+- **Clippy & Test**（Windows）：缓存；不加 `--features mpv` 运行测试
+- **Feature 编译检查**（Windows）：`cargo clippy --workspace --all-targets --locked --features crystal-player-app/mpv -- -D warnings`（只检查，不链接 DLL/libmpv）
 
 ## 当前阶段
 
@@ -114,8 +132,16 @@ pwsh -File .\scripts\clean.ps1
 - Phase 3.1：控制栏进度/音量、Player 占位页、快捷键 — **已完成**
 - Phase 3.2：内存播放队列、上一曲/下一曲、全屏 — **已完成**
 - Phase 3.3：倍速控制、sidecar/嵌入封面 — **已完成**（视频面仍见 ADR-002）
-- Phase 4+：媒体库 / 历史等
+- Phase 3 复检与加固：真实 mpv EOF/重播/状态机/队列/刷新修复与冒烟验证 — **已完成**
+- Phase 4：媒体库 / 历史等 — **未开始**
 - Phase 6（规划）：Release 产物与下载页（见 MAIN）
+
+## 已知限制
+
+- 视频嵌入尚未实现：当前为音频优先（`vo=null`），Player 页只有封面与占位信息，详见 [ADR-002](docs/decisions/ADR-002-VIDEO-RENDERING-STRATEGY.md)。
+- `MpvEngine::load` 与 lofty 封面提取仍在 UI 线程同步执行，慢文件或网络源可能阻塞界面（后台化留待后续）。
+- 加载超时 15 秒后不会主动取消 mpv 中仍在进行的加载；字母快捷键暂无文本输入上下文隔离。
+- 进度/音量轨当前只支持按下点击定位，未实现拖动；按钮 Tooltip 与完整 Active/Focus 状态尚未补齐。
 
 ## 许可证
 

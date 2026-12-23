@@ -204,48 +204,56 @@ where
                         .items_center()
                         .gap(space(SPACE_2))
                         .child(control_button(
+                            "ctrl-load-demo",
                             "Load Demo",
                             theme.bg_tertiary(),
                             true,
                             handlers.on_load_demo,
                         ))
                         .child(control_button(
+                            "ctrl-prev",
                             "Prev",
                             theme.bg_tertiary(),
                             snapshot.has_previous,
                             handlers.on_previous,
                         ))
                         .child(control_button(
+                            "ctrl-seek-back",
                             "-10s",
                             theme.bg_tertiary(),
                             true,
                             handlers.on_seek_back,
                         ))
                         .child(control_button(
+                            "ctrl-stop",
                             "Stop",
                             theme.bg_tertiary(),
                             true,
                             handlers.on_stop,
                         ))
                         .child(control_button(
+                            "ctrl-play",
                             play_label,
                             theme.accent(),
                             true,
                             handlers.on_toggle,
                         ))
                         .child(control_button(
+                            "ctrl-seek-forward",
                             "+10s",
                             theme.bg_tertiary(),
                             true,
                             handlers.on_seek_forward,
                         ))
                         .child(control_button(
+                            "ctrl-next",
                             "Next",
                             theme.bg_tertiary(),
                             snapshot.has_next,
                             handlers.on_next,
                         ))
                         .child(control_button(
+                            "ctrl-speed",
                             speed_label,
                             theme.bg_tertiary(),
                             true,
@@ -259,12 +267,14 @@ where
                         .gap(space(SPACE_2))
                         .min_w(size_px(220.0))
                         .child(control_button(
+                            "ctrl-mute",
                             mute_label,
                             theme.bg_tertiary(),
                             true,
                             handlers.on_toggle_mute,
                         ))
                         .child(control_button(
+                            "ctrl-volume-down",
                             "−",
                             theme.bg_tertiary(),
                             true,
@@ -277,6 +287,7 @@ where
                             handlers.on_volume_bounds,
                         ))
                         .child(control_button(
+                            "ctrl-volume-up",
                             "+",
                             theme.bg_tertiary(),
                             true,
@@ -375,6 +386,7 @@ fn volume_track(
 }
 
 fn control_button(
+    id: &'static str,
     label: impl Into<SharedString>,
     background: Rgba,
     enabled: bool,
@@ -382,29 +394,11 @@ fn control_button(
 ) -> impl IntoElement {
     let theme = Theme;
     let label = label.into();
-    // Stable element id so Mute/Unmute and speed label changes do not remount.
-    let id_label = label
-        .chars()
-        .map(|ch| {
-            if ch.is_ascii_alphanumeric() {
-                ch.to_ascii_lowercase()
-            } else {
-                '-'
-            }
-        })
-        .collect::<String>();
-    let id = if id_label.ends_with('x') && id_label.contains('.') {
-        "ctrl-speed".to_owned()
-    } else if id_label == "mute" || id_label == "unmute" {
-        "ctrl-mute".to_owned()
-    } else if id_label == "play" || id_label == "pause" {
-        "ctrl-play".to_owned()
-    } else {
-        format!("ctrl-{id_label}")
-    };
 
     div()
-        .id(SharedString::from(id))
+        // Callers pass a stable, unique id so changing the label (Play/Pause,
+        // Mute/Unmute, speed) does not remount state or collide with siblings.
+        .id(id)
         .px(space(SPACE_3))
         .py(space(SPACE_2))
         .rounded(radius(RADIUS_MD))

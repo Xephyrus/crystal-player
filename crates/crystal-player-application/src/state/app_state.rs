@@ -171,13 +171,8 @@ impl AppState {
                 }
                 self.auto_advanced_from = None;
                 let current = self.engine.get_position();
-                let duration = self.engine.get_duration().unwrap_or(current);
-                let target = if delta_secs >= 0 {
-                    current.saturating_add(Duration::from_secs(delta_secs as u64))
-                } else {
-                    current.saturating_sub(Duration::from_secs((-delta_secs) as u64))
-                };
-                self.engine.seek(target.min(duration))?;
+                let target = relative_seek_target(current, self.engine.get_duration(), delta_secs);
+                self.engine.seek(target)?;
             }
             PlaybackCommand::SetVolume(volume) => self.engine.set_volume(volume)?,
             PlaybackCommand::AdjustVolume(delta) => {
@@ -206,9 +201,11 @@ impl AppState {
                     )
                 })?;
                 let item = media_item_with_cover(path);
-                self.queue.push(item.clone(), true);
+                // Load first so a failed load does not leave the queue pointing
+                // at an item that is not playing.
+                self.load_media(&item)?;
+                self.queue.push(item, true);
                 self.auto_advanced_from = None;
-                self.load_and_play(&item, false)?;
                 self.navigate_to(NavigationSection::Player);
             }
             PlaybackCommand::PlayNext => {
@@ -379,6 +376,22 @@ fn sources_match(left: &MediaSource, right: &MediaSource) -> bool {
         (MediaSource::Url(a), MediaSource::Url(b)) => a == b,
         _ => false,
     }
+}
+
+/// Computes an absolute seek target for a relative seek, clamped only when the
+/// media duration is known (streams often report no duration at all).
+fn relative_seek_target(
+    current: Duration,
+    duration: Option<Duration>,
+    delta_secs: i64,
+) -> Duration {
+    let offset = Duration::from_secs(delta_secs.unsigned_abs());
+    let target = if delta_secs >= 0 {
+        current.saturating_add(offset)
+    } else {
+        current.saturating_sub(offset)
+    };
+    duration.map_or(target, |duration| target.min(duration))
 }
 
 #[cfg(test)]
@@ -748,5 +761,78 @@ mod tests {
         assert!(snapshot.queue[0].is_current);
         assert_eq!(snapshot.state, PlaybackState::Playing);
         assert_eq!(state.current_section(), NavigationSection::Player);
+    }
+
+    #[test]
+    fn should_seek_forward_when_duration_is_unknown() {
+        assert_eq!(
+            relative_seek_target(Duration::from_secs(30), None, 10),
+            Duration::from_secs(40)
+        );
+        assert_eq!(
+            relative_seek_target(Duration::from_secs(5), None, -10),
+            Duration::ZERO
+        );
+    }
+
+    #[test]
+    fn should_clamp_relative_seek_when_duration_is_known() {
+        assert_eq!(
+            relative_seek_target(Duration::from_secs(170), Some(Duration::from_secs(180)), 10),
+            Duration::from_secs(180)
+        );
+        assert_eq!(
+            relative_seek_target(
+                Duration::from_secs(170),
+                Some(Duration::from_secs(180)),
+                -10
+            ),
+            Duration::from_secs(160)
+        );
+    }
+
+    #[test]
+    fn should_handle_extreme_relative_seek_deltas() {
+        let current = Duration::from_secs(30);
+        assert_eq!(
+            relative_seek_target(current, None, i64::MIN),
+            Duration::ZERO
+        );
+        assert_eq!(
+            relative_seek_target(current, None, i64::MAX),
+            Duration::from_secs(30 + i64::MAX as u64)
+        );
+    }
+
+    #[test]
+    fn should_not_enqueue_demo_when_load_fails() {
+        let mut state = AppState::with_engine(Box::new(FailingLoadEngine::always_fail()));
+        let error = state
+            .dispatch_playback(PlaybackCommand::LoadDemo)
+            .expect_err("load demo should fail");
+        assert!(matches!(error, PlaybackCommandError::Engine(_)));
+
+        let snapshot = state.playback_snapshot();
+        assert!(snapshot.queue.is_empty());
+        assert!(snapshot.current_media.is_none());
+        assert_eq!(state.current_section(), NavigationSection::Home);
+    }
+
+    #[test]
+    fn should_keep_existing_queue_when_demo_load_fails() {
+        let mut state = test_state();
+        state
+            .execute_playback(PlaybackCommand::LoadDemo)
+            .expect("load demo");
+        let queue_len = state.queue.len();
+        let current_index = state.queue.current_index();
+
+        state.engine = Box::new(FailingLoadEngine::always_fail());
+        let error = state
+            .execute_playback(PlaybackCommand::LoadDemo)
+            .expect_err("load demo should fail");
+        assert!(matches!(error, PlaybackCommandError::Engine(_)));
+        assert_eq!(state.queue.len(), queue_len);
+        assert_eq!(state.queue.current_index(), current_index);
     }
 }

@@ -51,7 +51,7 @@ All application code depends on the `MediaEngine` trait in `crystal-player-engin
 ### Negative / risks
 
 - FFI and dynamic library packaging on Windows/macOS/Linux
-- GPUI + libmpv video rendering needs an early technical spike (see future ADR-002)
+- GPUI + libmpv video rendering still needs its technical spike (see [ADR-002](ADR-002-VIDEO-RENDERING-STRATEGY.md); not started as of Phase 3.3)
 - Must not introduce GStreamer/Symphonia as parallel playback engines
 
 ## Impact on architecture

@@ -24,6 +24,10 @@ Write-Host '== cargo clippy ==' -ForegroundColor Cyan
 cargo clippy --workspace --all-targets -- -D warnings
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+Write-Host '== cargo clippy (mpv feature, type-check only) ==' -ForegroundColor Cyan
+cargo clippy --workspace --all-targets --features crystal-player-app/mpv -- -D warnings
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 Write-Host '== cargo test ==' -ForegroundColor Cyan
 cargo test --workspace
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

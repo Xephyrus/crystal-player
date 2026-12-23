@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use tracing::{debug, error, warn};
 
 use super::backend::{self, create_mpv};
+use crate::state_machine::preserve_terminal_state;
 use crate::{EngineError, PlayerEvent};
 
 const POSITION_EVENT_MIN_INTERVAL: Duration = Duration::from_millis(100);
@@ -220,6 +221,10 @@ fn observe_core_properties(mpv: &libmpv2::Mpv) -> Result<(), EngineError> {
         .map_err(|error| backend::map_mpv_error("observe speed", error))?;
     mpv.observe_property("mute", Format::Flag, 6)
         .map_err(|error| backend::map_mpv_error("observe mute", error))?;
+    // With `keep-open=yes`, mpv pauses at EOF and signals completion through
+    // this property instead of sending `EndFile(eof)`.
+    mpv.observe_property("eof-reached", Format::Flag, 7)
+        .map_err(|error| backend::map_mpv_error("observe eof-reached", error))?;
     Ok(())
 }
 
@@ -311,10 +316,10 @@ fn handle_command(
                 };
                 prepare.and_then(|_| {
                     backend::play(mpv).inspect(|_| {
-                        refresh_runtime_cache(mpv, cache, *eof_reached);
+                        refresh_runtime_cache(mpv, cache, *eof_reached, true);
                         emit(
                             event_tx,
-                            PlayerEvent::PlaybackStateChanged(PlaybackState::Playing),
+                            PlayerEvent::PlaybackStateChanged(cache_state(cache)),
                         );
                     })
                 })
@@ -332,10 +337,10 @@ fn handle_command(
                 ))
             } else {
                 backend::pause(mpv).inspect(|_| {
-                    refresh_runtime_cache(mpv, cache, *eof_reached);
+                    refresh_runtime_cache(mpv, cache, *eof_reached, true);
                     emit(
                         event_tx,
-                        PlayerEvent::PlaybackStateChanged(PlaybackState::Paused),
+                        PlayerEvent::PlaybackStateChanged(cache_state(cache)),
                     );
                 })
             };
@@ -403,7 +408,7 @@ fn handle_command(
             let _ = reply.send(result);
         }
         EngineCommand::Refresh => {
-            refresh_runtime_cache(mpv, cache, *eof_reached);
+            refresh_runtime_cache(mpv, cache, *eof_reached, false);
             maybe_emit_position(cache, event_tx, last_position_emit, true);
         }
         EngineCommand::Quit => {}
@@ -456,6 +461,7 @@ fn drain_mpv_events(
                         PlayerEvent::PlaybackStateChanged(PlaybackState::Error),
                     );
                 } else {
+                    let was_ended = cache_state(cache) == PlaybackState::Ended;
                     *eof_reached = true;
                     update_cache(cache, |snap| {
                         snap.state = PlaybackState::Ended;
@@ -463,11 +469,13 @@ fn drain_mpv_events(
                             snap.position = duration;
                         }
                     });
-                    emit(event_tx, PlayerEvent::PlaybackFinished);
-                    emit(
-                        event_tx,
-                        PlayerEvent::PlaybackStateChanged(PlaybackState::Ended),
-                    );
+                    if !was_ended {
+                        emit(event_tx, PlayerEvent::PlaybackFinished);
+                        emit(
+                            event_tx,
+                            PlayerEvent::PlaybackStateChanged(PlaybackState::Ended),
+                        );
+                    }
                 }
             }
             Some(Ok(Event::PropertyChange { name, change, .. })) => match name {
@@ -494,13 +502,45 @@ fn drain_mpv_events(
                 }
                 "pause" => {
                     if let Some(paused) = backend::property_bool(&change) {
-                        let state = backend::playback_state_from_flags(
+                        let derived = backend::playback_state_from_flags(
                             cache_has_media(cache),
                             paused,
                             *eof_reached,
                         );
-                        update_cache(cache, |snap| snap.state = state);
-                        emit(event_tx, PlayerEvent::PlaybackStateChanged(state));
+                        update_cache(cache, |snap| {
+                            snap.state = preserve_terminal_state(snap.state, derived, false);
+                        });
+                        emit(
+                            event_tx,
+                            PlayerEvent::PlaybackStateChanged(cache_state(cache)),
+                        );
+                    }
+                }
+                "eof-reached" => {
+                    if let Some(reached) = backend::property_bool(&change) {
+                        let was_reached = *eof_reached;
+                        *eof_reached = reached;
+                        if reached {
+                            if cache_state(cache) != PlaybackState::Ended {
+                                update_cache(cache, |snap| {
+                                    snap.state = PlaybackState::Ended;
+                                    if let Some(duration) = snap.duration {
+                                        snap.position = duration;
+                                    }
+                                });
+                                emit(event_tx, PlayerEvent::PlaybackFinished);
+                                emit(
+                                    event_tx,
+                                    PlayerEvent::PlaybackStateChanged(PlaybackState::Ended),
+                                );
+                            }
+                        } else if was_reached {
+                            refresh_runtime_cache(mpv, cache, false, false);
+                            emit(
+                                event_tx,
+                                PlayerEvent::PlaybackStateChanged(cache_state(cache)),
+                            );
+                        }
                     }
                 }
                 "volume" => {
@@ -525,7 +565,7 @@ fn drain_mpv_events(
                 _ => {}
             },
             Some(Ok(Event::Seek | Event::PlaybackRestart | Event::StartFile)) => {
-                refresh_runtime_cache(mpv, cache, *eof_reached);
+                refresh_runtime_cache(mpv, cache, *eof_reached, false);
             }
             Some(Ok(_)) => {}
             Some(Err(error)) => {
@@ -544,6 +584,7 @@ fn refresh_runtime_cache(
     mpv: &libmpv2::Mpv,
     cache: &Arc<Mutex<CachedSnapshot>>,
     eof_reached: bool,
+    force_state: bool,
 ) {
     let paused = backend::read_paused(mpv);
     let position = backend::read_position(mpv);
@@ -563,7 +604,8 @@ fn refresh_runtime_cache(
         snap.volume = volume;
         snap.speed = speed;
         snap.is_muted = muted;
-        snap.state = backend::playback_state_from_flags(has_media, paused, eof_reached);
+        let derived = backend::playback_state_from_flags(has_media, paused, eof_reached);
+        snap.state = preserve_terminal_state(snap.state, derived, force_state);
     });
 }
 

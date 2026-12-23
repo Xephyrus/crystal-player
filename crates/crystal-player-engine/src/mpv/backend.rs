@@ -4,7 +4,7 @@ use crystal_player_common::{
     DEFAULT_PLAYBACK_SPEED, DEFAULT_VOLUME, MAX_PLAYBACK_SPEED, MAX_VOLUME, MIN_PLAYBACK_SPEED,
     MIN_VOLUME,
 };
-use crystal_player_domain::{MediaItem, MediaSource, PlaybackState};
+use crystal_player_domain::{MediaItem, MediaSource};
 use libmpv2::Mpv;
 use libmpv2::events::{Event, PropertyData};
 use libmpv2::mpv_end_file_reason;
@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use tracing::{debug, info, warn};
 
 use crate::EngineError;
+pub(crate) use crate::state_machine::playback_state_from_flags;
 
 const LOAD_WAIT_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -108,12 +109,9 @@ fn wait_until_file_ready(mpv: &Mpv) -> Result<(), EngineError> {
 
         let timeout_secs = remaining.as_secs_f64().clamp(0.01, 0.25);
         match mpv.wait_event(timeout_secs) {
-            None => {
-                // No event this slice; if duration is already known the core is likely ready.
-                if read_duration(mpv).is_some() {
-                    return Ok(());
-                }
-            }
+            // Keep waiting: a stale duration from the previous file must not be
+            // mistaken for the new file being ready.
+            None => {}
             Some(Ok(Event::FileLoaded)) => return Ok(()),
             Some(Ok(Event::EndFile(reason))) if reason == mpv_end_file_reason::Error => {
                 return Err(EngineError::LoadFailed(
@@ -230,24 +228,6 @@ pub(crate) fn duration_from_secs(seconds: f64) -> Duration {
         return Duration::ZERO;
     }
     Duration::from_secs_f64(seconds)
-}
-
-pub(crate) fn playback_state_from_flags(
-    has_media: bool,
-    paused: bool,
-    eof_reached: bool,
-) -> PlaybackState {
-    if !has_media {
-        return PlaybackState::Idle;
-    }
-    if eof_reached {
-        return PlaybackState::Ended;
-    }
-    if paused {
-        PlaybackState::Paused
-    } else {
-        PlaybackState::Playing
-    }
 }
 
 pub(crate) fn property_f64(change: &PropertyData<'_>) -> Option<f64> {

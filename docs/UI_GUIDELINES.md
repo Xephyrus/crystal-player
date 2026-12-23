@@ -22,7 +22,7 @@ GPUI is the only desktop UI framework. Theme and layout tokens must stay central
 
 Pages: Home, Player, Library, Playlist, History, Favorites, Settings — each under `views/<name>/` (or a single module per page while thin).
 
-Phase 3.1–3.3 control bar: progress/volume tracks, stop/mute/seek/prev/next, speed cycle button, and `status_message` for failures. Player shows cover art via GPUI `img` when `MediaItem.thumbnail` is set; Playlist shows the in-memory queue. Global shortcuts on `AppShell`: `Space` / arrows / `M` / `S` / `N` / `P` / `F` (fullscreen) / `[` `]` (speed).
+Phase 3.1–3.3 control bar: progress/volume tracks, stop/mute/seek/prev/next, speed cycle button, and `status_message` for failures. Action buttons get explicit stable IDs from the caller (`control_button(id, label, …)`) so Play/Pause, Mute/Unmute and speed label changes never change element identity or collide with sibling buttons. Progress/volume tracks currently respond to mouse-down/click only — drag scrubbing is not implemented yet. Player shows cover art via GPUI `img` when `MediaItem.thumbnail` is set; Playlist shows the in-memory queue. Global shortcuts on `AppShell`: `Space` / arrows / `M` / `S` / `N` / `P` / `F` (fullscreen) / `[` `]` (speed).
 
 ## Design tokens
 
@@ -46,6 +46,8 @@ Spacing is a **4px grid** (`SPACE_1` … `SPACE_10`). Radii: SM 6 / MD 8 / LG 12
 
 Do not scatter hard-coded colors or spacing in views; map tokens through `Theme` helpers to GPUI types.
 
+Known debt: a few controls still use raw pixel literals (e.g. `px(10.0)`, `size_px(44.0)`, `size_px(280.0)`); moving them into named size/spacing tokens is follow-up work.
+
 ## Components
 
 ```text
@@ -64,10 +66,18 @@ Component names: `IconButton`, `PlaybackControls`, `MediaCard` — never `MyButt
 
 Interaction states to cover: default, hover, active, focused, disabled, loading (when async). Empty lists need empty states; icon buttons need tooltips.
 
+Current gaps: control buttons are text buttons without tooltips, and active/focused styling is minimal; these still need to be filled in to match the states above.
+
 ## State
 
 - Shared playback/navigation: `AppState` in application layer (`Box<dyn MediaEngine>` + optional status message).
 - UI reads `PlaybackSnapshot`; it does not own a parallel play/pause boolean.
-- While Playing, `AppShell` may schedule a short timer to `cx.notify()` so progress labels update.
+- While Playing, `AppShell` runs a ~250 ms timer pump that calls `playback_snapshot()` and `cx.notify()` on every tick — including the final tick that leaves `Playing` — so progress and the `Ended`/`Paused` transition repaint. The pump stops itself once playback is no longer `Playing`.
 - Page-local UI only in the view.
 - No libmpv / SQLite access from components.
+
+## Known limitations (after Phase 3.3)
+
+- Letter shortcuts are global with no text-input context isolation yet (settings/search inputs will need to be excluded).
+- No video surface yet: Player shows cover artwork / now-playing placeholders; see ADR-002.
+- Real cover resolution (including lofty tag probing) still runs synchronously on the UI thread.

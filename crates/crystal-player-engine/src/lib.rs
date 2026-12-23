@@ -6,6 +6,9 @@ pub mod factory;
 pub mod mock;
 pub mod traits;
 
+#[cfg(any(feature = "mpv", test))]
+mod state_machine;
+
 #[cfg(feature = "mpv")]
 pub mod mpv;
 
