@@ -1,0 +1,22 @@
+[package]
+name = "crystal-player-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+default-run = "crystal-player-app"
+
+[[bin]]
+name = "crystal-player-app"
+path = "src/main.rs"
+
+[dependencies]
+crystal-player-ui = { workspace = true }
+crystal-player-common = { workspace = true }
+gpui = { workspace = true }
+gpui_platform = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[lints]
+workspace = true

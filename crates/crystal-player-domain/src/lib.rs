@@ -1,0 +1,11 @@
+//! Domain models and business rules for Crystal Player.
+//!
+//! This crate must not depend on GPUI, SQLite, or libmpv.
+
+pub mod error;
+pub mod media;
+pub mod playback;
+
+pub use error::DomainError;
+pub use media::{MediaId, MediaItem, MediaSource};
+pub use playback::PlaybackState;

@@ -1,0 +1,16 @@
+[package]
+name = "crystal-player-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "GPUI presentation layer for Crystal Player"
+
+[dependencies]
+crystal-player-common = { workspace = true }
+crystal-player-application = { workspace = true }
+gpui = { workspace = true }
+tracing = { workspace = true }
+
+[lints]
+workspace = true

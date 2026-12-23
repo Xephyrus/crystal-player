@@ -1,0 +1,115 @@
+# Crystal Player — 整体规划
+
+> 详细强制规范见根目录 [AGENTS.md](../AGENTS.md)。架构 / UI / 引擎细节见同目录其它文档。  
+> 本文保留产品定位、技术选型与分期路线；与 AGENTS 冲突时以 **AGENTS.md** 为准。
+
+## 定位
+
+基于 **Rust + GPUI + libmpv** 的跨平台桌面音视频播放器，采用 **Cargo Workspace 模块化单体**（非微服务）。
+
+设计原则：
+
+1. UI 与播放引擎彻底解耦（GPUI 不负责解码）。
+2. 播放能力统一抽象为 `MediaEngine`。
+3. 格式兼容优先（成熟引擎，不自研解码栈）。
+4. 模块职责清晰。
+5. 规范适度严格，避免为架构而架构。
+
+## 技术栈
+
+| 类别 | 技术 |
+|------|------|
+| 语言 | Rust |
+| UI | GPUI + gpui_platform |
+| 播放 | libmpv |
+| 探测 / 封面 | FFmpeg（按需，非第二播放器） |
+| 存储 | SQLite（rusqlite） |
+| 日志 | tracing |
+| 错误 | thiserror / anyhow |
+
+## Workspace 结构
+
+```text
+crystal-player/
+├── crates/
+│   ├── crystal-player-app/
+│   ├── crystal-player-ui/
+│   ├── crystal-player-application/
+│   ├── crystal-player-domain/
+│   ├── crystal-player-engine/
+│   ├── crystal-player-infrastructure/
+│   └── crystal-player-common/
+├── docs/
+├── migrations/
+├── resources/
+├── tests/
+└── scripts/
+```
+
+依赖方向摘要：
+
+```text
+app → ui → application → domain
+                 ↘ engine → domain
+infrastructure → domain （及后续 engine）
+* → common
+```
+
+## 分期路线
+
+### Phase 1 — 基础工程（已完成）
+
+- Cargo Workspace 与工程配置
+- GPUI 主窗口、深色主题、侧边栏导航
+- tracing / 错误类型骨架
+- `MockEngine` + `AppState`
+- README / ADR-001 / 架构类文档
+
+### Phase 2 — 媒体引擎
+
+- 集成 libmpv（Windows 优先）
+- `MpvEngine` 实现 `MediaEngine`
+- 媒体工作线程 + 命令 / 事件通道
+- 播放 / 暂停 / 停止 / seek / 音量 / 倍速
+- 音频优先；视频渲染路径做技术验证并写 ADR-002
+
+### Phase 3 — 播放器 UI
+
+- 播放控制栏成品、进度条、音量
+- 视频区域 / 音频封面
+- 播放队列、全屏、快捷键
+
+### Phase 4 — 媒体管理
+
+- 本地导入与扫描、元数据、SQLite
+- 历史与断点续播、收藏
+
+### Phase 5 — 高级功能
+
+- 字幕 / 多音轨、均衡器、截图、流媒体、可视化等
+
+### Phase 6 — 发布与优化
+
+- 安装包、动态库分发、硬解与性能、自动更新
+- **CI / 产物分发（后续）**
+  - 继续强化跨平台 CI（缓存、并行、按需矩阵）
+  - 通过 GitHub Actions 构建并将可执行文件 / 安装包托管在 **GitHub Releases（或 Actions Artifacts）**
+  - 增加小型前端引导页，方便用户选择平台并下载对应编译产物（不在本阶段实现）
+
+## 五条强制规则（摘要）
+
+1. 禁止 UI 耦合业务（直接 SQLite / FFmpeg / libmpv 指针）。
+2. 业务只依赖 `MediaEngine` 抽象。
+3. 媒体相关耗时操作必须后台化。
+4. UI 必须使用统一 Design Token。
+5. 复杂决策必须写 ADR。
+
+## 相关文档
+
+| 文档 | 内容 |
+|------|------|
+| [AGENTS.md](../AGENTS.md) | AI / 协作者最高规范 |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | 分层与模块 |
+| [UI_GUIDELINES.md](UI_GUIDELINES.md) | GPUI 与组件 |
+| [MEDIA_ENGINE.md](MEDIA_ENGINE.md) | 引擎与渲染风险 |
+| [decisions/](decisions/) | ADR |

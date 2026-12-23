@@ -1,0 +1,17 @@
+[package]
+name = "crystal-player-application"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Application services, commands, and state for Crystal Player"
+
+[dependencies]
+crystal-player-common = { workspace = true }
+crystal-player-domain = { workspace = true }
+crystal-player-engine = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[lints]
+workspace = true

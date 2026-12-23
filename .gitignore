@@ -1,0 +1,15 @@
+/target/
+**/target/
+.DS_Store
+*.pdb
+*.ilk
+*.exe
+!scripts/**
+.env
+.env.*
+.idea/
+.vscode/
+*.swp
+*.swo
+.cursor/
+agent-tools/

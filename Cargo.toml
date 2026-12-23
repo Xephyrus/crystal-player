@@ -1,0 +1,41 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/crystal-player-app",
+    "crates/crystal-player-ui",
+    "crates/crystal-player-application",
+    "crates/crystal-player-domain",
+    "crates/crystal-player-engine",
+    "crates/crystal-player-infrastructure",
+    "crates/crystal-player-common",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.85"
+
+[workspace.dependencies]
+crystal-player-ui = { path = "crates/crystal-player-ui" }
+crystal-player-application = { path = "crates/crystal-player-application" }
+crystal-player-domain = { path = "crates/crystal-player-domain" }
+crystal-player-engine = { path = "crates/crystal-player-engine" }
+crystal-player-common = { path = "crates/crystal-player-common" }
+# crystal-player-infrastructure stays a workspace member; path dep added when app wires it.
+
+gpui = "0.3"
+gpui_platform = "0.3"
+
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+serde = { version = "1", features = ["derive"] }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"

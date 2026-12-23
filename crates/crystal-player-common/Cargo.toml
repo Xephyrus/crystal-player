@@ -1,0 +1,12 @@
+[package]
+name = "crystal-player-common"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Shared constants and utilities for Crystal Player"
+
+[dependencies]
+
+[lints]
+workspace = true

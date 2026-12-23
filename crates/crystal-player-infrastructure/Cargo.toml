@@ -1,0 +1,13 @@
+[package]
+name = "crystal-player-infrastructure"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Infrastructure adapters for Crystal Player"
+
+# Domain/common deps will return when repositories and scanners are implemented.
+[dependencies]
+
+[lints]
+workspace = true
