@@ -3,7 +3,7 @@
 use std::env;
 use std::path::{Path, PathBuf};
 
-use crate::DEMO_MEDIA_RELATIVE_PATH;
+use crate::{DEMO_COVER_RELATIVE_PATH, DEMO_MEDIA_RELATIVE_PATH};
 
 /// Resolves the demo media file to an existing absolute path.
 ///
@@ -11,7 +11,16 @@ use crate::DEMO_MEDIA_RELATIVE_PATH;
 /// near the executable so `Load Demo` works when launched from `target/debug`
 /// or a crate subdirectory under the workspace.
 pub fn resolve_demo_media_path() -> Option<PathBuf> {
-    let relative = Path::new(DEMO_MEDIA_RELATIVE_PATH);
+    resolve_workspace_relative(DEMO_MEDIA_RELATIVE_PATH)
+}
+
+/// Resolves the demo cover image to an existing absolute path.
+pub fn resolve_demo_cover_path() -> Option<PathBuf> {
+    resolve_workspace_relative(DEMO_COVER_RELATIVE_PATH)
+}
+
+fn resolve_workspace_relative(relative: &str) -> Option<PathBuf> {
+    let relative = Path::new(relative);
     let mut candidates = Vec::new();
 
     if let Ok(cwd) = env::current_dir() {
@@ -49,6 +58,16 @@ mod tests {
             assert!(
                 resolve_demo_media_path().is_some(),
                 "expected to resolve {DEMO_MEDIA_RELATIVE_PATH}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_find_demo_cover_when_present() {
+        if Path::new(DEMO_COVER_RELATIVE_PATH).is_file() {
+            assert!(
+                resolve_demo_cover_path().is_some(),
+                "expected to resolve {DEMO_COVER_RELATIVE_PATH}"
             );
         }
     }

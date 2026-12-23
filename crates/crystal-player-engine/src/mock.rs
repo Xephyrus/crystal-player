@@ -1,6 +1,9 @@
 //! In-memory media engine used for UI and application development.
 
-use crystal_player_common::{DEFAULT_PLAYBACK_SPEED, DEFAULT_VOLUME, MAX_VOLUME, MIN_VOLUME};
+use crystal_player_common::{
+    DEFAULT_PLAYBACK_SPEED, DEFAULT_VOLUME, MAX_PLAYBACK_SPEED, MAX_VOLUME, MIN_PLAYBACK_SPEED,
+    MIN_VOLUME,
+};
 use crystal_player_domain::{MediaItem, MediaSource, PlaybackState};
 use std::time::{Duration, Instant};
 use tracing::{debug, info};
@@ -203,9 +206,9 @@ impl MediaEngine for MockEngine {
     }
 
     fn set_speed(&mut self, speed: f64) -> Result<(), EngineError> {
-        if !(0.25..=4.0).contains(&speed) {
+        if !(MIN_PLAYBACK_SPEED..=MAX_PLAYBACK_SPEED).contains(&speed) {
             return Err(EngineError::InvalidSpeed(format!(
-                "speed {speed} is outside 0.25..=4.0"
+                "speed {speed} is outside {MIN_PLAYBACK_SPEED}..={MAX_PLAYBACK_SPEED}"
             )));
         }
 

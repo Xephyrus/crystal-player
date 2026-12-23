@@ -9,7 +9,7 @@
 
 基于 **Rust + GPUI + libmpv** 的跨平台桌面音视频播放器（模块化单体架构）。
 
-当前处于 **Phase 3.2：播放队列与全屏（已落地）**。默认构建使用 `MockEngine`（CI 无需 DLL）；启用 `--features mpv` 且本机有 libmpv 时，走工作线程中的 `MpvEngine`（`vo=null`，视频内嵌见 ADR-002）。
+当前处于 **Phase 3.3：倍速与真实封面（已落地）**。默认构建使用 `MockEngine`（CI 无需 DLL）；启用 `--features mpv` 且本机有 libmpv 时，走工作线程中的 `MpvEngine`（`vo=null`，视频内嵌见 ADR-002）。
 
 ## 目标
 
@@ -33,21 +33,25 @@
 ## 仓库结构
 
 ```text
-crates/
-  crystal-player-app/             # 进程入口；透传 feature mpv
-  crystal-player-ui/              # GPUI 视图、主题、组件
-  crystal-player-application/     # 用例、命令、AppState
-  crystal-player-domain/          # 领域模型（无 GPUI / 无引擎依赖）
-  crystal-player-engine/          # MediaEngine + Mock + Mpv（feature）
-  crystal-player-infrastructure/  # 数据库 / 扫描等占位
-  crystal-player-common/          # 常量、demo 路径解析
-docs/                             # 规划与 ADR
-resources/demo/sample.wav         # Load Demo 样例
-scripts/
-  check.ps1                       # fmt / check / clippy / test
-  clean.ps1                       # 清理 target/
-  setup-mpv-windows.ps1           # 检查 libmpv DLL
-  gen-demo-wav.ps1                # 生成 demo WAV
+crystal-player/
+├── crates/
+│   ├── crystal-player-app/               # 进程入口；透传 feature mpv
+│   ├── crystal-player-ui/                # GPUI 视图、主题、组件
+│   ├── crystal-player-application/       # 用例、命令、AppState
+│   ├── crystal-player-domain/            # 领域模型（无 GPUI / 无引擎依赖）
+│   ├── crystal-player-engine/            # MediaEngine + Mock + Mpv（feature）
+│   ├── crystal-player-infrastructure/    # 封面解析等；数据库 / 扫描后续
+│   └── crystal-player-common/            # 常量、demo 路径解析
+├── docs/                                 # 规划与 ADR
+├── resources/
+│   └── demo/
+│       ├── sample.wav                    # Load Demo 样例
+│       └── cover.png                     # Demo sidecar 封面
+└── scripts/
+    ├── check.ps1                         # fmt / check / clippy / test
+    ├── clean.ps1                         # 清理 target/
+    ├── setup-mpv-windows.ps1             # 检查 libmpv DLL
+    └── gen-demo-wav.ps1                  # 生成 demo WAV
 ```
 
 ## 环境要求
@@ -73,7 +77,7 @@ pwsh -File .\scripts\setup-mpv-windows.ps1
 cargo run -p crystal-player-app --features mpv
 ```
 
-**Load Demo** 会通过 `resolve_demo_media_path()` 定位 `resources/demo/sample.wav`，加入内存队列并跳转 Player。控制栏支持进度条 seek、音量轨、静音、±10s、上一曲 / 下一曲；Player / Playlist 可点选队列项或 Clear Queue。快捷键：`Space` 播放/暂停，`←`/`→` seek，`↑`/`↓` 音量，`M` 静音，`S` 停止，`N`/`P` 下一曲/上一曲，`F` 全屏。无媒体 / 加载失败时控制栏显示错误文案。
+**Load Demo** 会通过 `resolve_demo_media_path()` 定位 `resources/demo/sample.wav`，解析 sidecar `cover.png` 后加入内存队列并跳转 Player。控制栏支持进度条 seek、音量轨、静音、±10s、上一曲 / 下一曲、倍速循环；Player / Playlist 可点选队列项或 Clear Queue。快捷键：`Space` 播放/暂停，`←`/`→` seek，`↑`/`↓` 音量，`M` 静音，`S` 停止，`N`/`P` 下一曲/上一曲，`[`/`]` 倍速，`F` 全屏。无媒体 / 加载失败时控制栏显示错误文案。
 
 质量检查（与 CI 一致，**不**启用 `mpv`）：
 
@@ -108,7 +112,8 @@ pwsh -File .\scripts\clean.ps1
 - Phase 1 / 1.1：骨架与 Mock 联调 — **已完成**
 - Phase 2：libmpv feature、工作线程、音频优先、健壮性收口、ADR-002 — **已完成**
 - Phase 3.1：控制栏进度/音量、Player 占位页、快捷键 — **已完成**
-- Phase 3.2：内存播放队列、上一曲/下一曲、全屏 — **已完成**（视频面仍见 ADR-002）
+- Phase 3.2：内存播放队列、上一曲/下一曲、全屏 — **已完成**
+- Phase 3.3：倍速控制、sidecar/嵌入封面 — **已完成**（视频面仍见 ADR-002）
 - Phase 4+：媒体库 / 历史等
 - Phase 6（规划）：Release 产物与下载页（见 MAIN）
 

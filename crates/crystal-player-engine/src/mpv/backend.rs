@@ -1,6 +1,9 @@
 //! Direct libmpv operations that must run on the media worker thread.
 
-use crystal_player_common::{DEFAULT_PLAYBACK_SPEED, DEFAULT_VOLUME, MAX_VOLUME, MIN_VOLUME};
+use crystal_player_common::{
+    DEFAULT_PLAYBACK_SPEED, DEFAULT_VOLUME, MAX_PLAYBACK_SPEED, MAX_VOLUME, MIN_PLAYBACK_SPEED,
+    MIN_VOLUME,
+};
 use crystal_player_domain::{MediaItem, MediaSource, PlaybackState};
 use libmpv2::Mpv;
 use libmpv2::events::{Event, PropertyData};
@@ -169,9 +172,9 @@ pub(crate) fn set_volume(mpv: &Mpv, volume: f32) -> Result<(), EngineError> {
 }
 
 pub(crate) fn set_speed(mpv: &Mpv, speed: f64) -> Result<(), EngineError> {
-    if !(0.25..=4.0).contains(&speed) {
+    if !(MIN_PLAYBACK_SPEED..=MAX_PLAYBACK_SPEED).contains(&speed) {
         return Err(EngineError::InvalidSpeed(format!(
-            "speed {speed} is outside 0.25..=4.0"
+            "speed {speed} is outside {MIN_PLAYBACK_SPEED}..={MAX_PLAYBACK_SPEED}"
         )));
     }
     mpv.set_property("speed", speed)

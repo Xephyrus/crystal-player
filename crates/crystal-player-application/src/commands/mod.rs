@@ -28,6 +28,12 @@ pub enum PlaybackCommand {
     SetMuted(bool),
     /// Toggle mute state.
     ToggleMute,
+    /// Set absolute playback speed multiplier.
+    SetSpeed(f64),
+    /// Cycle to the next playback-speed preset.
+    CycleSpeedForward,
+    /// Cycle to the previous playback-speed preset.
+    CycleSpeedBackward,
     /// Load the demo media, enqueue it, and select it.
     LoadDemo,
     /// Play the next queue item.

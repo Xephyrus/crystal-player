@@ -13,8 +13,8 @@ use std::time::Duration;
 use tracing::warn;
 
 use super::shortcuts::{
-    PlayNext, PlayPrevious, SeekBackward, SeekForward, StopPlayback, ToggleFullscreen, ToggleMute,
-    TogglePlayPause, VolumeDown, VolumeUp,
+    CycleSpeedBackward, CycleSpeedForward, PlayNext, PlayPrevious, SeekBackward, SeekForward,
+    StopPlayback, ToggleFullscreen, ToggleMute, TogglePlayPause, VolumeDown, VolumeUp,
 };
 
 /// Top-level Crystal Player shell.
@@ -53,6 +53,8 @@ impl AppShell {
             KeyBinding::new("n", PlayNext, None),
             KeyBinding::new("p", PlayPrevious, None),
             KeyBinding::new("f", ToggleFullscreen, None),
+            KeyBinding::new("]", CycleSpeedForward, None),
+            KeyBinding::new("[", CycleSpeedBackward, None),
         ]);
     }
 
@@ -104,7 +106,7 @@ impl AppShell {
         let Some(bounds) = bounds else {
             return;
         };
-        let Some(duration) = self.state.playback_snapshot().duration else {
+        let Some(duration) = self.state.engine_duration() else {
             return;
         };
         let ratio = track_ratio(bounds, event.position);
@@ -214,6 +216,12 @@ impl Render for AppShell {
             .on_action(cx.listener(|_this, _: &ToggleFullscreen, window, _cx| {
                 window.toggle_fullscreen();
             }))
+            .on_action(cx.listener(|this, _: &CycleSpeedForward, _window, cx| {
+                this.dispatch(PlaybackCommand::CycleSpeedForward, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CycleSpeedBackward, _window, cx| {
+                this.dispatch(PlaybackCommand::CycleSpeedBackward, cx);
+            }))
             .flex()
             .flex_col()
             .bg(theme.bg_primary())
@@ -300,6 +308,9 @@ impl Render for AppShell {
                     }),
                     on_volume_up: cx.listener(|this, _: &ClickEvent, _window, cx| {
                         this.dispatch(PlaybackCommand::AdjustVolume(0.05), cx);
+                    }),
+                    on_cycle_speed: cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.dispatch(PlaybackCommand::CycleSpeedForward, cx);
                     }),
                     on_progress_down: cx.listener(|this, event: &MouseDownEvent, _window, cx| {
                         this.seek_from_track(this.progress_bounds, event, cx);

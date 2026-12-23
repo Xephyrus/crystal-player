@@ -15,22 +15,14 @@ Crystal Player uses a **Cargo Workspace modular monolith** with four responsibil
 
 ```text
 crystal-player-app
-  ├── crystal-player-ui
-  ├── crystal-player-application   (via UI)
-  └── crystal-player-engine        (feature `mpv` forwarding)
-
-crystal-player-ui
-  └── crystal-player-application
-
-crystal-player-application
-  ├── crystal-player-domain
-  └── crystal-player-engine
-
-crystal-player-engine
-  └── crystal-player-domain
-
-crystal-player-infrastructure   (Phase 4+)
-  └── crystal-player-domain
+├── crystal-player-ui
+│   └── crystal-player-application
+│       ├── crystal-player-domain
+│       ├── crystal-player-engine
+│       │   └── crystal-player-domain
+│       └── crystal-player-infrastructure   # cover art (Phase 3.3+)
+│           └── crystal-player-common
+└── crystal-player-engine                   # feature `mpv` forwarding
 
 * ──► crystal-player-common
 ```
@@ -64,8 +56,10 @@ GPUI View
 AppState
 ├── NavigationState
 ├── engine: Box<dyn MediaEngine>
+├── queue: PlaybackQueue
 ├── status_message (optional UI feedback)
-└── PlaybackSnapshot (derived via poll + getters)
+├── auto_advanced_from / playing_thumbnail
+└── PlaybackSnapshot (derived via poll + getters + cover overlay)
 ```
 
 - Global navigation and playback live in `AppState`.

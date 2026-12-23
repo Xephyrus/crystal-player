@@ -6,4 +6,4 @@ pub mod constants;
 pub mod paths;
 
 pub use constants::*;
-pub use paths::resolve_demo_media_path;
+pub use paths::{resolve_demo_cover_path, resolve_demo_media_path};

@@ -40,19 +40,34 @@ crystal-player/
 │   ├── crystal-player-infrastructure/
 │   └── crystal-player-common/
 ├── docs/
+│   └── decisions/
 ├── migrations/
 ├── resources/
+│   └── demo/
+│       ├── sample.wav
+│       └── cover.png
 ├── tests/
 └── scripts/
+    ├── check.ps1
+    ├── clean.ps1
+    ├── setup-mpv-windows.ps1
+    └── gen-demo-wav.ps1
 ```
 
 依赖方向摘要：
 
 ```text
-app → ui → application → domain
-                 ↘ engine → domain
-infrastructure → domain （及后续 engine）
-* → common
+crystal-player-app
+├── crystal-player-ui
+│   └── crystal-player-application
+│       ├── crystal-player-domain
+│       ├── crystal-player-engine
+│       │   └── crystal-player-domain
+│       └── crystal-player-infrastructure
+│           └── crystal-player-common
+└── crystal-player-engine          # feature mpv 透传
+
+* ──► crystal-player-common
 ```
 
 ## 分期路线
@@ -86,15 +101,18 @@ infrastructure → domain （及后续 engine）
 - 脚本：`setup-mpv-windows.ps1` / `gen-demo-wav.ps1`
 - ADR-002：视频嵌入推迟到 Phase 3 spike
 
-### Phase 3 — 播放器 UI（进行中 / 3.1–3.2 已落地）
+### Phase 3 — 播放器 UI（进行中 / 3.1–3.3 已落地）
 
-- 控制栏：进度条点击 seek、音量轨、静音、停止、±10s、上一曲 / 下一曲
-- Player 页：封面占位 + now-playing + 内存队列列表（视频面仍见 ADR-002）
+- 控制栏：进度条点击 seek、音量轨、静音、停止、±10s、上一曲 / 下一曲、倍速循环
+- Player 页：真实封面（sidecar / 嵌入标签）+ now-playing + 内存队列列表（视频面仍见 ADR-002）
 - Playlist 页：展示同一内存队列（持久化播放列表留待后续）
 - 队列：`PlaybackQueue`、自动下一曲、Clear Queue、点击切歌
 - 全屏：`Window::toggle_fullscreen` + 快捷键 `F`
-- 快捷键：Space / ← → / ↑ ↓ / M / S / N / P / F
-- 待办：真实封面与视频嵌入（ADR-002 spike）
+- 倍速：预设循环（0.5–2.0x），命令 `SetSpeed` / `CycleSpeed*`，快捷键 `[` / `]`
+- 封面：`infrastructure::resolve_cover_path`（sidecar + lofty 嵌入图缓存）；demo 含 `cover.png`
+- 快捷键：Space / ← → / ↑ ↓ / M / S / N / P / F / [ ]
+- 已知限制：`engine.load` / lofty 封面提取仍在 UI 线程同步等待（后台化留待后续）；字母快捷键暂无输入框上下文隔离
+- 待办：视频嵌入（ADR-002 spike）；完整 FFmpeg 探测 / 视频帧封面留待 Phase 4+
 
 ### Phase 4 — 媒体管理
 

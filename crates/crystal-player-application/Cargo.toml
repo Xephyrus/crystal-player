@@ -10,6 +10,7 @@ description = "Application services, commands, and state for Crystal Player"
 crystal-player-common = { workspace = true }
 crystal-player-domain = { workspace = true }
 crystal-player-engine = { workspace = true }
+crystal-player-infrastructure = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 

@@ -22,7 +22,7 @@ crystal-player-application = { path = "crates/crystal-player-application" }
 crystal-player-domain = { path = "crates/crystal-player-domain" }
 crystal-player-engine = { path = "crates/crystal-player-engine" }
 crystal-player-common = { path = "crates/crystal-player-common" }
-# crystal-player-infrastructure stays a workspace member; path dep added when app wires it.
+crystal-player-infrastructure = { path = "crates/crystal-player-infrastructure" }
 
 gpui = "0.3"
 gpui_platform = "0.3"

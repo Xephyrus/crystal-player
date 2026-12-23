@@ -70,18 +70,31 @@ impl PlaybackQueue {
 
     /// Returns whether there is a next item after the current one.
     pub fn has_next(&self) -> bool {
-        match self.current {
-            Some(index) => index + 1 < self.items.len(),
-            None => !self.items.is_empty(),
-        }
+        self.peek_next().is_ok()
     }
 
     /// Returns whether there is a previous item before the current one.
     pub fn has_previous(&self) -> bool {
-        match self.current {
-            Some(index) => index > 0,
-            None => false,
-        }
+        self.peek_previous().is_ok()
+    }
+
+    /// Returns the next item without changing the current selection.
+    pub fn peek_next(&self) -> Result<&MediaItem, QueueError> {
+        let next_index = match self.current {
+            Some(index) if index + 1 < self.items.len() => index + 1,
+            None if !self.items.is_empty() => 0,
+            _ => return Err(QueueError::NoNext),
+        };
+        Ok(&self.items[next_index])
+    }
+
+    /// Returns the previous item without changing the current selection.
+    pub fn peek_previous(&self) -> Result<&MediaItem, QueueError> {
+        let prev_index = match self.current {
+            Some(index) if index > 0 => index - 1,
+            _ => return Err(QueueError::NoPrevious),
+        };
+        Ok(&self.items[prev_index])
     }
 
     /// Advances to the next item and returns it.
@@ -148,6 +161,12 @@ mod tests {
         queue.push(item("c"), false);
         assert_eq!(queue.current().map(|m| m.title.as_str()), Some("a"));
         assert!(queue.has_next());
+        assert_eq!(
+            queue.peek_next().map(|m| m.title.as_str()),
+            Ok("b"),
+            "peek must not change selection"
+        );
+        assert_eq!(queue.current().map(|m| m.title.as_str()), Some("a"));
         queue.select_next().expect("next");
         assert_eq!(queue.current().map(|m| m.title.as_str()), Some("b"));
         queue.select_previous().expect("prev");

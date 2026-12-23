@@ -15,5 +15,7 @@ actions!(
         PlayNext,
         PlayPrevious,
         ToggleFullscreen,
+        CycleSpeedForward,
+        CycleSpeedBackward,
     ]
 );

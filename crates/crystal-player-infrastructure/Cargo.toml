@@ -6,8 +6,10 @@ license.workspace = true
 rust-version.workspace = true
 description = "Infrastructure adapters for Crystal Player"
 
-# Domain/common deps will return when repositories and scanners are implemented.
 [dependencies]
+crystal-player-common = { workspace = true }
+lofty = "0.22"
+tracing = { workspace = true }
 
 [lints]
 workspace = true

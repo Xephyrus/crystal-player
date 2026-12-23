@@ -1,4 +1,4 @@
-//! Player page: audio artwork placeholder, now-playing chrome, and queue.
+//! Player page: cover art / artwork placeholder, now-playing chrome, and queue.
 //!
 //! Video embedding remains deferred (ADR-002); this surface is the Phase 3
 //! stand-in until a GPUI×libmpv render path is validated.
@@ -9,7 +9,7 @@ use crate::theme::{
     Theme, font_size, radius, size_px, space,
 };
 use crystal_player_application::PlaybackSnapshot;
-use gpui::{App, ClickEvent, IntoElement, SharedString, Window, div, prelude::*};
+use gpui::{App, ClickEvent, IntoElement, ObjectFit, SharedString, Window, div, img, prelude::*};
 
 use super::ContentHandlers;
 
@@ -33,7 +33,12 @@ where
         if snapshot.is_muted { " · muted" } else { "" }
     )
     .into();
+    let speed: SharedString = format!("Speed {:.2}x", snapshot.speed).into();
     let has_media = snapshot.current_media.is_some();
+    let cover_path = snapshot
+        .current_media
+        .as_ref()
+        .and_then(|media| media.thumbnail.clone());
     let artwork_label: SharedString = if has_media {
         if snapshot.is_playing() {
             "♪ Playing".into()
@@ -43,10 +48,12 @@ where
     } else {
         "No media".into()
     };
-    let hint: SharedString = if has_media {
-        "Audio artwork placeholder · video surface arrives after ADR-002 spike".into()
+    let hint: SharedString = if cover_path.is_some() {
+        "Cover art from sidecar / embedded tags · video surface arrives after ADR-002 spike".into()
+    } else if has_media {
+        "No cover art found · video surface arrives after ADR-002 spike".into()
     } else {
-        "Load Demo from the control bar, then use Space / ← → / N / P / F".into()
+        "Load Demo from the control bar, then use Space / ← → / N / P / [ ] / F".into()
     };
     let queue_count = snapshot.queue.len();
     let queue_heading: SharedString = format!("Queue ({queue_count})").into();
@@ -81,21 +88,7 @@ where
                 .items_center()
                 .justify_center()
                 .gap(space(SPACE_6))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .w(size_px(280.0))
-                        .h(size_px(280.0))
-                        .rounded(radius(RADIUS_LG))
-                        .bg(theme.bg_card())
-                        .border_1()
-                        .border_color(theme.border())
-                        .text_size(font_size(FONT_BODY))
-                        .text_color(theme.accent())
-                        .child(artwork_label),
-                )
+                .child(artwork_panel(theme, cover_path, artwork_label))
                 .child(
                     div()
                         .flex()
@@ -129,6 +122,12 @@ where
                         )
                         .child(
                             div()
+                                .text_size(font_size(FONT_CAPTION))
+                                .text_color(theme.text_muted())
+                                .child(speed),
+                        )
+                        .child(
+                            div()
                                 .mt(space(SPACE_3))
                                 .text_size(font_size(FONT_CAPTION))
                                 .text_color(theme.text_muted())
@@ -156,6 +155,37 @@ where
                 )
                 .child(queue_list(&snapshot.queue, handlers.on_queue_select)),
         )
+}
+
+fn artwork_panel(
+    theme: Theme,
+    cover_path: Option<std::path::PathBuf>,
+    placeholder: SharedString,
+) -> impl IntoElement {
+    let frame = div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(size_px(280.0))
+        .h(size_px(280.0))
+        .rounded(radius(RADIUS_LG))
+        .bg(theme.bg_card())
+        .border_1()
+        .border_color(theme.border())
+        .overflow_hidden();
+
+    match cover_path {
+        Some(path) => frame.child(
+            img(path)
+                .size_full()
+                .object_fit(ObjectFit::Cover)
+                .rounded(radius(RADIUS_LG)),
+        ),
+        None => frame
+            .text_size(font_size(FONT_BODY))
+            .text_color(theme.accent())
+            .child(placeholder),
+    }
 }
 
 fn page_button(
