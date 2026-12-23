@@ -24,6 +24,8 @@ Pages: Home, Player, Library, Playlist, History, Favorites, Settings — each un
 
 Phase 3.1–3.3 control bar: progress/volume tracks, stop/mute/seek/prev/next, speed cycle button, and `status_message` for failures. Action buttons get explicit stable IDs from the caller (`control_button(id, label, …)`) so Play/Pause, Mute/Unmute and speed label changes never change element identity or collide with sibling buttons. Progress/volume tracks currently respond to mouse-down/click only — drag scrubbing is not implemented yet. Player shows cover art via GPUI `img` when `MediaItem.thumbnail` is set; Playlist shows the in-memory queue. Global shortcuts on `AppShell`: `Space` / arrows / `M` / `S` / `N` / `P` / `F` (fullscreen) / `[` `]` (speed).
 
+Library (Phase 4) shows the SQLite-backed local catalog with `Scan Music Folder` / `Scan Demo` buttons, scan status text, and rows split into a clickable play area (`library-play-{id}`) plus a sibling ☆/★ favorite toggle (`library-favorite-{id}` — sibling targets avoid nested click bubbling); both scan buttons disable while a scan is in progress. History shows the most recent progress rows (`history-{id}`) with a `position / duration` label; clicking a row resumes it. Favorites shows the same row component filtered by `LibraryEntryView.is_favorite`. Library/history messages live in `PlaybackSnapshot.library_message` and are separate from playback errors.
+
 ## Design tokens
 
 Colors (dark default):
@@ -72,7 +74,7 @@ Current gaps: control buttons are text buttons without tooltips, and active/focu
 
 - Shared playback/navigation: `AppState` in application layer (`Box<dyn MediaEngine>` + optional status message).
 - UI reads `PlaybackSnapshot`; it does not own a parallel play/pause boolean.
-- While Playing, `AppShell` runs a ~250 ms timer pump that calls `playback_snapshot()` and `cx.notify()` on every tick — including the final tick that leaves `Playing` — so progress and the `Ended`/`Paused` transition repaint. The pump stops itself once playback is no longer `Playing`.
+- `AppShell` runs a ~250 ms timer pump while the snapshot is `is_playing() || is_scanning`. Each tick calls `playback_snapshot()` and `cx.notify()`, including the final tick that leaves that active set, so progress, `Ended`/`Paused`, and scan-completion repaint. The pump stops itself once neither condition holds.
 - Page-local UI only in the view.
 - No libmpv / SQLite access from components.
 
@@ -80,4 +82,5 @@ Current gaps: control buttons are text buttons without tooltips, and active/focu
 
 - Letter shortcuts are global with no text-input context isolation yet (settings/search inputs will need to be excluded).
 - No video surface yet: Player shows cover artwork / now-playing placeholders; see ADR-002.
-- Real cover resolution (including lofty tag probing) still runs synchronously on the UI thread.
+- Cover resolution on the LoadDemo path (including lofty tag probing) still runs synchronously on the UI thread; the library scanner resolves covers on its background thread.
+- Library scanning currently covers local audio containers supported by lofty; deleted-file pruning, drag scrubbing and a general folder picker are not implemented.

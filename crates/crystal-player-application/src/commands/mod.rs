@@ -1,9 +1,21 @@
-﻿//! Application command types.
+//! Application command types.
 
-use crystal_player_domain::QueueError;
+use crystal_player_domain::{LibraryError, QueueError};
 use crystal_player_engine::EngineError;
+use std::path::PathBuf;
 use std::time::Duration;
 use thiserror::Error;
+
+/// Folder scope for a media-library scan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LibraryScanScope {
+    /// The platform's conventional per-user Music folder.
+    MusicFolder,
+    /// The repository's bundled demo media folder.
+    DemoFolder,
+    /// An explicit folder (used by tests and future folder-picker UI).
+    Folder(PathBuf),
+}
 
 /// Playback-oriented commands issued by the UI shell.
 #[derive(Debug, Clone, PartialEq)]
@@ -44,6 +56,14 @@ pub enum PlaybackCommand {
     PlayQueueIndex(usize),
     /// Clear the in-memory queue (does not stop the engine).
     ClearQueue,
+    /// Scan an audio folder in the background and upsert results into the library.
+    ScanLibrary(LibraryScanScope),
+    /// Load and play a media-library row by id.
+    PlayLibraryItem(i64),
+    /// Load and play a playback-history row by id.
+    PlayHistoryItem(i64),
+    /// Add or remove a library item from favorites by id.
+    ToggleFavorite(i64),
 }
 
 /// Errors returned while handling playback commands.
@@ -58,4 +78,7 @@ pub enum PlaybackCommandError {
     /// The underlying engine rejected the command.
     #[error(transparent)]
     Engine(#[from] EngineError),
+    /// The media library rejected the command.
+    #[error(transparent)]
+    Library(#[from] LibraryError),
 }

@@ -1,4 +1,4 @@
-﻿//! Read-only playback snapshot for UI consumption.
+//! Read-only playback snapshot for UI consumption.
 
 use crystal_player_domain::{MediaItem, PlaybackState};
 use std::time::Duration;
@@ -12,6 +12,32 @@ pub struct QueueEntryView {
     pub title: String,
     /// Whether this entry is the current selection.
     pub is_current: bool,
+}
+
+/// One row in the Library page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibraryEntryView {
+    /// Stable library row id passed back to the application on click.
+    pub id: i64,
+    /// Display title.
+    pub title: String,
+    /// Artist / album subtitle, or a placeholder when untagged.
+    pub subtitle: String,
+    /// Preformatted duration clock.
+    pub duration_label: String,
+    /// Whether this row is favorited.
+    pub is_favorite: bool,
+}
+
+/// One row in the History page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryEntryView {
+    /// Stable history row id passed back to the application on click.
+    pub id: i64,
+    /// Display title.
+    pub title: String,
+    /// Preformatted `position / duration` label.
+    pub progress_label: String,
 }
 
 /// Immutable view of playback state used by the presentation layer.
@@ -37,6 +63,14 @@ pub struct PlaybackSnapshot {
     pub has_previous: bool,
     /// Whether next track is available.
     pub has_next: bool,
+    /// Local media-library rows.
+    pub library: Vec<LibraryEntryView>,
+    /// Recent playback history rows, most recent first.
+    pub history: Vec<HistoryEntryView>,
+    /// Whether a background library scan is still running.
+    pub is_scanning: bool,
+    /// Library scan/status feedback (separate from playback errors).
+    pub library_message: Option<String>,
 }
 
 impl Default for PlaybackSnapshot {
@@ -52,6 +86,10 @@ impl Default for PlaybackSnapshot {
             queue: Vec::new(),
             has_previous: false,
             has_next: false,
+            library: Vec::new(),
+            history: Vec::new(),
+            is_scanning: false,
+            library_message: None,
         }
     }
 }

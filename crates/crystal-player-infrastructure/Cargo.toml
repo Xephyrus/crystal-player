@@ -8,7 +8,9 @@ description = "Infrastructure adapters for Crystal Player"
 
 [dependencies]
 crystal-player-common = { workspace = true }
+crystal-player-domain = { workspace = true }
 lofty = "0.22"
+rusqlite = { workspace = true }
 tracing = { workspace = true }
 
 [lints]

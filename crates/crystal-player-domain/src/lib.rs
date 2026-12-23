@@ -3,9 +3,14 @@
 //! This crate must not depend on GPUI, SQLite, or libmpv.
 
 pub mod error;
+pub mod library;
 pub mod media;
 pub mod playback;
 
 pub use error::DomainError;
+pub use library::{
+    LibraryError, LibraryMedia, MediaLibrary, PlaybackHistoryEntry, PlaybackProgress, ScanReport,
+    ScannedMedia,
+};
 pub use media::{MediaId, MediaItem, MediaSource};
 pub use playback::{PlaybackQueue, PlaybackState, QueueError};

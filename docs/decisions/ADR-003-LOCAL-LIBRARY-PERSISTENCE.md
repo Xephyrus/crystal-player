@@ -1,0 +1,81 @@
+# ADR-003: Local Library Persistence and Resume
+
+## Status
+
+Accepted — Phase 4 implementation (media library, playback history, resume and favorites).
+
+## Context
+
+Phases 1–3 keep playback state and the queue in memory only. Phase 4 needs a
+local media library, playback history, and resume positions that survive an
+application restart. At the same time the layering rules require that UI code
+must not touch SQLite directly and that scanning must not block the UI thread.
+
+## Decision
+
+1. **Storage engine**: SQLite through `rusqlite` with the `bundled` feature. The
+   database file is `crystal_player.db` under the per-user app-data directory
+   (`%APPDATA%\crystal-player` on Windows; platform paths are centralized in
+   `infrastructure::platform::app_data_dir`).
+2. **Migrations**: schema files live in `/migrations` and are embedded in the
+   binary with `include_str!`. `PRAGMA user_version` records the applied
+   version; the first migration is
+   `migrations/0001_phase4_media_library.sql`. Timestamps are UTC Unix
+   milliseconds; progress/duration values are milliseconds.
+3. **Tables**: `media_items` holds the local catalog keyed by unique
+   `source_path` (title/artist/album, duration, cover path, added/updated
+   timestamps). `playback_history_entries` holds one row per `source_path`
+   (title, position, duration, last-played timestamp) so history does not
+   disappear if a library row is removed. `favorite_media` stores one row per
+   favorited `media_items.id` with an `added_at_ms` (foreign key cascade on
+   delete).
+4. **Ports and ownership**: the domain crate defines the `MediaLibrary`
+   persistence port plus `LibraryMedia` / `PlaybackHistoryEntry` /
+   `PlaybackProgress` / `ScannedMedia` models. Infrastructure implements it
+   with `SqliteMediaLibrary` (a mutex-guarded connection). `AppState` holds
+   `Option<Arc<dyn MediaLibrary>>` and talks only to the port; GPUI views read
+   `PlaybackSnapshot` rows.
+5. **Scanning**: `infrastructure::scanner::scan_media_folder` recursively
+   walks a folder on a dedicated `crystal-library-scan` thread, filters known
+   audio container extensions, then probes files with `lofty` (so extension
+   alone never decides inclusion) and resolves covers in that worker. Results
+   are upserted by `source_path`; the application polls a channel and the UI
+   progress pump keeps running while a scan is in flight. Entry points:
+   Library page buttons "Scan Music Folder" (platform Music folder) and
+   "Scan Demo" (bundled demo folder).
+6. **History and resume**: progress is saved on pause, stop, media switch and
+   `AppState` drop. On load, a saved position is auto-applied only when it is
+   greater than 5 seconds and (when duration is known) at least 5 seconds away
+   from the end. Applying resume and recording history happen in application
+   state, not in the engine.
+7. **Favorites**: Library rows use a sibling ☆/★ button (not a nested click
+   target) to call `MediaLibrary::set_favorite`; `AppState` caches favorite ids
+   and the Favorites page reuses the same row component, filtering
+   `PlaybackSnapshot.library` by `is_favorite`.
+
+## Consequences
+
+### Positive
+
+- Library and resume survive restarts without UI/database coupling.
+- Schema changes are versioned through tracked migrations rather than ad-hoc SQL.
+- Scans and cover extraction run off the UI thread, with background completion
+  polled through the existing progress pump.
+
+### Negative / known limits
+
+- The bundled SQLite dependency increases compile time and binary size.
+- Apart from scanning, small repository reads/writes (library/history caches,
+  progress saves) still run synchronously in `AppState` on the UI thread and
+  should move to a database worker in a later increment.
+- `lofty` covers common audio containers; FFmpeg-based probing and video-frame
+  covers are still pending.
+- Rescanning upserts new/updated files but does not prune rows whose files
+  were deleted; a folder picker for arbitrary imports is still future work.
+
+## Related
+
+- [ARCHITECTURE.md](../ARCHITECTURE.md)
+- [MAIN.md](../MAIN.md) — Phase 4
+- [MEDIA_ENGINE.md](../MEDIA_ENGINE.md)
+- Migration: [0001_phase4_media_library.sql](../../migrations/0001_phase4_media_library.sql)

@@ -20,7 +20,8 @@ crystal-player-app
 │       ├── crystal-player-domain
 │       ├── crystal-player-engine
 │       │   └── crystal-player-domain
-│       └── crystal-player-infrastructure   # cover art (Phase 3.3+)
+│       └── crystal-player-infrastructure   # cover art, SQLite library, scanner
+│           ├── crystal-player-domain
 │           └── crystal-player-common
 └── crystal-player-engine                   # feature `mpv` forwarding
 
@@ -32,7 +33,8 @@ Rules:
 - Domain never imports GPUI, SQLite, or libmpv types.
 - UI never opens SQLite or holds libmpv pointers.
 - Application depends on `MediaEngine` via `Box<dyn MediaEngine>` (Phase 1.1+). Concrete backends stay behind the trait; `AppState::with_engine` supports injection in tests.
-- Known Phase 3.3 coupling: `crystal-player-application` calls `crystal_player_infrastructure::resolve_cover_path` directly and runs cover resolution on the UI thread. Moving cover resolution behind an application port / background task is follow-up debt.
+- Library persistence is accessed through the domain `MediaLibrary` port (`Arc<dyn MediaLibrary>`), implemented by `infrastructure::repositories::SqliteMediaLibrary`. `AppState::with_engine_and_library` supports hermetic in-memory injection in tests.
+- Known coupling: `crystal-player-application` still calls `crystal_player_infrastructure::resolve_cover_path` / `scan_media_folder` directly and resolves `LoadDemo` cover art on the UI thread. Moving these behind ports / background tasks is follow-up debt.
 
 ## Runtime communication
 
@@ -52,6 +54,16 @@ GPUI View
 - `create_default_engine()` returns `DefaultEngine { engine, startup_notice }`: prefers mpv when the feature is on; on failure uses Mock and a UI-visible notice.
 - Async engine errors can surface via `MediaEngine::take_runtime_error` into `status_message`.
 
+## Media library, history and resume (Phase 4)
+
+- `SqliteMediaLibrary` owns a mutex-guarded `rusqlite` connection. Schema migrations live in root `migrations/` and are embedded with `include_str!`; `PRAGMA user_version` records the applied version.
+- Tables: `media_items` (unique `source_path`, title/artist/album, duration, cover path, UTC-ms timestamps), `playback_history_entries` (unique `source_path`, title, position/duration ms, last-played UTC ms), and `favorite_media` (`media_id` FK with cascade delete + `added_at_ms`). One history row per source path; history rows remain even if a library row is removed.
+- Scanning: `PlaybackCommand::ScanLibrary(scope)` starts a `crystal-library-scan` thread. `scanner::scan_media_folder` recursively filters known audio extensions, then requires a successful `lofty` probe (extension alone never decides inclusion) and resolves covers off the UI thread. The thread upserts rows and sends the new list back over an mpsc channel. `AppState::playback_snapshot()` polls that channel; the UI pump runs while `is_playing() || is_scanning`.
+- Resume: `persist_current_progress()` (pause, stop, media switch, `AppState::drop`) writes `PlaybackProgress` for local files. `load_media()` consults `resume_position(path)` and seeks only when the position is older than 5 s and at least 5 s before the end (when duration is known).
+- Favorites: `MediaLibrary::set_favorite` / `list_favorites` back a `ToggleFavorite(id)` command; `AppState` caches favorite ids and `LibraryEntryView.is_favorite` drives the Favorites page filter. Library rows use sibling play and star buttons rather than nested click targets.
+- `AppState` carries `library_cache`, `history_cache`, `favorite_ids`, `library_message`, and the in-flight scan receiver; `PlaybackSnapshot` exposes view-ready `LibraryEntryView` / `HistoryEntryView` rows and `is_scanning`.
+- Known limits: only lofty-supported audio containers are scanned; rescan does not prune deleted files; small DB reads/writes outside scanning still run on the UI thread. See [ADR-003](decisions/ADR-003-LOCAL-LIBRARY-PERSISTENCE.md).
+
 ## State ownership
 
 ```text
@@ -60,7 +72,9 @@ AppState
 ├── engine: Box<dyn MediaEngine>
 ├── queue: PlaybackQueue
 ├── status_message (optional UI feedback)
-├── auto_advanced_from / playing_thumbnail
+├── auto_advanced_from / playing_item (sticky metadata overlay)
+├── library: Option<Arc<dyn MediaLibrary>> + cached library/history/favorite state
+├── library_message / in-flight scan receiver
 └── PlaybackSnapshot (derived via poll + getters + cover overlay)
 ```
 
@@ -79,6 +93,8 @@ AppState
 | `MockEngine` / `MpvEngine` | engine | Backends (mpv behind feature) |
 | `create_default_engine` | engine | Startup factory + mpv→mock fallback |
 | `PlayerEvent` | engine | Engine → app notifications |
+| `MediaLibrary` / `LibraryMedia` | domain | Persistence port and library/history models |
+| `SqliteMediaLibrary` | infrastructure | SQLite implementation + migrations + async scan |
 | `PlaybackCommand` | application | UI → app intents |
 | `AppShell` | ui | Root GPUI view |
 
@@ -94,6 +110,7 @@ AppState
   ```
 
   It drives the real `MpvEngine` through `AppState` with a generated 4-second WAV: playback position advance, natural EOF → `Ended`, replay after `Ended`, `Stopped` persistence, and queue auto-advance. Without `CRYSTAL_MPV_SMOKE=1` the test returns immediately.
+- Phase 4 tests use in-memory SQLite: migration idempotency, library/history/favorite repository operations, scanner recursion/probing, background scan flow, metadata overlay and resume after restart. `AppState::new()` opens the per-user database; tests inject an in-memory library so they never touch real app data.
 
 ## Related decisions
 

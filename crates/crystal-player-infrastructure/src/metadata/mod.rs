@@ -3,7 +3,6 @@
 //! Sidecar images and embedded audio pictures are supported. Full FFmpeg
 //! probing / video-frame covers remain deferred to a later phase.
 
-use crystal_player_common::CONFIG_DIR_NAME;
 use lofty::file::TaggedFileExt;
 use lofty::picture::{MimeType, PictureType};
 use lofty::probe::Probe;
@@ -11,6 +10,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use tracing::debug;
+
+use crate::platform::app_data_dir;
 
 const SIDECAR_NAMES: &[&str] = &[
     "cover.jpg",
@@ -118,34 +119,6 @@ fn extract_embedded_cover(media_path: &Path) -> Option<PathBuf> {
 fn cover_cache_dir() -> Option<PathBuf> {
     let base = app_data_dir()?;
     Some(base.join("covers"))
-}
-
-fn app_data_dir() -> Option<PathBuf> {
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        return Some(PathBuf::from(appdata).join(CONFIG_DIR_NAME));
-    }
-    if cfg!(target_os = "macos") {
-        if let Ok(home) = std::env::var("HOME") {
-            return Some(
-                PathBuf::from(home)
-                    .join("Library")
-                    .join("Application Support")
-                    .join(CONFIG_DIR_NAME),
-            );
-        }
-    }
-    if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
-        return Some(PathBuf::from(xdg).join(CONFIG_DIR_NAME));
-    }
-    if let Ok(home) = std::env::var("HOME") {
-        return Some(
-            PathBuf::from(home)
-                .join(".local")
-                .join("share")
-                .join(CONFIG_DIR_NAME),
-        );
-    }
-    None
 }
 
 /// Stable cache key from canonical path + size + mtime (not `DefaultHasher`).

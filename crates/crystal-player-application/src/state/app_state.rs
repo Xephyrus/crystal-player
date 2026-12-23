@@ -1,15 +1,27 @@
 //! Root application state.
 
 use crystal_player_common::{cycle_playback_speed, resolve_demo_media_path};
-use crystal_player_domain::{MediaItem, MediaSource, PlaybackQueue, PlaybackState, QueueError};
+use crystal_player_domain::{
+    LibraryError, LibraryMedia, MediaItem, MediaLibrary, MediaSource, PlaybackHistoryEntry,
+    PlaybackProgress, PlaybackQueue, PlaybackState, QueueError,
+};
 use crystal_player_engine::{EngineError, MediaEngine, create_default_engine};
+use crystal_player_infrastructure::platform::default_music_dir;
+use crystal_player_infrastructure::repositories::SqliteMediaLibrary;
 use crystal_player_infrastructure::resolve_cover_path;
-use std::path::Path;
+use crystal_player_infrastructure::scanner::scan_media_folder;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Duration;
-use tracing::info;
+use tracing::{info, warn};
 
-use super::{NavigationSection, NavigationState, PlaybackSnapshot, QueueEntryView};
-use crate::commands::{PlaybackCommand, PlaybackCommandError};
+use super::{
+    HistoryEntryView, LibraryEntryView, NavigationSection, NavigationState, PlaybackSnapshot,
+    QueueEntryView, format_clock,
+};
+use crate::commands::{LibraryScanScope, PlaybackCommand, PlaybackCommandError};
 
 /// Coordinates navigation and playback for the desktop shell.
 pub struct AppState {
@@ -19,8 +31,25 @@ pub struct AppState {
     status_message: Option<String>,
     /// Prevents repeatedly auto-advancing from the same ended index.
     auto_advanced_from: Option<usize>,
-    /// Cover retained for the engine's current media (survives ClearQueue).
-    playing_thumbnail: Option<std::path::PathBuf>,
+    /// Metadata overlay for the engine's current media (survives ClearQueue).
+    playing_item: Option<MediaItem>,
+    /// Optional media-library store (disk in production, in-memory in tests).
+    library: Option<Arc<dyn MediaLibrary>>,
+    /// Cached library rows for UI snapshots.
+    library_cache: Vec<LibraryMedia>,
+    /// Cached history rows for UI snapshots.
+    history_cache: Vec<PlaybackHistoryEntry>,
+    /// Library row ids currently marked as favorites.
+    favorite_ids: HashSet<i64>,
+    /// Library scan/status feedback, separate from playback errors.
+    library_message: Option<String>,
+    /// In-flight background library scan receiver.
+    scan_receiver: Option<Receiver<Result<ScanCompletion, LibraryError>>>,
+}
+
+struct ScanCompletion {
+    library: Vec<LibraryMedia>,
+    message: String,
 }
 
 impl Default for AppState {
@@ -36,6 +65,8 @@ impl std::fmt::Debug for AppState {
             .field("status_message", &self.status_message)
             .field("queue_len", &self.queue.len())
             .field("playback", &self.engine.get_state())
+            .field("library_len", &self.library_cache.len())
+            .field("is_scanning", &self.scan_receiver.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -47,6 +78,15 @@ impl AppState {
         let mut state = Self::with_engine(created.engine);
         if let Some(notice) = created.startup_notice {
             state.status_message = Some(notice);
+        }
+        match SqliteMediaLibrary::open_default() {
+            Ok(library) => state.attach_library(Arc::new(library)),
+            Err(error) => {
+                warn!(%error, "media library unavailable at startup");
+                if state.status_message.is_none() {
+                    state.status_message = Some(format!("media library unavailable: {error}"));
+                }
+            }
         }
         state
     }
@@ -60,7 +100,61 @@ impl AppState {
             queue: PlaybackQueue::new(),
             status_message: None,
             auto_advanced_from: None,
-            playing_thumbnail: None,
+            playing_item: None,
+            library: None,
+            library_cache: Vec::new(),
+            history_cache: Vec::new(),
+            favorite_ids: HashSet::new(),
+            library_message: None,
+            scan_receiver: None,
+        }
+    }
+
+    /// Creates application state with injected media engine and library store.
+    pub fn with_engine_and_library(
+        engine: Box<dyn MediaEngine>,
+        library: Arc<dyn MediaLibrary>,
+    ) -> Self {
+        let mut state = Self::with_engine(engine);
+        state.attach_library(library);
+        state
+    }
+
+    fn attach_library(&mut self, library: Arc<dyn MediaLibrary>) {
+        self.library = Some(library);
+        self.reload_library_cache();
+    }
+
+    fn reload_library_cache(&mut self) {
+        let Some(library) = self.library.clone() else {
+            return;
+        };
+        match library.list_library() {
+            Ok(items) => self.library_cache = items,
+            Err(error) => {
+                warn!(%error, "failed to load media library");
+                self.library_message = Some(format!("Library read failed: {error}"));
+            }
+        }
+        match library.list_history() {
+            Ok(entries) => self.history_cache = entries,
+            Err(error) => {
+                warn!(%error, "failed to load playback history");
+                if self.library_message.is_none() {
+                    self.library_message = Some(format!("History read failed: {error}"));
+                }
+            }
+        }
+        match library.list_favorites() {
+            Ok(items) => {
+                self.favorite_ids = items.into_iter().map(|item| item.id).collect();
+            }
+            Err(error) => {
+                warn!(%error, "failed to load favorites");
+                if self.library_message.is_none() {
+                    self.library_message = Some(format!("Favorites read failed: {error}"));
+                }
+            }
         }
     }
 
@@ -105,6 +199,7 @@ impl AppState {
     /// May auto-advance the queue when the current track has ended.
     pub fn playback_snapshot(&mut self) -> PlaybackSnapshot {
         self.poll_engine();
+        self.poll_library_scan();
         self.maybe_auto_advance();
         self.snapshot_from_engine()
     }
@@ -142,14 +237,18 @@ impl AppState {
     ) -> Result<(), PlaybackCommandError> {
         match command {
             PlaybackCommand::Play => self.engine.play()?,
-            PlaybackCommand::Pause => self.engine.pause()?,
+            PlaybackCommand::Pause => {
+                self.engine.pause()?;
+                self.persist_current_progress();
+            }
             PlaybackCommand::Stop => {
+                self.persist_current_progress();
                 self.engine.stop()?;
-                self.playing_thumbnail = None;
             }
             PlaybackCommand::TogglePlayPause => {
                 if self.engine.get_state().is_playing() {
                     self.engine.pause()?;
+                    self.persist_current_progress();
                 } else if self.engine.current_media().is_some() {
                     self.engine.play()?;
                 } else if let Some(item) = self.queue.current().cloned() {
@@ -240,6 +339,18 @@ impl AppState {
                 self.queue.clear();
                 self.auto_advanced_from = None;
             }
+            PlaybackCommand::ScanLibrary(scope) => {
+                self.start_library_scan(scope)?;
+            }
+            PlaybackCommand::PlayLibraryItem(id) => {
+                self.play_library_item(id)?;
+            }
+            PlaybackCommand::PlayHistoryItem(id) => {
+                self.play_history_item(id)?;
+            }
+            PlaybackCommand::ToggleFavorite(id) => {
+                self.toggle_favorite(id)?;
+            }
         }
 
         Ok(())
@@ -264,12 +375,18 @@ impl AppState {
             queue: self.queue_views(),
             has_previous: self.queue.has_previous(),
             has_next: self.queue.has_next(),
+            library: self.library_views(),
+            history: self.history_views(),
+            is_scanning: self.scan_receiver.is_some(),
+            library_message: self.library_message.clone(),
         }
     }
 
     fn load_media(&mut self, item: &MediaItem) -> Result<(), PlaybackCommandError> {
+        self.persist_current_progress();
         self.engine.load(&item.source)?;
-        self.playing_thumbnail = item.thumbnail.clone();
+        self.playing_item = Some(item.clone());
+        self.apply_saved_resume_position();
         Ok(())
     }
 
@@ -303,18 +420,17 @@ impl AppState {
         Ok(())
     }
 
-    /// Engine snapshots omit cover paths; overlay queue / sticky playing cover.
+    /// Engine snapshots omit cover paths and may only know the file-stem title;
+    /// overlay metadata from the sticky playing item and the selected queue row.
     fn current_media_with_cover(&self) -> Option<MediaItem> {
         let mut media = self.engine.current_media()?;
-        if media.thumbnail.is_none() {
-            if let Some(queued) = self.queue.current() {
-                if queued.thumbnail.is_some() && sources_match(&media.source, &queued.source) {
-                    media.thumbnail = queued.thumbnail.clone();
-                }
+        for overlay in [self.playing_item.as_ref(), self.queue.current()]
+            .into_iter()
+            .flatten()
+        {
+            if sources_match(&media.source, &overlay.source) {
+                apply_media_overlay(&mut media, overlay);
             }
-        }
-        if media.thumbnail.is_none() {
-            media.thumbnail = self.playing_thumbnail.clone();
         }
         Some(media)
     }
@@ -361,6 +477,302 @@ impl AppState {
             }
         }
     }
+
+    fn library_views(&self) -> Vec<LibraryEntryView> {
+        self.library_cache
+            .iter()
+            .map(|media| {
+                let subtitle = match (&media.artist, &media.album) {
+                    (Some(artist), Some(album)) => format!("{artist} · {album}"),
+                    (Some(artist), None) => artist.clone(),
+                    (None, Some(album)) => album.clone(),
+                    (None, None) => "Local audio".to_owned(),
+                };
+                LibraryEntryView {
+                    id: media.id,
+                    title: media.title.clone(),
+                    subtitle,
+                    duration_label: media
+                        .duration
+                        .map(format_clock)
+                        .unwrap_or_else(|| "--:--".to_owned()),
+                    is_favorite: self.favorite_ids.contains(&media.id),
+                }
+            })
+            .collect()
+    }
+
+    fn history_views(&self) -> Vec<HistoryEntryView> {
+        self.history_cache
+            .iter()
+            .map(|entry| HistoryEntryView {
+                id: entry.id,
+                title: entry.title.clone(),
+                progress_label: format!(
+                    "{} / {}",
+                    format_clock(entry.position),
+                    entry
+                        .duration
+                        .map(format_clock)
+                        .unwrap_or_else(|| "--:--".to_owned())
+                ),
+            })
+            .collect()
+    }
+
+    fn start_library_scan(&mut self, scope: LibraryScanScope) -> Result<(), PlaybackCommandError> {
+        if self.scan_receiver.is_some() {
+            return Err(
+                LibraryError::Unavailable("a library scan is already running".into()).into(),
+            );
+        }
+        let library = self.require_library()?;
+        let root = self.resolve_scan_root(scope)?;
+        if !root.is_dir() {
+            return Err(LibraryError::Unavailable(format!(
+                "scan folder not found: {}",
+                root.display()
+            ))
+            .into());
+        }
+
+        let (sender, receiver) = mpsc::channel();
+        let thread_root = root.clone();
+        std::thread::Builder::new()
+            .name("crystal-library-scan".into())
+            .spawn(move || {
+                let report = scan_media_folder(&thread_root);
+                let outcome = library
+                    .upsert_scanned_media(&report.items)
+                    .and_then(|imported| {
+                        let library_rows = library.list_library()?;
+                        let details = if report.errors.is_empty() {
+                            String::new()
+                        } else {
+                            format!(", {} error(s)", report.errors.len())
+                        };
+                        Ok(ScanCompletion {
+                            library: library_rows,
+                            message: format!(
+                                "Scanned {} file(s): imported/updated {}, skipped {}{}",
+                                report.scanned_files, imported, report.skipped_files, details
+                            ),
+                        })
+                    });
+                let _ = sender.send(outcome);
+            })
+            .map_err(|error| {
+                LibraryError::Unavailable(format!("failed to start library scan thread: {error}"))
+            })?;
+
+        self.scan_receiver = Some(receiver);
+        self.library_message = Some(format!("Scanning {} ...", root.display()));
+        Ok(())
+    }
+
+    fn resolve_scan_root(&self, scope: LibraryScanScope) -> Result<PathBuf, PlaybackCommandError> {
+        match scope {
+            LibraryScanScope::MusicFolder => default_music_dir().ok_or_else(|| {
+                LibraryError::Unavailable("music folder is not available on this system".into())
+                    .into()
+            }),
+            LibraryScanScope::DemoFolder => resolve_demo_media_path()
+                .and_then(|path| path.parent().map(Path::to_path_buf))
+                .ok_or_else(|| {
+                    LibraryError::Unavailable("demo media folder was not found".into()).into()
+                }),
+            LibraryScanScope::Folder(path) => Ok(path),
+        }
+    }
+
+    fn poll_library_scan(&mut self) {
+        let outcome = match self.scan_receiver.as_ref() {
+            Some(receiver) => match receiver.try_recv() {
+                Ok(result) => Some(result),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => Some(Err(LibraryError::Unavailable(
+                    "library scan thread ended unexpectedly".into(),
+                ))),
+            },
+            None => None,
+        };
+        let Some(outcome) = outcome else {
+            return;
+        };
+        self.scan_receiver = None;
+        match outcome {
+            Ok(ScanCompletion { library, message }) => {
+                self.library_cache = library;
+                self.library_message = Some(message);
+                self.reload_history_cache();
+            }
+            Err(error) => {
+                warn!(%error, "library scan failed");
+                self.library_message = Some(format!("Library scan failed: {error}"));
+                self.status_message = Some(format!("Library scan failed: {error}"));
+            }
+        }
+    }
+
+    fn reload_history_cache(&mut self) {
+        let Some(library) = self.library.clone() else {
+            return;
+        };
+        match library.list_history() {
+            Ok(entries) => self.history_cache = entries,
+            Err(error) => {
+                warn!(%error, "failed to reload playback history");
+                self.library_message = Some(format!("History read failed: {error}"));
+            }
+        }
+    }
+
+    fn play_library_item(&mut self, id: i64) -> Result<(), PlaybackCommandError> {
+        let library = self.require_library()?;
+        let row = library
+            .get_library_item(id)?
+            .ok_or(LibraryError::NotFound(id))?;
+        let item = row.to_media_item();
+        self.load_media(&item)?;
+        self.queue.push(item, true);
+        self.auto_advanced_from = None;
+        self.engine.play()?;
+        self.navigate_to(NavigationSection::Player);
+        Ok(())
+    }
+
+    fn play_history_item(&mut self, id: i64) -> Result<(), PlaybackCommandError> {
+        let library = self.require_library()?;
+        let entry = library
+            .get_history_entry(id)?
+            .ok_or(LibraryError::NotFound(id))?;
+        let item = match library.find_media_by_path(&entry.source_path)? {
+            Some(row) => row.to_media_item(),
+            None => {
+                let mut item = MediaItem::from_file_path(&entry.source_path);
+                item.title = entry.title.clone();
+                item.duration = entry.duration;
+                item
+            }
+        };
+        self.load_media(&item)?;
+        self.queue.push(item, true);
+        self.auto_advanced_from = None;
+        self.engine.play()?;
+        self.navigate_to(NavigationSection::Player);
+        Ok(())
+    }
+
+    fn toggle_favorite(&mut self, id: i64) -> Result<(), PlaybackCommandError> {
+        let library = self.require_library()?;
+        if library.get_library_item(id)?.is_none() {
+            return Err(LibraryError::NotFound(id).into());
+        }
+        let is_favorite = !self.favorite_ids.contains(&id);
+        library.set_favorite(id, is_favorite)?;
+        if is_favorite {
+            self.favorite_ids.insert(id);
+            self.library_message = Some("Added to favorites".into());
+        } else {
+            self.favorite_ids.remove(&id);
+            self.library_message = Some("Removed from favorites".into());
+        }
+        Ok(())
+    }
+
+    fn require_library(&self) -> Result<Arc<dyn MediaLibrary>, PlaybackCommandError> {
+        self.library.clone().ok_or_else(|| {
+            LibraryError::Unavailable("media library is not configured".into()).into()
+        })
+    }
+
+    fn apply_saved_resume_position(&mut self) {
+        let Some(library) = self.library.clone() else {
+            return;
+        };
+        let Some(media) = self.engine.current_media() else {
+            return;
+        };
+        let MediaSource::File(path) = &media.source else {
+            return;
+        };
+        match library.resume_position(path) {
+            Ok(Some(position)) => {
+                if should_resume(position, self.engine.get_duration()) {
+                    if let Err(error) = self.engine.seek(position) {
+                        warn!(%error, path = %path.display(), "failed to seek to saved resume position");
+                    }
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                warn!(%error, "failed to read saved resume position");
+                self.library_message = Some(format!("Failed to read resume position: {error}"));
+            }
+        }
+    }
+
+    /// Persists the current position for local-file playback (best effort).
+    fn persist_current_progress(&mut self) {
+        let Some(library) = self.library.clone() else {
+            return;
+        };
+        let state = self.engine.get_state();
+        if matches!(
+            state,
+            PlaybackState::Idle
+                | PlaybackState::Loading
+                | PlaybackState::Error
+                | PlaybackState::Stopped
+        ) {
+            return;
+        }
+        let Some(media) = self.current_media_with_cover() else {
+            return;
+        };
+        let MediaSource::File(source_path) = &media.source else {
+            return;
+        };
+        let position = self.engine.get_position();
+        if position.is_zero() && state != PlaybackState::Ended {
+            return;
+        }
+        let progress = PlaybackProgress {
+            source_path: source_path.clone(),
+            title: media.title,
+            position,
+            duration: self.engine.get_duration(),
+        };
+        if let Err(error) = library.record_progress(&progress) {
+            warn!(%error, "failed to save playback progress");
+            self.library_message = Some(format!("Failed to save playback progress: {error}"));
+        }
+    }
+}
+
+impl Drop for AppState {
+    fn drop(&mut self) {
+        self.persist_current_progress();
+    }
+}
+
+fn apply_media_overlay(media: &mut MediaItem, overlay: &MediaItem) {
+    if !overlay.title.is_empty() {
+        media.title = overlay.title.clone();
+    }
+    if overlay.thumbnail.is_some() {
+        media.thumbnail = overlay.thumbnail.clone();
+    }
+    if media.duration.is_none() {
+        media.duration = overlay.duration;
+    }
+}
+
+fn should_resume(position: Duration, duration: Option<Duration>) -> bool {
+    const MIN_RESUME_POSITION: Duration = Duration::from_secs(5);
+    const END_MARGIN: Duration = Duration::from_secs(5);
+    position > MIN_RESUME_POSITION
+        && duration.is_none_or(|duration| position.saturating_add(END_MARGIN) < duration)
 }
 
 fn media_item_with_cover(path: impl AsRef<Path>) -> MediaItem {
@@ -397,9 +809,13 @@ fn relative_seek_target(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crystal_player_domain::PlaybackState;
+    use crystal_player_domain::{PlaybackState, ScannedMedia};
     use crystal_player_engine::{EngineError, MediaEngine, MockEngine};
+    use crystal_player_infrastructure::repositories::SqliteMediaLibrary;
+    use std::fs;
+    use std::thread;
     use std::time::Duration;
+    use std::time::Instant;
 
     fn test_state() -> AppState {
         AppState::with_engine(Box::new(MockEngine::new()))
@@ -834,5 +1250,199 @@ mod tests {
         assert!(matches!(error, PlaybackCommandError::Engine(_)));
         assert_eq!(state.queue.len(), queue_len);
         assert_eq!(state.queue.current_index(), current_index);
+    }
+
+    #[test]
+    fn should_only_resume_meaningful_positions() {
+        assert!(!should_resume(
+            Duration::ZERO,
+            Some(Duration::from_secs(180))
+        ));
+        assert!(!should_resume(
+            Duration::from_secs(5),
+            Some(Duration::from_secs(180))
+        ));
+        assert!(should_resume(
+            Duration::from_secs(6),
+            Some(Duration::from_secs(180))
+        ));
+        assert!(!should_resume(
+            Duration::from_secs(176),
+            Some(Duration::from_secs(180))
+        ));
+        assert!(should_resume(Duration::from_secs(30), None));
+    }
+
+    #[test]
+    fn should_report_library_unavailable_without_a_store() {
+        let mut state = test_state();
+        let error = state
+            .execute_playback(PlaybackCommand::ScanLibrary(LibraryScanScope::DemoFolder))
+            .expect_err("no library configured");
+        assert!(matches!(error, PlaybackCommandError::Library(_)));
+    }
+
+    fn temp_test_dir(label: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("crystal-player-app-{label}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp test dir");
+        dir
+    }
+
+    #[test]
+    fn should_scan_folder_in_background_and_show_library_in_snapshot() {
+        let dir = temp_test_dir("scan-flow");
+        let album = dir.join("album");
+        fs::create_dir_all(&album).expect("create album folder");
+        fs::write(
+            album.join("Scan Song.wav"),
+            include_bytes!("../../../../resources/demo/sample.wav"),
+        )
+        .expect("write audio fixture");
+        fs::write(dir.join("readme.txt"), b"not audio").expect("write non-audio fixture");
+
+        let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
+        let mut state = AppState::with_engine_and_library(Box::new(MockEngine::new()), library);
+        state
+            .execute_playback(PlaybackCommand::ScanLibrary(LibraryScanScope::Folder(
+                dir.clone(),
+            )))
+            .expect("start scan");
+        assert!(state.playback_snapshot().is_scanning);
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let snapshot = loop {
+            let snapshot = state.playback_snapshot();
+            if !snapshot.is_scanning {
+                break snapshot;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "scan did not complete in time: {snapshot:?}"
+            );
+            thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(snapshot.library.len(), 1, "{snapshot:?}");
+        assert_eq!(snapshot.library[0].title, "Scan Song");
+        assert_eq!(snapshot.library[0].subtitle, "Local audio");
+        assert!(snapshot
+            .library_message
+            .as_deref()
+            .is_some_and(|message| message.starts_with("Scanned 1 file(s): imported/updated 1")));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn should_persist_progress_and_resume_library_item_and_history_entry() {
+        let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
+        let source = PathBuf::from("F:/library/Song.wav");
+        library
+            .upsert_scanned_media(&[ScannedMedia {
+                source_path: source.clone(),
+                title: "Song Title".into(),
+                artist: Some("Singer".into()),
+                album: Some("Album".into()),
+                duration: Some(Duration::from_secs(180)),
+                thumbnail: None,
+            }])
+            .expect("seed library");
+
+        let mut state =
+            AppState::with_engine_and_library(Box::new(MockEngine::new()), library.clone());
+        let snapshot = state.playback_snapshot();
+        assert_eq!(snapshot.library.len(), 1);
+        assert_eq!(snapshot.library[0].title, "Song Title");
+        assert_eq!(snapshot.library[0].subtitle, "Singer · Album");
+        let id = snapshot.library[0].id;
+
+        state
+            .execute_playback(PlaybackCommand::PlayLibraryItem(id))
+            .expect("play library item");
+        let playing = state.playback_snapshot();
+        assert_eq!(playing.state, PlaybackState::Playing);
+        assert_eq!(playing.title(), "Song Title");
+        assert!(playing.position < Duration::from_secs(1));
+
+        state
+            .execute_playback(PlaybackCommand::ClearQueue)
+            .expect("clear queue");
+        assert_eq!(
+            state.playback_snapshot().title(),
+            "Song Title",
+            "metadata overlay should survive ClearQueue"
+        );
+
+        state
+            .execute_playback(PlaybackCommand::Seek(Duration::from_secs(42)))
+            .expect("seek");
+        state
+            .execute_playback(PlaybackCommand::TogglePlayPause)
+            .expect("pause");
+        let history = library.list_history().expect("history");
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].title, "Song Title");
+        assert!(history[0].position >= Duration::from_secs(42));
+        assert!(history[0].position < Duration::from_secs(43));
+        let history_id = history[0].id;
+        drop(state);
+
+        let mut resumed =
+            AppState::with_engine_and_library(Box::new(MockEngine::new()), library.clone());
+        let snapshot = resumed.playback_snapshot();
+        assert_eq!(snapshot.history.len(), 1);
+        assert_eq!(snapshot.history[0].id, history_id);
+        resumed
+            .execute_playback(PlaybackCommand::PlayLibraryItem(id))
+            .expect("resume library item");
+        let resumed_snapshot = resumed.playback_snapshot();
+        assert_eq!(resumed_snapshot.state, PlaybackState::Playing);
+        assert!(
+            resumed_snapshot.position >= Duration::from_secs(42),
+            "expected resume near 42s, got {:?}",
+            resumed_snapshot.position
+        );
+        assert!(resumed_snapshot.position < Duration::from_secs(44));
+
+        let mut from_history =
+            AppState::with_engine_and_library(Box::new(MockEngine::new()), library.clone());
+        from_history
+            .execute_playback(PlaybackCommand::PlayHistoryItem(history_id))
+            .expect("play history entry");
+        let from_history_snapshot = from_history.playback_snapshot();
+        assert_eq!(from_history_snapshot.state, PlaybackState::Playing);
+        assert_eq!(from_history_snapshot.title(), "Song Title");
+        assert!(from_history_snapshot.position >= Duration::from_secs(42));
+    }
+
+    #[test]
+    fn should_toggle_favorites_in_snapshot_and_store() {
+        let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
+        library
+            .upsert_scanned_media(&[ScannedMedia {
+                source_path: PathBuf::from("F:/library/Favorite.wav"),
+                title: "Favorite".into(),
+                artist: None,
+                album: None,
+                duration: Some(Duration::from_secs(30)),
+                thumbnail: None,
+            }])
+            .expect("seed library");
+        let mut state =
+            AppState::with_engine_and_library(Box::new(MockEngine::new()), library.clone());
+        let id = state.playback_snapshot().library[0].id;
+        assert!(!state.playback_snapshot().library[0].is_favorite);
+
+        state
+            .execute_playback(PlaybackCommand::ToggleFavorite(id))
+            .expect("favorite");
+        assert!(state.playback_snapshot().library[0].is_favorite);
+        assert_eq!(library.list_favorites().expect("favorites").len(), 1);
+
+        state
+            .execute_playback(PlaybackCommand::ToggleFavorite(id))
+            .expect("unfavorite");
+        assert!(!state.playback_snapshot().library[0].is_favorite);
+        assert!(library.list_favorites().expect("favorites").is_empty());
     }
 }

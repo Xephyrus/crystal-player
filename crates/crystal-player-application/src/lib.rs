@@ -3,5 +3,8 @@
 pub mod commands;
 pub mod state;
 
-pub use commands::{PlaybackCommand, PlaybackCommandError};
-pub use state::{AppState, NavigationSection, NavigationState, PlaybackSnapshot, QueueEntryView};
+pub use commands::{LibraryScanScope, PlaybackCommand, PlaybackCommandError};
+pub use state::{
+    AppState, HistoryEntryView, LibraryEntryView, NavigationSection, NavigationState,
+    PlaybackSnapshot, QueueEntryView, format_clock,
+};

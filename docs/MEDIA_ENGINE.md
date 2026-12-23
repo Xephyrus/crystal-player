@@ -10,7 +10,7 @@ Playback is owned by **libmpv**. FFmpeg is auxiliary (probe / covers), not a sec
 | Engine port for app/UI | `MediaEngine` trait |
 | Offline probe / video-frame covers | FFmpeg helpers in infrastructure (later) |
 | Cover art | sidecar lookup + lofty embedded-picture extraction/cache (`infrastructure::resolve_cover_path`, Phase 3.3) |
-| Persistence of history / library | SQLite (later) |
+| Persistence of history / library | `infrastructure::SqliteMediaLibrary` + migrations (Phase 4); not an engine concern |
 
 Do **not** introduce GStreamer or Symphonia as parallel playback engines.
 
@@ -98,6 +98,8 @@ Use `PlaybackState` (`Idle`, `Loading`, `Playing`, `Paused`, `Buffering`, `Seeki
 ## Events
 
 `PlayerEvent` covers load, state, position, duration, volume, speed, mute, video size, finished, and errors. In the current `MpvEngine` the worker updates `CachedSnapshot` and emits `PlayerEvent`s; the handle drains them and `AppState` reads the cached snapshot through `MediaEngine` getters. `take_runtime_error` exposes the last async error to `AppState.status_message`.
+
+Library scanning, playback history and resume positions are handled outside the engine: the application opens the media source, then optionally seeds the position from `MediaLibrary::resume_position`; saving happens in `AppState`. See [ARCHITECTURE.md](ARCHITECTURE.md) and [ADR-003](decisions/ADR-003-LOCAL-LIBRARY-PERSISTENCE.md).
 
 ## Video rendering risk
 

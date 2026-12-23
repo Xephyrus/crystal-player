@@ -9,7 +9,7 @@
 
 基于 **Rust + GPUI + libmpv** 的跨平台桌面音视频播放器（模块化单体架构）。
 
-当前已完成 **Phase 3.1–3.3：播放控制、内存队列、倍速与真实封面**，下一阶段为 Phase 4 媒体管理。默认构建使用 `MockEngine`（CI 无需 DLL）；启用 `--features mpv` 且本机有 libmpv 时，走工作线程中的 `MpvEngine`（`vo=null`，Windows x64 已通过真实 mpv 运行冒烟验证；视频内嵌仍见 ADR-002）。
+当前已完成 **Phase 3（播放控制、内存队列、倍速、真实封面）** 与 **Phase 4（SQLite 媒体库、音频文件夹扫描、播放历史与断点续播、收藏）**；Phase 5 高级功能待做。默认构建使用 `MockEngine`（CI 无需 DLL）；启用 `--features mpv` 且本机有 libmpv 时，走工作线程中的 `MpvEngine`（`vo=null`，Windows x64 已通过真实 mpv 运行冒烟验证；视频内嵌仍见 ADR-002）。
 
 ## 目标
 
@@ -25,9 +25,10 @@
 | 语言 | Rust (stable) |
 | UI | GPUI 0.3 + gpui_platform |
 | 播放引擎 | libmpv（feature `mpv`）/ MockEngine（默认） |
-| 媒体探测 | FFmpeg（按需，后续；Phase 4+） |
+| 媒体探测 | FFmpeg（按需，后续） |
 | 封面 / 标签 | sidecar 文件 + lofty 嵌入图提取与缓存（Phase 3.3） |
-| 数据库 | SQLite（Phase 4+） |
+| 数据库 | SQLite（rusqlite bundled，Phase 4） |
+| 媒体库扫描 | 文件夹递归扫描 + lofty 元数据/封面提取（后台线程） |
 | 日志 | tracing |
 | 错误 | thiserror |
 
@@ -42,8 +43,10 @@ crystal-player/
 │   │   └── tests/mpv_runtime_smoke.rs    # 可选真实 mpv 冒烟测试（默认跳过）
 │   ├── crystal-player-domain/            # 领域模型（无 GPUI / 无引擎依赖）
 │   ├── crystal-player-engine/            # MediaEngine + Mock + Mpv（feature）
-│   ├── crystal-player-infrastructure/    # 封面解析等；数据库 / 扫描后续
+│   ├── crystal-player-infrastructure/    # 封面解析、SQLite 媒体库/历史、后台扫描
 │   └── crystal-player-common/            # 常量、demo 路径解析
+├── migrations/                           # SQLite schema migrations（user_version）
+│   └── 0001_phase4_media_library.sql
 ├── docs/                                 # 规划与 ADR
 ├── resources/
 │   └── demo/
@@ -96,6 +99,14 @@ cargo test -p crystal-player-application --features crystal-player-engine/mpv --
 
 **Load Demo** 会通过 `resolve_demo_media_path()` 定位 `resources/demo/sample.wav`，解析 sidecar `cover.png` 后加入内存队列并跳转 Player。控制栏支持进度条 seek、音量轨、静音、±10s、上一曲 / 下一曲、倍速循环；Player / Playlist 可点选队列项或 Clear Queue。快捷键：`Space` 播放/暂停，`←`/`→` seek，`↑`/`↓` 音量，`M` 静音，`S` 停止，`N`/`P` 下一曲/上一曲，`[`/`]` 倍速，`F` 全屏。无媒体 / 加载失败时控制栏显示错误文案。
 
+## 媒体库与播放历史（Phase 4）
+
+- **Library 页**：`Scan Music Folder` 扫描当前用户的 Music 文件夹，`Scan Demo` 扫描仓库的 `resources/demo`；扫描在后台线程执行，递归查找常见音频容器，用 `lofty` 读取标题/歌手/专辑/时长并解析封面，随后按源路径 upsert 到 SQLite。扫描期间界面由进度泵轮询结果并刷新。
+- **点击播放**：点击 Library 行将该媒体加入内存队列并播放（优先使用库里的标题、时长、封面覆盖引擎的基础元数据）；点击 History 行按保存位置继续播放。
+- **收藏**：Library 行右侧的 ☆/★ 按钮切换收藏（`favorite_media` 表，删除媒体时级联删除）；Favorites 页列出收藏项，同样可点击播放或取消收藏。
+- **SQLite**：数据库为 `crystal_player.db`，位于各平台的应用数据目录（Windows：`%APPDATA%\crystal-player\crystal_player.db`）。Schema 由 `migrations/` 中的版本化文件管理，`PRAGMA user_version` 记录已应用版本；时间戳为 UTC 毫秒，进度为毫秒。设计记录见 [ADR-003](docs/decisions/ADR-003-LOCAL-LIBRARY-PERSISTENCE.md)。
+- **历史与断点续播**：暂停、停止、切歌、替换加载以及 `AppState` 析构时保存当前本地文件进度；再次加载时仅在进度大于 5 秒、且距结尾超过 5 秒（duration 已知时）才自动 seek 续播。History 页最多显示最近 100 条，按最近播放时间倒序。
+
 质量检查（与 CI 一致；测试与 clippy 默认不链接 libmpv，另对 `mpv` feature 做一次不链接的 clippy check）：
 
 ```powershell
@@ -115,7 +126,7 @@ pwsh -File .\scripts\clean.ps1
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 分层与运行时 |
 | [docs/UI_GUIDELINES.md](docs/UI_GUIDELINES.md) | UI / Token |
 | [docs/MEDIA_ENGINE.md](docs/MEDIA_ENGINE.md) | 引擎与线程模型 |
-| [docs/decisions/](docs/decisions/) | ADR（含 ADR-002 视频策略） |
+| [docs/decisions/](docs/decisions/) | ADR（含 ADR-002 视频策略、ADR-003 媒体库持久化） |
 
 与 AGENTS 冲突时以 **AGENTS.md** 为准。
 
@@ -133,13 +144,17 @@ pwsh -File .\scripts\clean.ps1
 - Phase 3.2：内存播放队列、上一曲/下一曲、全屏 — **已完成**
 - Phase 3.3：倍速控制、sidecar/嵌入封面 — **已完成**（视频面仍见 ADR-002）
 - Phase 3 复检与加固：真实 mpv EOF/重播/状态机/队列/刷新修复与冒烟验证 — **已完成**
-- Phase 4：媒体库 / 历史等 — **未开始**
-- Phase 6（规划）：Release 产物与下载页（见 MAIN）
+- Phase 4：SQLite 媒体库、音频扫描/元数据、播放历史与断点续播、收藏 — **已完成**
+- Phase 4 后续增强：任意目录选择/导入、FFmpeg 探测、增量重扫与清理、数据库 worker — **待做**
+- Phase 5：字幕 / 多音轨、均衡器、截图、流媒体等 — **规划中**
+- Phase 6：安装包、Release 产物与下载页 — **规划中**（见 MAIN）
 
 ## 已知限制
 
 - 视频嵌入尚未实现：当前为音频优先（`vo=null`），Player 页只有封面与占位信息，详见 [ADR-002](docs/decisions/ADR-002-VIDEO-RENDERING-STRATEGY.md)。
-- `MpvEngine::load` 与 lofty 封面提取仍在 UI 线程同步执行，慢文件或网络源可能阻塞界面（后台化留待后续）。
+- 媒体库扫描只覆盖 `lofty` 能探测的本地音频容器；FFmpeg 探测、视频帧封面尚未接入。重新扫描只做新增/更新，不清理已删除文件对应的库记录。
+- 除后台扫描外，较小的数据库读取/写入（Library/History 缓存、保存进度）仍在 UI 线程同步执行，后续应迁入数据库 worker。
+- `MpvEngine::load` 与 `LoadDemo` 路径的 lofty 封面解析仍在 UI 线程同步执行，慢文件或网络源可能阻塞界面（扫描线程内的封面解析已在后台）。
 - 加载超时 15 秒后不会主动取消 mpv 中仍在进行的加载；字母快捷键暂无文本输入上下文隔离。
 - 进度/音量轨当前只支持按下点击定位，未实现拖动；按钮 Tooltip 与完整 Active/Focus 状态尚未补齐。
 

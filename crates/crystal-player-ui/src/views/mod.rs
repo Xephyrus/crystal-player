@@ -10,13 +10,20 @@ mod settings;
 
 use crystal_player_application::{NavigationSection, PlaybackSnapshot};
 use gpui::{AnyElement, App, ClickEvent, IntoElement, Window};
+use std::rc::Rc;
 
 use self::{
     favorites::favorites_view, history::history_view, home::home_view, library::library_view,
     player::player_view, playlist::playlist_view, settings::settings_view,
 };
 
-/// Queue / page actions wired by the shell into Player and Playlist views.
+/// Simple click callback shared by library/history page actions.
+pub type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+
+/// Click callback that carries a stable library/history row id.
+pub type IdClickHandler = Rc<dyn Fn(i64, &ClickEvent, &mut Window, &mut App) + 'static>;
+
+/// Queue / page actions wired by the shell into the content views.
 pub struct ContentHandlers<Select, Clear, Fullscreen> {
     /// Play the queue item at the given index.
     pub on_queue_select: Select,
@@ -24,6 +31,16 @@ pub struct ContentHandlers<Select, Clear, Fullscreen> {
     pub on_clear_queue: Clear,
     /// Toggle window fullscreen.
     pub on_toggle_fullscreen: Fullscreen,
+    /// Scan the platform Music folder.
+    pub on_scan_music: ClickHandler,
+    /// Scan the bundled demo folder.
+    pub on_scan_demo: ClickHandler,
+    /// Play a library row by id.
+    pub on_play_library: IdClickHandler,
+    /// Play/resume a history row by id.
+    pub on_play_history: IdClickHandler,
+    /// Toggle favorite state for a library row by id.
+    pub on_toggle_favorite: IdClickHandler,
 }
 
 /// Renders the main content area for the active navigation section.
@@ -40,10 +57,24 @@ where
     match section {
         NavigationSection::Home => home_view().into_any_element(),
         NavigationSection::Player => player_view(snapshot, handlers).into_any_element(),
-        NavigationSection::Library => library_view().into_any_element(),
+        NavigationSection::Library => library_view(
+            snapshot,
+            handlers.on_scan_music,
+            handlers.on_scan_demo,
+            handlers.on_play_library,
+            handlers.on_toggle_favorite,
+        )
+        .into_any_element(),
         NavigationSection::Playlist => playlist_view(snapshot, handlers).into_any_element(),
-        NavigationSection::History => history_view().into_any_element(),
-        NavigationSection::Favorites => favorites_view().into_any_element(),
+        NavigationSection::History => {
+            history_view(snapshot, handlers.on_play_history).into_any_element()
+        }
+        NavigationSection::Favorites => favorites_view(
+            snapshot,
+            handlers.on_play_library,
+            handlers.on_toggle_favorite,
+        )
+        .into_any_element(),
         NavigationSection::Settings => settings_view().into_any_element(),
     }
 }

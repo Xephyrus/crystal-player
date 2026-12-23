@@ -4,11 +4,12 @@ use crate::components::navigation::{build_nav_item, sidebar};
 use crate::components::player::{PlaybackControlHandlers, playback_controls};
 use crate::theme::Theme;
 use crate::views::{ContentHandlers, render_section};
-use crystal_player_application::{AppState, NavigationSection, PlaybackCommand};
+use crystal_player_application::{AppState, LibraryScanScope, NavigationSection, PlaybackCommand};
 use gpui::{
     Bounds, ClickEvent, Context, FocusHandle, Focusable, IntoElement, KeyBinding, MouseDownEvent,
     Pixels, Render, Task, Window, div, prelude::*,
 };
+use std::rc::Rc;
 use std::time::Duration;
 use tracing::warn;
 
@@ -59,7 +60,11 @@ impl AppShell {
     }
 
     fn ensure_progress_pump(&mut self, cx: &mut Context<Self>) {
-        if self.progress_pump_active || !self.state.playback_snapshot().is_playing() {
+        if self.progress_pump_active {
+            return;
+        }
+        let snapshot = self.state.playback_snapshot();
+        if !snapshot.is_playing() && !snapshot.is_scanning {
             return;
         }
 
@@ -72,16 +77,16 @@ impl AppShell {
 
                 let keep_going = this
                     .update(cx, |this, cx| {
-                        let playing = this.state.playback_snapshot().is_playing();
-                        if !playing {
+                        let snapshot = this.state.playback_snapshot();
+                        let keep_going = snapshot.is_playing() || snapshot.is_scanning;
+                        if !keep_going {
                             this.progress_pump_active = false;
                         }
-                        // Notify on the final tick as well: transitioning out of
-                        // Playing (for example at the end of the last queued
-                        // track) must repaint the snapshot or the UI stays on
-                        // the previous "Playing" frame.
+                        // Notify on the final tick as well: leaving Playing (for
+                        // example at the end of the last queued track) or the
+                        // end of a library scan must repaint the snapshot.
                         cx.notify();
-                        playing
+                        keep_going
                     })
                     .unwrap_or(false);
 
@@ -274,6 +279,88 @@ impl Render for AppShell {
                                      _cx: &mut gpui::App| {
                                         window.toggle_fullscreen();
                                     },
+                                on_scan_music: {
+                                    let weak = weak.clone();
+                                    Rc::new(
+                                        move |_event: &ClickEvent,
+                                              _window: &mut Window,
+                                              app: &mut gpui::App| {
+                                            let _ = weak.update(app, |this, cx| {
+                                                this.dispatch(
+                                                    PlaybackCommand::ScanLibrary(
+                                                        LibraryScanScope::MusicFolder,
+                                                    ),
+                                                    cx,
+                                                );
+                                            });
+                                        },
+                                    )
+                                },
+                                on_scan_demo: {
+                                    let weak = weak.clone();
+                                    Rc::new(
+                                        move |_event: &ClickEvent,
+                                              _window: &mut Window,
+                                              app: &mut gpui::App| {
+                                            let _ = weak.update(app, |this, cx| {
+                                                this.dispatch(
+                                                    PlaybackCommand::ScanLibrary(
+                                                        LibraryScanScope::DemoFolder,
+                                                    ),
+                                                    cx,
+                                                );
+                                            });
+                                        },
+                                    )
+                                },
+                                on_play_library: {
+                                    let weak = weak.clone();
+                                    Rc::new(
+                                        move |id: i64,
+                                              _event: &ClickEvent,
+                                              _window: &mut Window,
+                                              app: &mut gpui::App| {
+                                            let _ = weak.update(app, |this, cx| {
+                                                this.dispatch(
+                                                    PlaybackCommand::PlayLibraryItem(id),
+                                                    cx,
+                                                );
+                                            });
+                                        },
+                                    )
+                                },
+                                on_play_history: {
+                                    let weak = weak.clone();
+                                    Rc::new(
+                                        move |id: i64,
+                                              _event: &ClickEvent,
+                                              _window: &mut Window,
+                                              app: &mut gpui::App| {
+                                            let _ = weak.update(app, |this, cx| {
+                                                this.dispatch(
+                                                    PlaybackCommand::PlayHistoryItem(id),
+                                                    cx,
+                                                );
+                                            });
+                                        },
+                                    )
+                                },
+                                on_toggle_favorite: {
+                                    let weak = weak.clone();
+                                    Rc::new(
+                                        move |id: i64,
+                                              _event: &ClickEvent,
+                                              _window: &mut Window,
+                                              app: &mut gpui::App| {
+                                            let _ = weak.update(app, |this, cx| {
+                                                this.dispatch(
+                                                    PlaybackCommand::ToggleFavorite(id),
+                                                    cx,
+                                                );
+                                            });
+                                        },
+                                    )
+                                },
                             },
                         )),
                     ),

@@ -15,10 +15,13 @@
 
 use crystal_player_application::{AppState, NavigationSection, PlaybackCommand, PlaybackSnapshot};
 use crystal_player_domain::PlaybackState;
+use crystal_player_engine::create_default_engine;
+use crystal_player_infrastructure::repositories::SqliteMediaLibrary;
 use std::env;
 use std::fs;
 use std::io::Write;
 use std::path::Path;
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -89,12 +92,15 @@ fn should_handle_real_mpv_eof_queue_replay_and_stop() {
     write_test_wav(&demo_dir.join("sample.wav"), TEST_SECONDS);
     env::set_current_dir(&temp_root).expect("switch to smoke fixture cwd");
 
-    let mut state = AppState::new();
-    let startup_notice = state.status_message().map(str::to_owned);
+    let created = create_default_engine();
+    let startup_notice = created.startup_notice.clone();
     assert!(
         startup_notice.is_none(),
         "libmpv did not start; enable crystal-player-engine/mpv and make the DLL visible: {startup_notice:?}"
     );
+    // Hermetic library: never touch the user's real %APPDATA% database here.
+    let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
+    let mut state = AppState::with_engine_and_library(created.engine, library);
 
     state
         .dispatch_playback(PlaybackCommand::LoadDemo)

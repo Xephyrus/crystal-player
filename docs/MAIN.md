@@ -23,8 +23,9 @@
 | UI | GPUI + gpui_platform |
 | 播放 | libmpv |
 | 探测 / 视频帧封面 | FFmpeg（按需，非第二播放器；后续） |
-| 封面 / 标签 | sidecar + lofty 嵌入图提取与缓存（Phase 3.3） |
-| 存储 | SQLite（rusqlite） |
+| 封面 / 标签 | sidecar + lofty 嵌入图提取与缓存（Phase 3.3+） |
+| 存储 | SQLite（rusqlite bundled，Phase 4） |
+| 媒体库扫描 | 后台线程递归扫描 + lofty 元数据/封面（Phase 4） |
 | 日志 | tracing |
 | 错误 | thiserror / anyhow |
 
@@ -43,6 +44,7 @@ crystal-player/
 ├── docs/
 │   └── decisions/
 ├── migrations/
+│   └── 0001_phase4_media_library.sql
 ├── resources/
 │   └── demo/
 │       ├── sample.wav
@@ -65,6 +67,7 @@ crystal-player-app
 │       ├── crystal-player-engine
 │       │   └── crystal-player-domain
 │       └── crystal-player-infrastructure
+│           ├── crystal-player-domain
 │           └── crystal-player-common
 └── crystal-player-engine          # feature mpv 透传
 
@@ -113,7 +116,7 @@ crystal-player-app
 - 封面：`infrastructure::resolve_cover_path`（sidecar + lofty 嵌入图缓存）；demo 含 `cover.png`
 - 快捷键：Space / ← → / ↑ ↓ / M / S / N / P / F / [ ]
 - 已知限制：`engine.load` / lofty 封面提取仍在 UI 线程同步等待（后台化留待后续）；加载 15s 超时后不会取消 mpv 中仍在进行的加载；字母快捷键暂无输入框上下文隔离；进度/音量轨仅按下点击、无拖动；按钮 Tooltip 与完整 Active/Focus 视觉未补齐
-- 待办：视频嵌入（ADR-002 spike 尚未开始）；完整 FFmpeg 探测 / 视频帧封面留待 Phase 4+
+- 待办：视频嵌入（ADR-002 spike 尚未开始）；完整 FFmpeg 探测 / 视频帧封面留待 Phase 4 剩余或后续阶段
 
 ### Phase 3 复检与加固（已完成）
 
@@ -126,10 +129,26 @@ crystal-player-app
 - 新增 opt-in 真实 mpv 冒烟测试 `crystal-player-application/tests/mpv_runtime_smoke.rs`（播放位置推进 → 自然 EOF → `Ended` 重播 → `Stopped` 保持 → 队列自动下一曲）；本机 Windows x64 已通过
 - 真实 mpv 冒烟需本地 DLL + `mpv.lib`，不进入 CI；验证命令见 README / MEDIA_ENGINE
 
-### Phase 4 — 媒体管理（未开始）
+### Phase 4 — 媒体管理（已完成）
 
-- 本地导入与扫描、元数据、SQLite
-- 历史与断点续播、收藏
+#### Phase 4 已完成内容
+
+- SQLite（`rusqlite` bundled）+ 版本化迁移：`migrations/0001_phase4_media_library.sql` 创建 `media_items` 与 `playback_history_entries`，`PRAGMA user_version` 跟踪版本；时间戳 UTC 毫秒，进度毫秒
+- 领域端口 `MediaLibrary` + `SqliteMediaLibrary` 实现；`AppState` 通过 `Arc<dyn MediaLibrary>` 访问，UI 只读 `PlaybackSnapshot`
+- 后台 `crystal-library-scan` 线程递归扫描文件夹：已知音频扩展名初筛 + `lofty` 探测标题/歌手/专辑/时长，后台解析封面；按 source_path upsert
+- Library 页：Scan Music Folder / Scan Demo 按钮、状态文案、媒体列表、点击播放（使用库中标题/封面覆盖引擎基础元数据）
+- History 页：最近 100 条记录倒序展示、点击按保存位置续播
+- 收藏：`favorite_media` 表（FK 级联删除）、Library 行 ☆/★ 按钮切换、Favorites 页展示并可播放/取消收藏
+- 断点续播：暂停/停止/切歌/替换加载与 `AppState` 析构时保存；重新加载时仅当进度 > 5 秒且距结尾 > 5 秒（duration 已知时）才自动 seek
+- 扫描进行时扩展 UI 进度泵（playing 或 scanning）并轮询扫描结果
+- 架构记录：`docs/decisions/ADR-003-LOCAL-LIBRARY-PERSISTENCE.md`
+- 已知限制：扫描仅覆盖 lofty 支持的音频容器，无 FFmpeg/视频帧封面；重扫不清理已删除文件；除扫描外的小型 DB 读写仍在 UI 线程同步执行；`LoadDemo` 的封面解析与 `MpvEngine::load` 仍同步
+
+#### Phase 4 后续增强（待做）
+
+- 任意目录选择/导入界面（目前为 Music 文件夹 + Demo 文件夹两个入口）
+- 扫描删除清理、增量重扫、可能的数据库 worker 线程
+- FFmpeg 元数据探测 / 视频帧封面
 
 ### Phase 5 — 高级功能（规划）
 
