@@ -1,6 +1,7 @@
 ﻿//! Root application state.
 
-use crystal_player_engine::{MediaEngine, MockEngine};
+use crystal_player_common::resolve_demo_media_path;
+use crystal_player_engine::{EngineError, MediaEngine, create_default_engine};
 use tracing::info;
 
 use super::{NavigationSection, NavigationState, PlaybackSnapshot};
@@ -30,9 +31,14 @@ impl std::fmt::Debug for AppState {
 }
 
 impl AppState {
-    /// Creates application state with a mock media engine.
+    /// Creates application state with the process-default media engine.
     pub fn new() -> Self {
-        Self::with_engine(Box::new(MockEngine::new()))
+        let created = create_default_engine();
+        let mut state = Self::with_engine(created.engine);
+        if let Some(notice) = created.startup_notice {
+            state.status_message = Some(notice);
+        }
+        state
     }
 
     /// Creates application state around an injected media engine.
@@ -84,10 +90,13 @@ impl AppState {
     /// Builds a UI-facing playback snapshot from the engine.
     pub fn playback_snapshot(&mut self) -> PlaybackSnapshot {
         self.engine.poll();
+        if let Some(error) = self.engine.take_runtime_error() {
+            self.status_message = Some(error);
+        }
 
         PlaybackSnapshot {
             state: self.engine.get_state(),
-            current_media: self.engine.current_media().cloned(),
+            current_media: self.engine.current_media(),
             position: self.engine.get_position(),
             duration: self.engine.get_duration(),
             volume: self.engine.get_volume(),
@@ -134,7 +143,13 @@ impl AppState {
             PlaybackCommand::SetVolume(volume) => self.engine.set_volume(volume)?,
             PlaybackCommand::SetMuted(muted) => self.engine.set_muted(muted)?,
             PlaybackCommand::LoadDemo => {
-                let source = crystal_player_domain::MediaSource::from_file("demo/sample.mp3");
+                let path = resolve_demo_media_path().ok_or_else(|| {
+                    EngineError::LoadFailed(
+                        "demo media not found (expected resources/demo/sample.wav under the workspace)"
+                            .into(),
+                    )
+                })?;
+                let source = crystal_player_domain::MediaSource::from_file(path);
                 self.engine.load(&source)?;
                 self.navigate_to(NavigationSection::Player);
             }
@@ -148,11 +163,16 @@ impl AppState {
 mod tests {
     use super::*;
     use crystal_player_domain::PlaybackState;
+    use crystal_player_engine::MockEngine;
     use std::time::Duration;
+
+    fn test_state() -> AppState {
+        AppState::with_engine(Box::new(MockEngine::new()))
+    }
 
     #[test]
     fn should_load_demo_and_navigate_to_player() {
-        let mut state = AppState::new();
+        let mut state = test_state();
         state
             .execute_playback(PlaybackCommand::LoadDemo)
             .expect("load demo");
@@ -174,7 +194,7 @@ mod tests {
 
     #[test]
     fn should_reject_toggle_without_media_and_record_status() {
-        let mut state = AppState::new();
+        let mut state = test_state();
         let error = state
             .dispatch_playback(PlaybackCommand::TogglePlayPause)
             .expect_err("toggle without media");
@@ -185,7 +205,7 @@ mod tests {
 
     #[test]
     fn should_toggle_play_pause_after_load() {
-        let mut state = AppState::new();
+        let mut state = test_state();
         state
             .execute_playback(PlaybackCommand::LoadDemo)
             .expect("load demo");
@@ -202,7 +222,7 @@ mod tests {
 
     #[test]
     fn should_clear_status_message_after_successful_command() {
-        let mut state = AppState::new();
+        let mut state = test_state();
         let _ = state.dispatch_playback(PlaybackCommand::TogglePlayPause);
         assert!(state.status_message().is_some());
 

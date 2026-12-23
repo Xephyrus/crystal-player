@@ -26,3 +26,8 @@ pub const CONFIG_DIR_NAME: &str = "crystal-player";
 
 /// SQLite database file name stored under the config directory.
 pub const DATABASE_FILE_NAME: &str = "crystal_player.db";
+
+/// Demo media path relative to the workspace / process working directory.
+///
+/// Place a local audio file here for `LoadDemo` with the real mpv backend.
+pub const DEMO_MEDIA_RELATIVE_PATH: &str = "resources/demo/sample.wav";

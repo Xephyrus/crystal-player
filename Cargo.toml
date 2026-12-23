@@ -33,6 +33,9 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 serde = { version = "1", features = ["derive"] }
 
+# Optional native backend (enabled via crystal-player-engine feature `mpv`).
+libmpv2 = { version = "7.0.1", default-features = false }
+
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 

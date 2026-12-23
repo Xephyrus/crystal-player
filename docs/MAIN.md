@@ -74,13 +74,17 @@ infrastructure → domain （及后续 engine）
 - 播放中定时 `cx.notify()` 刷新进度；AppState / Mock 单测补齐
 - 本地 `scripts/clean.ps1` 与 slim `dev`/`test` profile，控制 `target/` 体积
 
-### Phase 2 — 媒体引擎
+### Phase 2 — 媒体引擎（音频优先，已完成）
 
-- 集成 libmpv（Windows 优先）
-- `MpvEngine` 实现 `MediaEngine`
-- 媒体工作线程 + 命令 / 事件通道
-- 播放 / 暂停 / 停止 / seek / 音量 / 倍速
-- 音频优先；视频渲染路径做技术验证并写 ADR-002
+- Cargo feature `mpv` + `libmpv2`（默认关闭，CI 不启用）
+- `MpvEngine`：工作线程独占 libmpv；UI 侧命令 RPC + 缓存快照
+- `create_default_engine()`：成功用 mpv，失败回退 Mock 并给出启动提示
+- 播放 / 暂停 / 停止（软停止：pause+seek 0）/ seek / 音量 / 倍速 / 静音
+- `load` 等待 `FileLoaded`；失败恢复快照；Ended 再播先 seek 0
+- 事件通道有界；Refresh 合并；`take_runtime_error` 上浮到控制栏
+- 音频优先：`vo=null`；demo 经 `resolve_demo_media_path()`
+- 脚本：`setup-mpv-windows.ps1` / `gen-demo-wav.ps1`
+- ADR-002：视频嵌入推迟到 Phase 3 spike
 
 ### Phase 3 — 播放器 UI
 

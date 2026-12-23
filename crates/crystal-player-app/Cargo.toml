@@ -10,9 +10,15 @@ default-run = "crystal-player-app"
 name = "crystal-player-app"
 path = "src/main.rs"
 
+[features]
+default = []
+# Enable the real libmpv backend (requires local libmpv DLL / shared library).
+mpv = ["crystal-player-engine/mpv"]
+
 [dependencies]
 crystal-player-ui = { workspace = true }
 crystal-player-common = { workspace = true }
+crystal-player-engine = { workspace = true }
 gpui = { workspace = true }
 gpui_platform = { workspace = true }
 tracing = { workspace = true }

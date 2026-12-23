@@ -6,11 +6,17 @@ license.workspace = true
 rust-version.workspace = true
 description = "Media engine abstraction and backends for Crystal Player"
 
+[features]
+default = []
+# Links against system/local libmpv via libmpv2. Keep off in CI unless DLLs are provisioned.
+mpv = ["dep:libmpv2"]
+
 [dependencies]
 crystal-player-common = { workspace = true }
 crystal-player-domain = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
+libmpv2 = { workspace = true, optional = true }
 
 [lints]
 workspace = true

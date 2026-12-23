@@ -53,10 +53,18 @@ pub trait MediaEngine: Send {
     fn is_muted(&self) -> bool;
 
     /// Returns the currently loaded media item, if any.
-    fn current_media(&self) -> Option<&MediaItem>;
+    ///
+    /// Owned so threaded backends can return a snapshot without extending
+    /// a mutex guard lifetime across the UI thread.
+    fn current_media(&self) -> Option<MediaItem>;
 
     /// Advances time-based mock/runtime bookkeeping before reading state.
     ///
     /// Real backends may no-op; mock engines use this to finalize Ended.
     fn poll(&mut self) {}
+
+    /// Takes a pending asynchronous engine error for UI display, if any.
+    fn take_runtime_error(&mut self) -> Option<String> {
+        None
+    }
 }

@@ -18,7 +18,7 @@ pub enum PlaybackCommand {
     SetVolume(f32),
     /// Set mute state.
     SetMuted(bool),
-    /// Load a built-in demo media source into the mock engine.
+    /// Load the demo media at `DEMO_MEDIA_RELATIVE_PATH`.
     LoadDemo,
 }
 

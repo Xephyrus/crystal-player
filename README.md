@@ -9,7 +9,7 @@
 
 基于 **Rust + GPUI + libmpv** 的跨平台桌面音视频播放器（模块化单体架构）。
 
-当前处于 **Phase 1.1：Shell 骨架 + Mock 播放联调**。可运行深色主窗口、侧边栏导航与底部控制栏；真实媒体播放（libmpv）尚未接入，由 `MockEngine` 驱动进度与状态。
+当前处于 **Phase 2：libmpv 音频优先（已完成）**。默认构建使用 `MockEngine`（CI 无需 DLL）；启用 `--features mpv` 且本机有 libmpv 时，走工作线程中的 `MpvEngine`（`vo=null`，视频内嵌见 ADR-002，推迟到 Phase 3）。
 
 ## 目标
 
@@ -24,8 +24,8 @@
 |------|------|
 | 语言 | Rust (stable) |
 | UI | GPUI 0.3 + gpui_platform |
-| 播放引擎 | libmpv（Phase 2+） |
-| 媒体探测 | FFmpeg（按需，Phase 2+） |
+| 播放引擎 | libmpv（feature `mpv`）/ MockEngine（默认） |
+| 媒体探测 | FFmpeg（按需，后续） |
 | 数据库 | SQLite（Phase 4+） |
 | 日志 | tracing |
 | 错误 | thiserror |
@@ -34,41 +34,52 @@
 
 ```text
 crates/
-  crystal-player-app/             # 进程入口、窗口启动
+  crystal-player-app/             # 进程入口；透传 feature mpv
   crystal-player-ui/              # GPUI 视图、主题、组件
   crystal-player-application/     # 用例、命令、AppState
   crystal-player-domain/          # 领域模型（无 GPUI / 无引擎依赖）
-  crystal-player-engine/          # MediaEngine 抽象 + MockEngine
+  crystal-player-engine/          # MediaEngine + Mock + Mpv（feature）
   crystal-player-infrastructure/  # 数据库 / 扫描等占位
-  crystal-player-common/          # 跨 crate 常量
-docs/                             # 规划与设计文档
+  crystal-player-common/          # 常量、demo 路径解析
+docs/                             # 规划与 ADR
+resources/demo/sample.wav         # Load Demo 样例
 scripts/
-  check.ps1                       # 本地质量检查（fmt / check / clippy / test）
-  clean.ps1                       # 清理 target/ 构建产物
+  check.ps1                       # fmt / check / clippy / test
+  clean.ps1                       # 清理 target/
+  setup-mpv-windows.ps1           # 检查 libmpv DLL
+  gen-demo-wav.ps1                # 生成 demo WAV
 ```
 
 ## 环境要求
 
 1. Rust stable（与 `rust-toolchain.toml` 一致）
-2. Windows 上需 MSVC 工具链（Visual Studio Build Tools，含 C++ 工作负载）及可用的 Windows SDK
-3. 构建产物默认落在仓库 `target/`；勿将 `CARGO_TARGET_DIR` 指到无关目录
-4. 脚本优先使用 **PowerShell 7（`pwsh`）**
+2. Windows：MSVC + Windows SDK
+3. 构建产物默认在仓库 `target/`；勿把 `CARGO_TARGET_DIR` 指到无关目录
+4. 脚本优先 **PowerShell 7（`pwsh`）**
+5. 真实播放还需本机 **libmpv** DLL
 
 ## 快速开始
+
+默认（Mock）：
 
 ```powershell
 cargo run -p crystal-player-app
 ```
 
-窗口内可切换侧边栏页面。点击 **Load Demo** 会加载演示媒体并跳转到 Player；**Play / Pause** 驱动 Mock 播放，控制栏显示状态、`position / duration` 与错误提示。
+真实 libmpv（音频优先）：
 
-质量检查：
+```powershell
+pwsh -File .\scripts\setup-mpv-windows.ps1
+cargo run -p crystal-player-app --features mpv
+```
+
+**Load Demo** 会通过 `resolve_demo_media_path()` 定位 `resources/demo/sample.wav` 并跳转 Player。无媒体 / 加载失败 / libmpv 初始化失败回退时，控制栏显示状态文案。
+
+质量检查（与 CI 一致，**不**启用 `mpv`）：
 
 ```powershell
 pwsh -File .\scripts\check.ps1
 ```
-
-清理本地构建产物（`target/`，体积可能很大）：
 
 ```powershell
 pwsh -File .\scripts\clean.ps1
@@ -78,33 +89,28 @@ pwsh -File .\scripts\clean.ps1
 
 | 文档 | 说明 |
 |------|------|
-| [AGENTS.md](AGENTS.md) | AI / 协作者最高规范（架构、命名、禁止事项） |
-| [docs/MAIN.md](docs/MAIN.md) | 整体规划与阶段路线图 |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 架构与模块设计 |
-| [docs/UI_GUIDELINES.md](docs/UI_GUIDELINES.md) | GPUI UI 与组件规范 |
-| [docs/MEDIA_ENGINE.md](docs/MEDIA_ENGINE.md) | libmpv / FFmpeg / 渲染规范 |
-| [docs/decisions/](docs/decisions/) | ADR 决策记录 |
+| [AGENTS.md](AGENTS.md) | AI / 协作者最高规范 |
+| [docs/MAIN.md](docs/MAIN.md) | 阶段路线图 |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 分层与运行时 |
+| [docs/UI_GUIDELINES.md](docs/UI_GUIDELINES.md) | UI / Token |
+| [docs/MEDIA_ENGINE.md](docs/MEDIA_ENGINE.md) | 引擎与线程模型 |
+| [docs/decisions/](docs/decisions/) | ADR（含 ADR-002 视频策略） |
 
-与 AGENTS 冲突时，以 **AGENTS.md** 为准。
+与 AGENTS 冲突时以 **AGENTS.md** 为准。
 
 ## CI
 
-推送到 GitHub 后，Actions 会运行：
-
 - **Format**（Ubuntu）：`cargo fmt --check`
-- **Clippy & Test**（Windows）：带 Cargo 缓存；同一 job 内先 clippy 再 test，避免重复冷编译
+- **Clippy & Test**（Windows）：缓存；不加 `--features mpv`
 
-详见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)。
+## 当前阶段
 
-## 当前阶段说明
-
-- Phase 1：Workspace、主题、Shell、日志、MockEngine — **已完成**
-- Phase 1.1：引擎抽象收口、Mock 进度、控制栏反馈与 AppState 测试 — **已完成**
-- Phase 2：libmpv 集成与播放控制
-- Phase 3：完整播放器 UI
-- Phase 4+：媒体库、历史、高级功能
-- Phase 6（规划）：GitHub 托管编译产物 + 小型下载引导页（见 [docs/MAIN.md](docs/MAIN.md)）
+- Phase 1 / 1.1：骨架与 Mock 联调 — **已完成**
+- Phase 2：libmpv feature、工作线程、音频优先、健壮性收口、ADR-002 — **已完成**
+- Phase 3：播放器 UI 与视频面
+- Phase 4+：媒体库 / 历史等
+- Phase 6（规划）：Release 产物与下载页（见 MAIN）
 
 ## 许可证
 
-MIT（见 workspace `Cargo.toml`）
+MIT（workspace `Cargo.toml`）。链接 libmpv 时另须遵守对应 mpv 构建许可证（常见 GPL / LGPL）。

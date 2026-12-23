@@ -1,0 +1,273 @@
+//! Direct libmpv operations that must run on the media worker thread.
+
+use crystal_player_common::{DEFAULT_PLAYBACK_SPEED, DEFAULT_VOLUME, MAX_VOLUME, MIN_VOLUME};
+use crystal_player_domain::{MediaItem, MediaSource, PlaybackState};
+use libmpv2::Mpv;
+use libmpv2::events::{Event, PropertyData};
+use libmpv2::mpv_end_file_reason;
+use std::path::Path;
+use std::time::{Duration, Instant};
+use tracing::{debug, info, warn};
+
+use crate::EngineError;
+
+const LOAD_WAIT_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Maps libmpv errors into engine errors.
+pub(crate) fn map_mpv_error(context: &str, error: libmpv2::Error) -> EngineError {
+    EngineError::PlaybackFailed(format!("{context}: {error}"))
+}
+
+/// Creates an audio-first libmpv instance (`vo=null`, no terminal).
+pub(crate) fn create_mpv() -> Result<Mpv, EngineError> {
+    Mpv::with_initializer(|init| {
+        init.set_option("vo", "null")?;
+        init.set_option("terminal", "no")?;
+        init.set_option("idle", "yes")?;
+        // Keep the last frame/file so Stop/Ended can resume without reloading.
+        init.set_option("keep-open", "yes")?;
+        init.set_option("osc", "no")?;
+        init.set_option("input-default-bindings", "no")?;
+        init.set_option("input-vo-keyboard", "no")?;
+        Ok(())
+    })
+    .map_err(|error| EngineError::Initialization(error.to_string()))
+}
+
+/// Applies default volume/speed after construction.
+pub(crate) fn apply_defaults(mpv: &Mpv) -> Result<(), EngineError> {
+    set_volume(mpv, DEFAULT_VOLUME)?;
+    set_speed(mpv, DEFAULT_PLAYBACK_SPEED)?;
+    set_muted(mpv, false)?;
+    Ok(())
+}
+
+pub(crate) fn load(mpv: &Mpv, source: &MediaSource) -> Result<MediaItem, EngineError> {
+    let path_or_url = match source {
+        MediaSource::File(path) => {
+            ensure_local_file(path)?;
+            path.to_string_lossy().into_owned()
+        }
+        MediaSource::Url(url) => url.clone(),
+    };
+
+    // Drop stale events from a previous file before starting a new load.
+    drain_events_quiet(mpv);
+
+    debug!(target = %path_or_url, "mpv loadfile");
+    mpv.command("loadfile", &[&path_or_url, "replace"])
+        .map_err(|error| EngineError::LoadFailed(format!("loadfile failed: {error}")))?;
+
+    wait_until_file_ready(mpv)?;
+
+    // Pause after load so behavior matches MockEngine (load does not auto-play).
+    set_paused(mpv, true)?;
+
+    let mut media = match source {
+        MediaSource::File(path) => MediaItem::from_file_path(path.clone()),
+        MediaSource::Url(url) => MediaItem {
+            id: url.as_str().into(),
+            source: source.clone(),
+            title: source.display_label(),
+            duration: None,
+            thumbnail: None,
+        },
+    };
+
+    if let Some(duration) = read_duration(mpv) {
+        media.duration = Some(duration);
+    }
+
+    info!(title = %media.title, duration = ?media.duration, "mpv media loaded");
+    Ok(media)
+}
+
+fn ensure_local_file(path: &Path) -> Result<(), EngineError> {
+    if path.is_file() {
+        return Ok(());
+    }
+    Err(EngineError::LoadFailed(format!(
+        "media file not found: {}",
+        path.display()
+    )))
+}
+
+/// Blocks until libmpv reports the replacement file is ready, or fails/times out.
+fn wait_until_file_ready(mpv: &Mpv) -> Result<(), EngineError> {
+    let deadline = Instant::now() + LOAD_WAIT_TIMEOUT;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(EngineError::LoadFailed(
+                "timed out waiting for media to load".into(),
+            ));
+        }
+
+        let timeout_secs = remaining.as_secs_f64().clamp(0.01, 0.25);
+        match mpv.wait_event(timeout_secs) {
+            None => {
+                // No event this slice; if duration is already known the core is likely ready.
+                if read_duration(mpv).is_some() {
+                    return Ok(());
+                }
+            }
+            Some(Ok(Event::FileLoaded)) => return Ok(()),
+            Some(Ok(Event::EndFile(reason))) if reason == mpv_end_file_reason::Error => {
+                return Err(EngineError::LoadFailed(
+                    "mpv failed while opening media".into(),
+                ));
+            }
+            Some(Ok(Event::Shutdown)) => {
+                return Err(EngineError::LoadFailed("mpv shut down during load".into()));
+            }
+            Some(Ok(_)) => {}
+            Some(Err(error)) => {
+                return Err(EngineError::LoadFailed(format!(
+                    "mpv event error during load: {error}"
+                )));
+            }
+        }
+    }
+}
+
+fn drain_events_quiet(mpv: &Mpv) {
+    while mpv.wait_event(0.0).is_some() {}
+}
+
+pub(crate) fn play(mpv: &Mpv) -> Result<(), EngineError> {
+    set_paused(mpv, false)
+}
+
+pub(crate) fn pause(mpv: &Mpv) -> Result<(), EngineError> {
+    set_paused(mpv, true)
+}
+
+/// Stops playback while keeping the current file loaded (matches [`crate::MockEngine`]).
+pub(crate) fn stop(mpv: &Mpv) -> Result<(), EngineError> {
+    set_paused(mpv, true)?;
+    seek(mpv, Duration::ZERO)?;
+    Ok(())
+}
+
+pub(crate) fn seek(mpv: &Mpv, position: Duration) -> Result<(), EngineError> {
+    let seconds = position.as_secs_f64();
+    mpv.set_property("time-pos", seconds)
+        .map_err(|error| map_mpv_error("seek", error))?;
+    Ok(())
+}
+
+pub(crate) fn set_volume(mpv: &Mpv, volume: f32) -> Result<(), EngineError> {
+    if !(MIN_VOLUME..=MAX_VOLUME).contains(&volume) {
+        return Err(EngineError::InvalidVolume(format!(
+            "volume {volume} is outside {MIN_VOLUME}..={MAX_VOLUME}"
+        )));
+    }
+    let percent = f64::from(volume) * 100.0;
+    mpv.set_property("volume", percent)
+        .map_err(|error| map_mpv_error("set volume", error))?;
+    Ok(())
+}
+
+pub(crate) fn set_speed(mpv: &Mpv, speed: f64) -> Result<(), EngineError> {
+    if !(0.25..=4.0).contains(&speed) {
+        return Err(EngineError::InvalidSpeed(format!(
+            "speed {speed} is outside 0.25..=4.0"
+        )));
+    }
+    mpv.set_property("speed", speed)
+        .map_err(|error| map_mpv_error("set speed", error))?;
+    Ok(())
+}
+
+pub(crate) fn set_muted(mpv: &Mpv, muted: bool) -> Result<(), EngineError> {
+    mpv.set_property("mute", muted)
+        .map_err(|error| map_mpv_error("set mute", error))?;
+    Ok(())
+}
+
+fn set_paused(mpv: &Mpv, paused: bool) -> Result<(), EngineError> {
+    mpv.set_property("pause", paused)
+        .map_err(|error| map_mpv_error("set pause", error))?;
+    Ok(())
+}
+
+pub(crate) fn read_paused(mpv: &Mpv) -> bool {
+    mpv.get_property::<bool>("pause").unwrap_or(true)
+}
+
+pub(crate) fn read_position(mpv: &Mpv) -> Duration {
+    let seconds = mpv.get_property::<f64>("time-pos").unwrap_or(0.0);
+    duration_from_secs(seconds)
+}
+
+pub(crate) fn read_duration(mpv: &Mpv) -> Option<Duration> {
+    let seconds = mpv.get_property::<f64>("duration").ok()?;
+    if !seconds.is_finite() || seconds <= 0.0 {
+        return None;
+    }
+    Some(duration_from_secs(seconds))
+}
+
+pub(crate) fn read_volume(mpv: &Mpv) -> f32 {
+    let percent = mpv.get_property::<f64>("volume").unwrap_or(80.0);
+    ((percent / 100.0) as f32).clamp(MIN_VOLUME, MAX_VOLUME)
+}
+
+pub(crate) fn read_speed(mpv: &Mpv) -> f64 {
+    mpv.get_property::<f64>("speed")
+        .unwrap_or(DEFAULT_PLAYBACK_SPEED)
+}
+
+pub(crate) fn read_muted(mpv: &Mpv) -> bool {
+    mpv.get_property::<bool>("mute").unwrap_or(false)
+}
+
+pub(crate) fn duration_from_secs(seconds: f64) -> Duration {
+    if !seconds.is_finite() || seconds < 0.0 {
+        return Duration::ZERO;
+    }
+    Duration::from_secs_f64(seconds)
+}
+
+pub(crate) fn playback_state_from_flags(
+    has_media: bool,
+    paused: bool,
+    eof_reached: bool,
+) -> PlaybackState {
+    if !has_media {
+        return PlaybackState::Idle;
+    }
+    if eof_reached {
+        return PlaybackState::Ended;
+    }
+    if paused {
+        PlaybackState::Paused
+    } else {
+        PlaybackState::Playing
+    }
+}
+
+pub(crate) fn property_f64(change: &PropertyData<'_>) -> Option<f64> {
+    match change {
+        PropertyData::Double(value) => Some(*value),
+        PropertyData::Int64(value) => Some(*value as f64),
+        PropertyData::Str(text) => text.parse().ok(),
+        _ => {
+            warn!(?change, "unsupported property payload for f64");
+            None
+        }
+    }
+}
+
+pub(crate) fn property_bool(change: &PropertyData<'_>) -> Option<bool> {
+    match change {
+        PropertyData::Flag(value) => Some(*value),
+        PropertyData::Str(text) => match *text {
+            "yes" | "true" | "1" => Some(true),
+            "no" | "false" | "0" => Some(false),
+            _ => None,
+        },
+        PropertyData::Int64(value) => Some(*value != 0),
+        _ => None,
+    }
+}

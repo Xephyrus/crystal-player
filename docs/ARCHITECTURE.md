@@ -16,7 +16,8 @@ Crystal Player uses a **Cargo Workspace modular monolith** with four responsibil
 ```text
 crystal-player-app
   ├── crystal-player-ui
-  └── crystal-player-application   (via UI / later direct wiring)
+  ├── crystal-player-application   (via UI)
+  └── crystal-player-engine        (feature `mpv` forwarding)
 
 crystal-player-ui
   └── crystal-player-application
@@ -40,20 +41,22 @@ Rules:
 - UI never opens SQLite or holds libmpv pointers.
 - Application depends on `MediaEngine` via `Box<dyn MediaEngine>` (Phase 1.1+). Concrete backends stay behind the trait; `AppState::with_engine` supports injection in tests.
 
-## Runtime communication (target)
+## Runtime communication
 
 ```text
 GPUI View
   → PlaybackCommand / navigation
   → AppState (crystal-player-application)
-  → command channel (Phase 2+)
-  → Media worker thread
-  →   MediaEngine (libmpv / mock)
-  → PlayerEvent
-  → AppState snapshot update → cx.notify()
+  → MediaEngine (MockEngine | MpvEngine handle)
+       ↳ MpvEngine: cmd channel → media worker → libmpv
+       ↳ shared CachedSnapshot + throttled PlayerEvent
+  → PlaybackSnapshot → cx.notify()
 ```
 
-Phase 1.x uses **synchronous** command execution on the UI thread against `MockEngine` only. `AppShell` runs a short timer pump while `Playing` so progress labels refresh. Blocking media work must move off the UI thread before real mpv integration.
+- **MockEngine** (default / CI): runs on the UI thread; wall-clock progress.
+- **MpvEngine** (`--features mpv`): worker owns `libmpv2::Mpv`; handle uses sync RPC for mutations and cached getters. `AppShell` keeps a short timer pump while `Playing`.
+- `create_default_engine()` returns `DefaultEngine { engine, startup_notice }`: prefers mpv when the feature is on; on failure uses Mock and a UI-visible notice.
+- Async engine errors can surface via `MediaEngine::take_runtime_error` into `status_message`.
 
 ## State ownership
 
@@ -77,6 +80,8 @@ AppState
 | `PlaybackState` | domain | Lifecycle enum |
 | `MediaSource` / `MediaItem` | domain | What to play |
 | `MediaEngine` | engine | Playback port |
+| `MockEngine` / `MpvEngine` | engine | Backends (mpv behind feature) |
+| `create_default_engine` | engine | Startup factory + mpv→mock fallback |
 | `PlayerEvent` | engine | Engine → app notifications |
 | `PlaybackCommand` | application | UI → app intents |
 | `AppShell` | ui | Root GPUI view |
@@ -84,4 +89,4 @@ AppState
 ## Related decisions
 
 - [ADR-001-MEDIA-ENGINE-SELECTION.md](decisions/ADR-001-MEDIA-ENGINE-SELECTION.md)
-- Future: `ADR-002-VIDEO-RENDERING-STRATEGY.md`
+- [ADR-002-VIDEO-RENDERING-STRATEGY.md](decisions/ADR-002-VIDEO-RENDERING-STRATEGY.md)

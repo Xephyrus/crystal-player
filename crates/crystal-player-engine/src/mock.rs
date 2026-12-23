@@ -249,8 +249,8 @@ impl MediaEngine for MockEngine {
         self.is_muted
     }
 
-    fn current_media(&self) -> Option<&MediaItem> {
-        self.current_media.as_ref()
+    fn current_media(&self) -> Option<MediaItem> {
+        self.current_media.clone()
     }
 
     fn poll(&mut self) {
