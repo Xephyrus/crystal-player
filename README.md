@@ -73,7 +73,7 @@ pwsh -File .\scripts\setup-mpv-windows.ps1
 cargo run -p crystal-player-app --features mpv
 ```
 
-**Load Demo** 会通过 `resolve_demo_media_path()` 定位 `resources/demo/sample.wav` 并跳转 Player。无媒体 / 加载失败 / libmpv 初始化失败回退时，控制栏显示状态文案。
+**Load Demo** 会通过 `resolve_demo_media_path()` 定位 `resources/demo/sample.wav` 并跳转 Player。控制栏支持进度条 seek、音量轨、静音与 ±10s；快捷键：`Space` 播放/暂停，`←`/`→` seek，`↑`/`↓` 音量，`M` 静音，`S` 停止。无媒体 / 加载失败时控制栏显示错误文案。
 
 质量检查（与 CI 一致，**不**启用 `mpv`）：
 
@@ -107,7 +107,7 @@ pwsh -File .\scripts\clean.ps1
 
 - Phase 1 / 1.1：骨架与 Mock 联调 — **已完成**
 - Phase 2：libmpv feature、工作线程、音频优先、健壮性收口、ADR-002 — **已完成**
-- Phase 3：播放器 UI 与视频面
+- Phase 3.1：控制栏进度/音量、Player 占位页、快捷键 — **已完成**（队列/全屏/视频面待续）
 - Phase 4+：媒体库 / 历史等
 - Phase 6（规划）：Release 产物与下载页（见 MAIN）
 

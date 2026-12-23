@@ -4,8 +4,8 @@ use gpui::{Pixels, px};
 
 /// Sidebar width.
 pub const SIDEBAR_WIDTH: f32 = 220.0;
-/// Bottom playback bar height.
-pub const PLAYBACK_BAR_HEIGHT: f32 = 88.0;
+/// Bottom playback bar height (Phase 3.1 control strip with progress + volume).
+pub const PLAYBACK_BAR_HEIGHT: f32 = 120.0;
 /// Title bar / top strip height.
 pub const TITLE_BAR_HEIGHT: f32 = 40.0;
 /// Default window width.

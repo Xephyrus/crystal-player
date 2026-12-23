@@ -63,9 +63,31 @@ impl PlaybackSnapshot {
             None => format!("{position} / --:--"),
         }
     }
+
+    /// Returns playback progress in `0.0..=1.0` when duration is known.
+    pub fn progress_ratio(&self) -> f32 {
+        let Some(duration) = self.duration.filter(|d| *d > Duration::ZERO) else {
+            return 0.0;
+        };
+        let ratio = self.position.as_secs_f64() / duration.as_secs_f64();
+        ratio.clamp(0.0, 1.0) as f32
+    }
+
+    /// Formats the current position clock.
+    pub fn position_label(&self) -> String {
+        format_clock(self.position)
+    }
+
+    /// Formats the duration clock, or a placeholder.
+    pub fn duration_label(&self) -> String {
+        self.duration
+            .map(format_clock)
+            .unwrap_or_else(|| "--:--".to_owned())
+    }
 }
 
-fn format_clock(duration: Duration) -> String {
+/// Formats a duration as `m:ss` for UI chrome.
+pub fn format_clock(duration: Duration) -> String {
     let total_seconds = duration.as_secs();
     let minutes = total_seconds / 60;
     let seconds = total_seconds % 60;

@@ -1,6 +1,7 @@
 ﻿//! Application command types.
 
 use crystal_player_engine::EngineError;
+use std::time::Duration;
 use thiserror::Error;
 
 /// Playback-oriented commands issued by the UI shell.
@@ -14,10 +15,18 @@ pub enum PlaybackCommand {
     Stop,
     /// Toggle between play and pause.
     TogglePlayPause,
-    /// Set absolute volume.
+    /// Seek to an absolute position.
+    Seek(Duration),
+    /// Seek by a signed offset (clamped to media bounds).
+    SeekBy(i64),
+    /// Set absolute volume in `0.0..=1.0`.
     SetVolume(f32),
+    /// Adjust volume by a delta, clamped to `0.0..=1.0`.
+    AdjustVolume(f32),
     /// Set mute state.
     SetMuted(bool),
+    /// Toggle mute state.
+    ToggleMute,
     /// Load the demo media at `DEMO_MEDIA_RELATIVE_PATH`.
     LoadDemo,
 }

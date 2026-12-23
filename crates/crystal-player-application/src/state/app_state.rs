@@ -1,7 +1,8 @@
-﻿//! Root application state.
+//! Root application state.
 
 use crystal_player_common::resolve_demo_media_path;
 use crystal_player_engine::{EngineError, MediaEngine, create_default_engine};
+use std::time::Duration;
 use tracing::info;
 
 use super::{NavigationSection, NavigationState, PlaybackSnapshot};
@@ -140,8 +141,35 @@ impl AppState {
                     return Err(PlaybackCommandError::NoMedia);
                 }
             }
+            PlaybackCommand::Seek(position) => {
+                if self.engine.current_media().is_none() {
+                    return Err(PlaybackCommandError::NoMedia);
+                }
+                self.engine.seek(position)?;
+            }
+            PlaybackCommand::SeekBy(delta_secs) => {
+                if self.engine.current_media().is_none() {
+                    return Err(PlaybackCommandError::NoMedia);
+                }
+                let current = self.engine.get_position();
+                let duration = self.engine.get_duration().unwrap_or(current);
+                let target = if delta_secs >= 0 {
+                    current.saturating_add(Duration::from_secs(delta_secs as u64))
+                } else {
+                    current.saturating_sub(Duration::from_secs((-delta_secs) as u64))
+                };
+                self.engine.seek(target.min(duration))?;
+            }
             PlaybackCommand::SetVolume(volume) => self.engine.set_volume(volume)?,
+            PlaybackCommand::AdjustVolume(delta) => {
+                let next = (self.engine.get_volume() + delta).clamp(0.0, 1.0);
+                self.engine.set_volume(next)?;
+            }
             PlaybackCommand::SetMuted(muted) => self.engine.set_muted(muted)?,
+            PlaybackCommand::ToggleMute => {
+                let muted = self.engine.is_muted();
+                self.engine.set_muted(!muted)?;
+            }
             PlaybackCommand::LoadDemo => {
                 let path = resolve_demo_media_path().ok_or_else(|| {
                     EngineError::LoadFailed(
@@ -230,5 +258,35 @@ mod tests {
             .dispatch_playback(PlaybackCommand::LoadDemo)
             .expect("load demo");
         assert!(state.status_message().is_none());
+    }
+
+    #[test]
+    fn should_seek_and_adjust_volume() {
+        let mut state = test_state();
+        state
+            .execute_playback(PlaybackCommand::LoadDemo)
+            .expect("load demo");
+        state
+            .execute_playback(PlaybackCommand::Seek(Duration::from_secs(30)))
+            .expect("seek");
+        assert_eq!(state.playback_snapshot().position, Duration::from_secs(30));
+
+        state
+            .execute_playback(PlaybackCommand::SeekBy(-10))
+            .expect("seek by");
+        assert_eq!(state.playback_snapshot().position, Duration::from_secs(20));
+
+        state
+            .execute_playback(PlaybackCommand::SetVolume(0.5))
+            .expect("volume");
+        state
+            .execute_playback(PlaybackCommand::AdjustVolume(0.2))
+            .expect("adjust volume");
+        assert!((state.playback_snapshot().volume - 0.7).abs() < f32::EPSILON);
+
+        state
+            .execute_playback(PlaybackCommand::ToggleMute)
+            .expect("mute");
+        assert!(state.playback_snapshot().is_muted);
     }
 }

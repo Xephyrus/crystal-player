@@ -1,29 +1,55 @@
 //! Root GPUI view that hosts navigation, content, and playback controls.
 
 use crate::components::navigation::{build_nav_item, sidebar};
-use crate::components::player::playback_controls;
+use crate::components::player::{PlaybackControlHandlers, playback_controls};
 use crate::theme::Theme;
 use crate::views::render_section;
 use crystal_player_application::{AppState, NavigationSection, PlaybackCommand};
-use gpui::{ClickEvent, Context, IntoElement, Render, Task, Window, div, prelude::*};
+use gpui::{
+    Bounds, ClickEvent, Context, FocusHandle, Focusable, IntoElement, KeyBinding, MouseDownEvent,
+    Pixels, Render, Task, Window, div, prelude::*,
+};
 use std::time::Duration;
 use tracing::warn;
+
+use super::shortcuts::{
+    SeekBackward, SeekForward, StopPlayback, ToggleMute, TogglePlayPause, VolumeDown, VolumeUp,
+};
 
 /// Top-level Crystal Player shell.
 pub struct AppShell {
     state: AppState,
+    focus_handle: FocusHandle,
     progress_pump_active: bool,
     _progress_task: Task<()>,
+    progress_bounds: Option<Bounds<Pixels>>,
+    volume_bounds: Option<Bounds<Pixels>>,
 }
 
 impl AppShell {
     /// Creates a shell with freshly initialized application state.
-    pub fn new() -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
             state: AppState::new(),
+            focus_handle: cx.focus_handle(),
             progress_pump_active: false,
             _progress_task: Task::ready(()),
+            progress_bounds: None,
+            volume_bounds: None,
         }
+    }
+
+    /// Registers global playback keybindings on the application.
+    pub fn bind_keys(cx: &mut gpui::App) {
+        cx.bind_keys([
+            KeyBinding::new("space", TogglePlayPause, None),
+            KeyBinding::new("left", SeekBackward, None),
+            KeyBinding::new("right", SeekForward, None),
+            KeyBinding::new("up", VolumeUp, None),
+            KeyBinding::new("down", VolumeDown, None),
+            KeyBinding::new("m", ToggleMute, None),
+            KeyBinding::new("s", StopPlayback, None),
+        ]);
     }
 
     fn ensure_progress_pump(&mut self, cx: &mut Context<Self>) {
@@ -56,11 +82,58 @@ impl AppShell {
             }
         });
     }
+
+    fn dispatch(&mut self, command: PlaybackCommand, cx: &mut Context<Self>) {
+        if let Err(error) = self.state.dispatch_playback(command) {
+            warn!(error = %error, "playback command failed");
+        }
+        self.ensure_progress_pump(cx);
+        cx.notify();
+    }
+
+    fn seek_from_track(
+        &mut self,
+        bounds: Option<Bounds<Pixels>>,
+        event: &MouseDownEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(bounds) = bounds else {
+            return;
+        };
+        let Some(duration) = self.state.playback_snapshot().duration else {
+            return;
+        };
+        let ratio = track_ratio(bounds, event.position);
+        let position = Duration::from_secs_f64(duration.as_secs_f64() * f64::from(ratio));
+        self.dispatch(PlaybackCommand::Seek(position), cx);
+    }
+
+    fn volume_from_track(
+        &mut self,
+        bounds: Option<Bounds<Pixels>>,
+        event: &MouseDownEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(bounds) = bounds else {
+            return;
+        };
+        let volume = track_ratio(bounds, event.position);
+        self.dispatch(PlaybackCommand::SetVolume(volume), cx);
+    }
 }
 
-impl Default for AppShell {
-    fn default() -> Self {
-        Self::new()
+fn track_ratio(bounds: Bounds<Pixels>, position: gpui::Point<Pixels>) -> f32 {
+    let width: f32 = bounds.size.width.into();
+    if width <= f32::EPSILON {
+        return 0.0;
+    }
+    let x: f32 = (position.x - bounds.origin.x).into();
+    (x / width).clamp(0.0, 1.0)
+}
+
+impl Focusable for AppShell {
+    fn focus_handle(&self, _cx: &gpui::App) -> FocusHandle {
+        self.focus_handle.clone()
     }
 }
 
@@ -70,6 +143,7 @@ impl Render for AppShell {
         let current = self.state.current_section();
         let snapshot = self.state.playback_snapshot();
         let status_message = self.state.status_message().map(str::to_owned);
+        let weak = cx.weak_entity();
 
         self.ensure_progress_pump(cx);
 
@@ -86,10 +160,49 @@ impl Render for AppShell {
             ));
         }
 
+        let progress_bounds_cb = {
+            let weak = weak.clone();
+            move |bounds: Bounds<Pixels>, _window: &mut Window, cx: &mut gpui::App| {
+                let _ = weak.update(cx, |this, _cx| {
+                    this.progress_bounds = Some(bounds);
+                });
+            }
+        };
+        let volume_bounds_cb = {
+            let weak = weak.clone();
+            move |bounds: Bounds<Pixels>, _window: &mut Window, cx: &mut gpui::App| {
+                let _ = weak.update(cx, |this, _cx| {
+                    this.volume_bounds = Some(bounds);
+                });
+            }
+        };
+
         div()
+            .track_focus(&self.focus_handle)
+            .size_full()
+            .on_action(cx.listener(|this, _: &TogglePlayPause, _window, cx| {
+                this.dispatch(PlaybackCommand::TogglePlayPause, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SeekBackward, _window, cx| {
+                this.dispatch(PlaybackCommand::SeekBy(-10), cx);
+            }))
+            .on_action(cx.listener(|this, _: &SeekForward, _window, cx| {
+                this.dispatch(PlaybackCommand::SeekBy(10), cx);
+            }))
+            .on_action(cx.listener(|this, _: &VolumeUp, _window, cx| {
+                this.dispatch(PlaybackCommand::AdjustVolume(0.05), cx);
+            }))
+            .on_action(cx.listener(|this, _: &VolumeDown, _window, cx| {
+                this.dispatch(PlaybackCommand::AdjustVolume(-0.05), cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleMute, _window, cx| {
+                this.dispatch(PlaybackCommand::ToggleMute, cx);
+            }))
+            .on_action(cx.listener(|this, _: &StopPlayback, _window, cx| {
+                this.dispatch(PlaybackCommand::Stop, cx);
+            }))
             .flex()
             .flex_col()
-            .size_full()
             .bg(theme.bg_primary())
             .text_color(theme.text_primary())
             .child(
@@ -103,28 +216,48 @@ impl Render for AppShell {
                             .flex_col()
                             .flex_1()
                             .bg(theme.bg_primary())
-                            .child(render_section(current)),
+                            .child(render_section(current, &snapshot)),
                     ),
             )
             .child(playback_controls(
                 &snapshot,
                 status_message.as_deref(),
-                cx.listener(|this, _: &ClickEvent, _window, cx| {
-                    if let Err(error) = this
-                        .state
-                        .dispatch_playback(PlaybackCommand::TogglePlayPause)
-                    {
-                        warn!(error = %error, "toggle play/pause failed");
-                    }
-                    this.ensure_progress_pump(cx);
-                    cx.notify();
-                }),
-                cx.listener(|this, _: &ClickEvent, _window, cx| {
-                    if let Err(error) = this.state.dispatch_playback(PlaybackCommand::LoadDemo) {
-                        warn!(error = %error, "load demo failed");
-                    }
-                    cx.notify();
-                }),
+                PlaybackControlHandlers {
+                    on_toggle: cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.dispatch(PlaybackCommand::TogglePlayPause, cx);
+                    }),
+                    on_stop: cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.dispatch(PlaybackCommand::Stop, cx);
+                    }),
+                    on_load_demo: cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.dispatch(PlaybackCommand::LoadDemo, cx);
+                    }),
+                    on_seek_back: cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.dispatch(PlaybackCommand::SeekBy(-10), cx);
+                    }),
+                    on_seek_forward: cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.dispatch(PlaybackCommand::SeekBy(10), cx);
+                    }),
+                    on_toggle_mute: cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.dispatch(PlaybackCommand::ToggleMute, cx);
+                    }),
+                    on_volume_down: cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.dispatch(PlaybackCommand::AdjustVolume(-0.05), cx);
+                    }),
+                    on_volume_up: cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.dispatch(PlaybackCommand::AdjustVolume(0.05), cx);
+                    }),
+                    on_progress_down: cx.listener(|this, event: &MouseDownEvent, _window, cx| {
+                        this.seek_from_track(this.progress_bounds, event, cx);
+                    }),
+                    on_volume_track_down: cx.listener(
+                        |this, event: &MouseDownEvent, _window, cx| {
+                            this.volume_from_track(this.volume_bounds, event, cx);
+                        },
+                    ),
+                    on_progress_bounds: progress_bounds_cb,
+                    on_volume_bounds: volume_bounds_cb,
+                },
             ))
     }
 }

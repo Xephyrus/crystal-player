@@ -8,7 +8,7 @@ mod player;
 mod playlist;
 mod settings;
 
-use crystal_player_application::NavigationSection;
+use crystal_player_application::{NavigationSection, PlaybackSnapshot};
 use gpui::{AnyElement, IntoElement};
 
 use self::{
@@ -17,10 +17,10 @@ use self::{
 };
 
 /// Renders the main content area for the active navigation section.
-pub fn render_section(section: NavigationSection) -> AnyElement {
+pub fn render_section(section: NavigationSection, snapshot: &PlaybackSnapshot) -> AnyElement {
     match section {
         NavigationSection::Home => home_view().into_any_element(),
-        NavigationSection::Player => player_view().into_any_element(),
+        NavigationSection::Player => player_view(snapshot).into_any_element(),
         NavigationSection::Library => library_view().into_any_element(),
         NavigationSection::Playlist => playlist_view().into_any_element(),
         NavigationSection::History => history_view().into_any_element(),

@@ -8,20 +8,21 @@ GPUI is the only desktop UI framework. Theme and layout tokens must stay central
 ┌────────────────────────────────────────────────┐
 │ Brand / current section                        │
 ├────────────┬───────────────────────────────────┤
-│ Sidebar    │ Main view                         │
-│ Home       │ (page empty-states / content)     │
+│ Sidebar    │ Main view / Player artwork        │
+│ Home       │                                   │
 │ Player     │                                   │
 │ Library    │                                   │
 │ ...        │                                   │
 ├────────────┴───────────────────────────────────┤
-│ Title · state · position/duration · errors     │
-│ Load Demo / Play-Pause · volume                │
+│ position ████████░░░░ duration                 │
+│ title · state · errors                         │
+│ Load Demo / ±10s / Stop / Play · Mute · volume │
 └────────────────────────────────────────────────┘
 ```
 
 Pages: Home, Player, Library, Playlist, History, Favorites, Settings — each under `views/<name>/` (or a single module per page while thin).
 
-Phase 1.1 control bar shows friendly `PlaybackState` labels (not Debug dumps), mock progress text, and `AppState.status_message` for failed commands (for example Play with no media).
+Phase 3.1 control bar: clickable progress/volume tracks, stop/mute/seek buttons, and `status_message` for failures. Global shortcuts are registered on `AppShell` (`Space` / arrows / `M` / `S`).
 
 ## Design tokens
 
