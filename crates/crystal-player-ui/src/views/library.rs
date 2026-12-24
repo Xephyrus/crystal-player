@@ -8,7 +8,7 @@ use crate::theme::{
     FONT_BODY, FONT_BRAND, FONT_CAPTION, RADIUS_MD, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_6,
     Theme, font_size, radius, size_px, space,
 };
-use crystal_player_application::{LibraryEntryView, PlaybackSnapshot};
+use crystal_player_application::{LibraryEntryView, PlaybackSnapshot, ScanPhaseView};
 use gpui::{AnyElement, IntoElement, SharedString, StatefulInteractiveElement, div, prelude::*};
 
 /// Library row filter, applied by the view on the immutable snapshot.
@@ -103,6 +103,8 @@ pub struct LibraryViewHandlers {
     pub on_filter_all: ClickHandler,
     /// Show only favorite rows.
     pub on_filter_favorites: ClickHandler,
+    /// Cooperatively cancel the active library scan.
+    pub on_cancel_scan: ClickHandler,
 }
 
 /// Renders the local media library and its scan / open actions.
@@ -131,6 +133,7 @@ pub fn library_view(
         on_sort_cycle,
         on_filter_all,
         on_filter_favorites,
+        on_cancel_scan,
     } = handlers;
     let theme = Theme::current();
     let total_count = snapshot.library.len();
@@ -144,6 +147,20 @@ pub fn library_view(
         format!("{} ({total_count})", i18n::PAGE_LIBRARY()).into()
     };
     let scanning = snapshot.is_scanning;
+    let scan_progress = snapshot.scan_progress.as_ref();
+    let progress_label: Option<SharedString> = scan_progress.map(|progress| {
+        match progress.phase {
+            ScanPhaseView::Enumerating => i18n::scan_progress_enumerating(progress.candidates),
+            ScanPhaseView::Probing => {
+                i18n::scan_progress_probing(progress.processed, progress.candidates)
+            }
+        }
+        .into()
+    });
+    let progress_ratio = scan_progress.and_then(|progress| {
+        (progress.phase == ScanPhaseView::Probing && progress.candidates > 0)
+            .then_some((progress.processed as f32 / progress.candidates as f32).clamp(0.0, 1.0))
+    });
     let status: SharedString = snapshot
         .library_message
         .clone()
@@ -299,6 +316,13 @@ pub fn library_view(
                             !scanning,
                             theme,
                             on_choose_folder,
+                        ))
+                        .child(scan_button(
+                            "library-cancel-scan",
+                            i18n::BTN_CANCEL_SCAN(),
+                            scanning,
+                            theme,
+                            on_cancel_scan,
                         )),
                 ),
         )
@@ -347,8 +371,19 @@ pub fn library_view(
                         .text_color(status_color)
                         .child(status),
                 )
+                .when_some(progress_label, |row, label| {
+                    row.child(
+                        div()
+                            .text_size(font_size(FONT_CAPTION))
+                            .text_color(theme.text_muted())
+                            .child(label),
+                    )
+                })
                 .when(scanning, |row| {
                     row.child(loading_inline(theme, ICON_SIZE - 2.0))
+                })
+                .when_some(progress_ratio, |row, ratio| {
+                    row.child(scan_progress_bar(ratio, theme))
                 }),
         )
         .child(
@@ -459,6 +494,22 @@ fn filter_chip(
         .active(|style| style.opacity(0.75))
         .on_click(move |event, window, cx| on_click(event, window, cx))
         .child(label)
+}
+
+fn scan_progress_bar(ratio: f32, theme: Theme) -> impl IntoElement {
+    let width = 160.0;
+    div()
+        .w(size_px(width))
+        .h(size_px(4.0))
+        .rounded(radius(RADIUS_MD))
+        .bg(theme.bg_tertiary())
+        .child(
+            div()
+                .w(size_px(width * ratio.clamp(0.0, 1.0)))
+                .h(size_px(4.0))
+                .rounded(radius(RADIUS_MD))
+                .bg(theme.accent()),
+        )
 }
 
 fn sort_library_entries(entries: &mut [&LibraryEntryView], sort: LibrarySort) {

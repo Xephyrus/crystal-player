@@ -62,6 +62,7 @@ pub const BTN_CLEAR_QUEUE: &str = "清空队列";
 pub const BTN_OPEN_FILES: &str = "打开文件";
 pub const BTN_SCAN_MUSIC: &str = "扫描音乐文件夹";
 pub const BTN_SCAN_DEMO: &str = "扫描演示";
+pub const BTN_CANCEL_SCAN: &str = "取消扫描";
 pub const BTN_CHOOSE_FOLDER: &str = "选择文件夹";
 pub const BTN_PASTE_URL: &str = "粘贴链接";
 pub const BTN_PLAY_STREAM: &str = "播放流";

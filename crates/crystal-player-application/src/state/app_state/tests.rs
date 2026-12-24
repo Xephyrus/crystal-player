@@ -301,6 +301,56 @@ fn should_scan_folder_in_background_and_show_library_in_snapshot() {
 }
 
 #[test]
+fn should_publish_scan_progress_and_handle_cancelled_completion() {
+    let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
+    let mut state = AppState::with_engine_and_library(Box::new(MockEngine::new()), library);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let shared = Arc::new(std::sync::Mutex::new(ScanProgressView {
+        phase: ScanPhaseView::Probing,
+        candidates: 10,
+        processed: 4,
+        current_path: Some("F:/music/song.wav".into()),
+    }));
+    state.scan_receiver = Some(receiver);
+    state.scan_cancel = Some(cancel.clone());
+    state.scan_progress_shared = Some(shared);
+    state.scan_progress = Some(ScanProgressView::default());
+
+    let running = state.playback_snapshot();
+    assert!(running.is_scanning);
+    let progress = running.scan_progress.expect("progress snapshot");
+    assert_eq!(progress.phase, ScanPhaseView::Probing);
+    assert_eq!((progress.processed, progress.candidates), (4, 10));
+
+    state
+        .execute_playback(PlaybackCommand::CancelLibraryScan)
+        .expect("request cancel");
+    assert!(
+        cancel.load(std::sync::atomic::Ordering::Acquire),
+        "cancel command must signal the worker flag"
+    );
+    assert!(
+        state
+            .library_message
+            .as_deref()
+            .is_some_and(|message| message.contains("取消扫描"))
+    );
+
+    sender
+        .send(Ok(ScanCompletion {
+            library: None,
+            message: "已取消扫描。".into(),
+        }))
+        .expect("send cancel completion");
+    let finished = state.playback_snapshot();
+    assert!(!finished.is_scanning);
+    assert!(finished.scan_progress.is_none());
+    assert_eq!(finished.library_message.as_deref(), Some("已取消扫描。"));
+    assert!(finished.library.is_empty(), "cancelled scans keep old rows");
+}
+
+#[test]
 fn should_persist_progress_and_resume_library_item_and_history_entry() {
     let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
     let source = PathBuf::from("F:/library/Song.wav");

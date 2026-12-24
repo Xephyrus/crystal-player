@@ -117,6 +117,10 @@ impl AppState {
         let (sender, receiver) = mpsc::channel();
         let thread_root = root.clone();
         let locale = self.settings.locale;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let progress = Arc::new(Mutex::new(ScanProgressView::default()));
+        let thread_cancel = cancel.clone();
+        let thread_progress = progress.clone();
         std::thread::Builder::new()
             .name("crystal-library-scan".into())
             .spawn(move || {
@@ -131,14 +135,29 @@ impl AppState {
                             ))
                         })
                         .collect();
-                    let report = scan_media_folder(&thread_root, &fingerprints);
+                    let report = scan_media_folder_with_progress(
+                        &thread_root,
+                        &fingerprints,
+                        |event| {
+                            if let Ok(mut snapshot) = thread_progress.lock() {
+                                *snapshot = scan_progress_view(event);
+                            }
+                        },
+                        || thread_cancel.load(Ordering::Relaxed),
+                    );
+                    if thread_cancel.load(Ordering::Relaxed) {
+                        return Ok(ScanCompletion {
+                            library: None,
+                            message: crate::status_messages::scan_cancelled(locale),
+                        });
+                    }
                     let imported = library.upsert_scanned_media(&report.items)?;
                     let pruned = resolve_prune_count(report.inventory_complete, || {
                         library.prune_missing_under(&thread_root, &report.seen_paths)
                     })?;
                     let library_rows = library.list_library()?;
                     Ok(ScanCompletion {
-                        library: library_rows,
+                        library: Some(library_rows),
                         message: crate::status_messages::scan_complete(
                             locale, &report, imported, pruned,
                         ),
@@ -151,8 +170,28 @@ impl AppState {
             })?;
 
         self.scan_receiver = Some(receiver);
+        self.scan_cancel = Some(cancel);
+        self.scan_progress = Some(
+            progress
+                .lock()
+                .map(|snapshot| snapshot.clone())
+                .unwrap_or_default(),
+        );
+        self.scan_progress_shared = Some(progress);
         self.library_message = Some(crate::status_messages::scanning(locale, root.display()));
         Ok(())
+    }
+
+    /// Requests cooperative cancellation of the active library scan. The
+    /// worker acknowledges on its next filesystem/probe boundary and then sends
+    /// a cancellation completion; the scan state is cleared by the poller.
+    pub fn cancel_library_scan(&mut self) {
+        if let Some(cancel) = self.scan_cancel.as_ref() {
+            cancel.store(true, Ordering::Release);
+            self.library_message = Some(crate::status_messages::scan_cancelling(
+                self.settings.locale,
+            ));
+        }
     }
 
     pub(super) fn resolve_scan_root(
@@ -174,6 +213,11 @@ impl AppState {
     }
 
     pub(super) fn poll_library_scan(&mut self) {
+        if let Some(shared) = self.scan_progress_shared.as_ref() {
+            if let Ok(progress) = shared.lock() {
+                self.scan_progress = Some(progress.clone());
+            }
+        }
         let outcome = match self.scan_receiver.as_ref() {
             Some(receiver) => match receiver.try_recv() {
                 Ok(result) => Some(result),
@@ -188,12 +232,24 @@ impl AppState {
             return;
         };
         self.scan_receiver = None;
+        self.scan_cancel = None;
+        self.scan_progress_shared = None;
+        self.scan_progress = None;
         match outcome {
-            Ok(ScanCompletion { library, message }) => {
+            Ok(ScanCompletion {
+                library: Some(library),
+                message,
+            }) => {
                 self.library_cache = library;
                 self.library_message = Some(message);
                 self.refresh_library_view_cache();
                 self.reload_library_cache_async();
+            }
+            Ok(ScanCompletion {
+                library: None,
+                message,
+            }) => {
+                self.library_message = Some(message);
             }
             Err(error) => {
                 warn!(%error, "library scan failed");
@@ -520,6 +576,21 @@ impl AppState {
         self.persist_current_progress();
         self.last_progress_autosave = Some(Instant::now());
         self.last_autosaved_position = Some(position);
+    }
+}
+
+fn scan_progress_view(progress: &ScanProgress) -> ScanProgressView {
+    ScanProgressView {
+        phase: match progress.phase {
+            ScanPhase::Enumerating => ScanPhaseView::Enumerating,
+            ScanPhase::Probing => ScanPhaseView::Probing,
+        },
+        candidates: progress.candidates,
+        processed: progress.processed,
+        current_path: progress
+            .current_path
+            .as_ref()
+            .map(|path| path.display().to_string()),
     }
 }
 

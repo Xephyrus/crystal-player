@@ -35,6 +35,39 @@ const NON_MEDIA_EXTENSIONS: &[&str] = &[
 ];
 const MAX_ERRORS: usize = 10;
 
+/// Which phase a library folder scan is currently in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScanPhase {
+    /// Walking directories and collecting audio candidates.
+    Enumerating,
+    /// Probing candidate files for metadata.
+    Probing,
+}
+
+/// Coalescable progress snapshot emitted by a background folder scan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScanProgress {
+    /// Current scan phase.
+    pub phase: ScanPhase,
+    /// Candidates found so far (or the total once probing starts).
+    pub candidates: usize,
+    /// Candidate files already processed while probing.
+    pub processed: usize,
+    /// File or directory currently being inspected.
+    pub current_path: Option<PathBuf>,
+}
+
+impl Default for ScanProgress {
+    fn default() -> Self {
+        Self {
+            phase: ScanPhase::Enumerating,
+            candidates: 0,
+            processed: 0,
+            current_path: None,
+        }
+    }
+}
+
 /// Recursively scans `root` for audio files and extracts basic metadata.
 ///
 /// Files are filtered by known audio container extensions as a cheap first
@@ -44,6 +77,23 @@ const MAX_ERRORS: usize = 10;
 /// file is counted as unchanged. Scanning is synchronous — callers must run it
 /// off the UI thread.
 pub fn scan_media_folder(root: &Path, fingerprints: &HashMap<String, (u64, i64)>) -> ScanReport {
+    scan_media_folder_with_progress(root, fingerprints, |_| {}, || false)
+}
+
+/// Scans like [`scan_media_folder`] while reporting coarse progress and
+/// honoring a cooperative cancellation flag checked between filesystem entries
+/// and before each metadata probe. Cancellation marks `inventory_complete` as
+/// false so callers must not prune from a partial inventory.
+pub fn scan_media_folder_with_progress<F, C>(
+    root: &Path,
+    fingerprints: &HashMap<String, (u64, i64)>,
+    mut on_progress: F,
+    should_cancel: C,
+) -> ScanReport
+where
+    F: FnMut(&ScanProgress),
+    C: Fn() -> bool,
+{
     let mut report = ScanReport::default();
     if !root.is_dir() {
         push_error(
@@ -55,10 +105,31 @@ pub fn scan_media_folder(root: &Path, fingerprints: &HashMap<String, (u64, i64)>
 
     report.inventory_complete = true;
     let mut candidates = Vec::new();
-    collect_audio_candidates(root, &mut candidates, &mut report);
+    collect_audio_candidates(
+        root,
+        &mut candidates,
+        &mut report,
+        &mut on_progress,
+        &should_cancel,
+    );
     candidates.sort();
+    if should_cancel() {
+        report.inventory_complete = false;
+        return report;
+    }
+    let total = candidates.len();
 
-    for path in candidates {
+    for (processed, path) in candidates.into_iter().enumerate() {
+        if should_cancel() {
+            report.inventory_complete = false;
+            return report;
+        }
+        on_progress(&ScanProgress {
+            phase: ScanPhase::Probing,
+            candidates: total,
+            processed,
+            current_path: Some(path.clone()),
+        });
         report.scanned_files += 1;
         let path_key = normalize_library_path(&path);
         report.seen_paths.push(PathBuf::from(&path_key));
@@ -88,10 +159,29 @@ pub fn scan_media_folder(root: &Path, fingerprints: &HashMap<String, (u64, i64)>
             }
         }
     }
+    on_progress(&ScanProgress {
+        phase: ScanPhase::Probing,
+        candidates: total,
+        processed: total,
+        current_path: None,
+    });
     report
 }
 
-fn collect_audio_candidates(dir: &Path, out: &mut Vec<PathBuf>, report: &mut ScanReport) {
+fn collect_audio_candidates<F, C>(
+    dir: &Path,
+    out: &mut Vec<PathBuf>,
+    report: &mut ScanReport,
+    on_progress: &mut F,
+    should_cancel: &C,
+) where
+    F: FnMut(&ScanProgress),
+    C: Fn() -> bool,
+{
+    if should_cancel() {
+        report.inventory_complete = false;
+        return;
+    }
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) => {
@@ -101,6 +191,10 @@ fn collect_audio_candidates(dir: &Path, out: &mut Vec<PathBuf>, report: &mut Sca
         }
     };
     for entry in entries {
+        if should_cancel() {
+            report.inventory_complete = false;
+            return;
+        }
         let entry = match entry {
             Ok(entry) => entry,
             Err(error) => {
@@ -127,9 +221,15 @@ fn collect_audio_candidates(dir: &Path, out: &mut Vec<PathBuf>, report: &mut Sca
         let path = entry.path();
         if file_type.is_dir() {
             // Do not follow directory symlinks here, avoiding loops.
-            collect_audio_candidates(&path, out, report);
+            collect_audio_candidates(&path, out, report, on_progress, should_cancel);
         } else if file_type.is_file() && has_audio_extension(&path) {
             out.push(path);
+            on_progress(&ScanProgress {
+                phase: ScanPhase::Enumerating,
+                candidates: out.len(),
+                processed: 0,
+                current_path: out.last().cloned(),
+            });
         }
     }
 }

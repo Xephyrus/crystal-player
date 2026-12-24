@@ -37,6 +37,7 @@ impl AppState {
                     | PlaybackCommand::SetLocale(_)
                     | PlaybackCommand::SetAppearance(_)
                     | PlaybackCommand::SetAdvanceMode(_)
+                    | PlaybackCommand::CancelLibraryScan
             )
         {
             return Err(
@@ -223,6 +224,9 @@ impl AppState {
             }
             PlaybackCommand::ScanLibrary(scope) => {
                 self.start_library_scan(scope)?;
+            }
+            PlaybackCommand::CancelLibraryScan => {
+                self.cancel_library_scan();
             }
             PlaybackCommand::PlayLibraryItem(id) => {
                 self.play_library_item(id)?;

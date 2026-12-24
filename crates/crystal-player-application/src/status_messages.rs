@@ -67,6 +67,22 @@ pub fn scan_failed(locale: UiLocale, error: impl std::fmt::Display) -> String {
     }
 }
 
+/// The user requested cancellation; the scan worker is acknowledging it.
+pub fn scan_cancelling(locale: UiLocale) -> String {
+    match locale {
+        UiLocale::Zh => "正在取消扫描…".into(),
+        UiLocale::En => "Cancelling scan…".into(),
+    }
+}
+
+/// A library scan stopped cooperatively before persistence/prune.
+pub fn scan_cancelled(locale: UiLocale) -> String {
+    match locale {
+        UiLocale::Zh => "已取消扫描。".into(),
+        UiLocale::En => "Scan cancelled.".into(),
+    }
+}
+
 /// Favorite toggled on.
 pub fn favorite_added(locale: UiLocale) -> String {
     match locale {

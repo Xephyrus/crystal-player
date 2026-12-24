@@ -60,6 +60,7 @@ pub const BTN_CLEAR_QUEUE: &str = "Clear queue";
 pub const BTN_OPEN_FILES: &str = "Open files";
 pub const BTN_SCAN_MUSIC: &str = "Scan Music folder";
 pub const BTN_SCAN_DEMO: &str = "Scan demo";
+pub const BTN_CANCEL_SCAN: &str = "Cancel scan";
 pub const BTN_CHOOSE_FOLDER: &str = "Choose folder";
 pub const BTN_PASTE_URL: &str = "Paste URL";
 pub const BTN_PLAY_STREAM: &str = "Play stream";

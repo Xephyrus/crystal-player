@@ -81,6 +81,8 @@ pub struct ContentHandlers<Select, Clear, Fullscreen> {
     pub on_library_filter_all: ClickHandler,
     /// Show favorite library rows only.
     pub on_library_filter_favorites: ClickHandler,
+    /// Cooperatively cancel the active library scan.
+    pub on_cancel_scan: ClickHandler,
     /// Switch the active audio / video queue lane.
     pub on_select_queue_lane: LaneClickHandler,
     /// Toggle window fullscreen.
@@ -178,6 +180,7 @@ where
                 on_sort_cycle: handlers.on_library_sort_cycle,
                 on_filter_all: handlers.on_library_filter_all,
                 on_filter_favorites: handlers.on_library_filter_favorites,
+                on_cancel_scan: handlers.on_cancel_scan,
             },
         )
         .into_any_element(),

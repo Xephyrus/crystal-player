@@ -640,6 +640,21 @@ impl Render for AppShell {
                                             },
                                         )
                                     },
+                                    on_cancel_scan: {
+                                        let weak = weak.clone();
+                                        Rc::new(
+                                            move |_event: &ClickEvent,
+                                                  _window: &mut Window,
+                                                  app: &mut gpui::App| {
+                                                let _ = weak.update(app, |this, cx| {
+                                                    this.dispatch(
+                                                        PlaybackCommand::CancelLibraryScan,
+                                                        cx,
+                                                    );
+                                                });
+                                            },
+                                        )
+                                    },
                                     on_toggle_fullscreen: {
                                         let weak = weak.clone();
                                         move |_event: &ClickEvent,

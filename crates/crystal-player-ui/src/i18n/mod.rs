@@ -92,6 +92,7 @@ bilingual!(
     BTN_OPEN_FILES,
     BTN_SCAN_MUSIC,
     BTN_SCAN_DEMO,
+    BTN_CANCEL_SCAN,
     BTN_CHOOSE_FOLDER,
     BTN_PASTE_URL,
     BTN_PLAY_STREAM,
@@ -231,6 +232,22 @@ pub fn file_picker_failed(error: impl std::fmt::Display) -> String {
     }
 }
 
+/// Live count while the scan worker is walking directories.
+pub fn scan_progress_enumerating(candidates: usize) -> String {
+    match locale() {
+        UiLocale::Zh => format!("正在枚举文件… 已发现 {candidates} 个"),
+        UiLocale::En => format!("Enumerating files… {candidates} found"),
+    }
+}
+
+/// Live processed / total count while the scan worker is probing files.
+pub fn scan_progress_probing(processed: usize, total: usize) -> String {
+    match locale() {
+        UiLocale::Zh => format!("正在扫描 {processed}/{total}"),
+        UiLocale::En => format!("Scanning {processed}/{total}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,11 +260,13 @@ mod tests {
         assert_eq!(BADGE_STREAM(), "Stream");
         assert_eq!(playback_state_label(PlaybackState::Playing), "Playing");
         assert!(clipboard_no_text().contains("Clipboard"));
+        assert_eq!(scan_progress_probing(2, 5), "Scanning 2/5");
 
         set_locale(UiLocale::Zh);
         assert_eq!(NAV_HOME(), "首页");
         assert_eq!(PAGE_LIBRARY(), "媒体库");
         assert_eq!(BADGE_STREAM(), "流媒体");
         assert_eq!(playback_state_label(PlaybackState::Playing), "播放中");
+        assert_eq!(scan_progress_probing(2, 5), "正在扫描 2/5");
     }
 }

@@ -138,7 +138,7 @@ pwsh -File .\scripts\check.ps1 -MpvSmoke
 
 ## 媒体库与播放历史（Phase 4 / 4.1）
 
-- **Library 页**：`Open Files`、`Scan Music Folder`、`Scan Demo`、`Choose Folder`（拒绝盘符根；扫描进行中不可再开 folder picker）。后台扫描 + lofty 元数据；状态含 imported / unchanged / skipped / pruned。
+- **Library 页**：`Open Files`、`Scan Music Folder`、`Scan Demo`、`Choose Folder`（拒绝盘符根；扫描进行中不可再开 folder picker）。后台扫描 + lofty 元数据；状态含 imported / unchanged / skipped / pruned。扫描中显示实时阶段与计数（枚举已发现 N 个 / 正在扫描 processed/total + 进度条），并提供 `Cancel scan` 协作取消；取消后不会 upsert / prune 部分结果。
 - **增量与清理（4.1）**：size/mtime 指纹跳过未变更文件；仅 `inventory_complete` 时 prune；路径规范化（`/`，Windows 小写）。
 - **点击播放 / 收藏 / SQLite / 断点续播**：同 Phase 4（见 [ADR-003](docs/decisions/ADR-003-LOCAL-LIBRARY-PERSISTENCE.md)）。播放中约每 5 秒异步自动保存进度；暂停/停止/切歌入队后 brief 等待约 500ms 落库（非全量同步 barrier）。
 

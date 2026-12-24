@@ -83,6 +83,8 @@ Queue rows expose sibling icon actions (`queue-play-next-{n}`, `queue-move-up-{n
 
 Library toolbar: a click-to-focus search field (`library-search-field`) captures text keys only while `search_active && section == Library`; the root key context switches from `CrystalPlayerShell` to `CrystalPlayerSearch` so global playback bindings do not consume typed letters. Enter commits the query, Esc or the X button clears/exits; `library-filter-all` / `library-filter-favorites` and the cycling `library-sort` button filter/sort the immutable snapshot in the view. When a query or filter is active the heading shows `visible/total`; no matches use `LIBRARY_NO_MATCH_*` instead of the empty-library copy. Sorting modes: default, title A→Z / Z→A, duration short→long / long→short with unknown durations last.
 
+Library scan feedback: while `is_scanning`, the status row shows a localized phase label (`scan_progress_enumerating` / `scan_progress_probing`) plus a 160×4 progress bar during probing, and the header exposes `library-cancel-scan` (`PlaybackCommand::CancelLibraryScan`). The scanner callback is coalesced through a shared mutex snapshot, so no per-file event backlog accumulates; cancellation marks `inventory_complete = false` and callers must skip upsert/prune on a cancelled result.
+
 ## State
 
 - Shared playback/navigation: `AppState` in application layer (`Box<dyn MediaEngine>` + optional status message).

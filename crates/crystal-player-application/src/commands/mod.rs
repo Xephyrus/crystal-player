@@ -76,6 +76,8 @@ pub enum PlaybackCommand {
     OpenUrl(String),
     /// Scan an audio folder in the background and upsert results into the library.
     ScanLibrary(LibraryScanScope),
+    /// Cooperatively cancel the active library scan.
+    CancelLibraryScan,
     /// Load and play a media-library row by id.
     PlayLibraryItem(i64),
     /// Load and play a playback-history row by id.

@@ -32,6 +32,29 @@ pub struct QueueEntryView {
     pub thumbnail: Option<std::path::PathBuf>,
 }
 
+/// Coarse phase of a background library scan shown in the UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ScanPhaseView {
+    /// Walking directories.
+    #[default]
+    Enumerating,
+    /// Probing candidate files.
+    Probing,
+}
+
+/// Immutable progress snapshot for an in-flight library scan.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ScanProgressView {
+    /// Current scan phase.
+    pub phase: ScanPhaseView,
+    /// Candidates found (or total once probing).
+    pub candidates: usize,
+    /// Candidates processed so far.
+    pub processed: usize,
+    /// Most recently inspected path.
+    pub current_path: Option<String>,
+}
+
 /// One row in the Library page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LibraryEntryView {
@@ -105,6 +128,8 @@ pub struct PlaybackSnapshot {
     pub history: Arc<[HistoryEntryView]>,
     /// Whether a background library scan is still running.
     pub is_scanning: bool,
+    /// Coarse folder-scan progress while `is_scanning` is true.
+    pub scan_progress: Option<ScanProgressView>,
     /// Library scan/status feedback (separate from playback errors).
     pub library_message: Option<String>,
     /// Whether an asynchronous library/history/favorite cache refresh is in flight.
@@ -140,6 +165,7 @@ impl Default for PlaybackSnapshot {
             library: Arc::from([]),
             history: Arc::from([]),
             is_scanning: false,
+            scan_progress: None,
             library_message: None,
             is_refreshing: false,
             is_load_pending: false,

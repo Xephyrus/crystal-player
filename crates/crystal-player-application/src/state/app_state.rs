@@ -17,11 +17,14 @@ use crystal_player_infrastructure::is_non_media_extension;
 use crystal_player_infrastructure::normalize_library_path;
 use crystal_player_infrastructure::platform::default_music_dir;
 use crystal_player_infrastructure::repositories::SqliteMediaLibrary;
-use crystal_player_infrastructure::scanner::scan_media_folder;
+use crystal_player_infrastructure::scanner::{
+    ScanPhase, ScanProgress, scan_media_folder_with_progress,
+};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
@@ -32,7 +35,7 @@ use super::rules::{
 };
 use super::{
     HistoryEntryView, LibraryEntryView, NavigationSection, NavigationState, PlaybackSnapshot,
-    QueueEntryView, QueueLane, format_clock,
+    QueueEntryView, QueueLane, ScanPhaseView, ScanProgressView, format_clock,
 };
 use crate::commands::{LibraryScanScope, PlaybackCommand, PlaybackCommandError};
 use crate::settings::{AppSettings, PlaybackAdvanceMode, WindowGeometry};
@@ -79,6 +82,12 @@ pub struct AppState {
     library_message: Option<String>,
     /// In-flight background library scan receiver.
     scan_receiver: Option<Receiver<Result<ScanCompletion, LibraryError>>>,
+    /// Cooperative cancellation flag shared with the scan worker.
+    scan_cancel: Option<Arc<AtomicBool>>,
+    /// Latest worker-written progress snapshot (coalesced, no event backlog).
+    scan_progress_shared: Option<Arc<Mutex<ScanProgressView>>>,
+    /// UI copy of the latest scan progress.
+    scan_progress: Option<ScanProgressView>,
     /// Last time progress was auto-saved while playing.
     last_progress_autosave: Option<Instant>,
     /// Position recorded by the last auto-save (skip redundant writes).
@@ -98,7 +107,7 @@ pub struct AppState {
 }
 
 struct ScanCompletion {
-    library: Vec<LibraryMedia>,
+    library: Option<Vec<LibraryMedia>>,
     message: String,
 }
 
@@ -179,6 +188,9 @@ impl AppState {
             favorite_ids: HashSet::new(),
             library_message: None,
             scan_receiver: None,
+            scan_cancel: None,
+            scan_progress_shared: None,
+            scan_progress: None,
             last_progress_autosave: None,
             last_autosaved_position: None,
             library_io: None,
@@ -528,6 +540,7 @@ impl AppState {
             library: self.library_view_cache.clone(),
             history: self.history_view_cache.clone(),
             is_scanning: self.scan_receiver.is_some(),
+            scan_progress: self.scan_progress.clone(),
             library_message: self.library_message.clone(),
             is_refreshing: self.cache_reload_rx.is_some()
                 || self

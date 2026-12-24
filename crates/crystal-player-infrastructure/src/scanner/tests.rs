@@ -254,3 +254,58 @@ fn fingerprint_helper_reads_size_and_mtime() {
     assert!(mtime_ms > 0);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn should_report_scan_progress_and_honor_cooperative_cancel() {
+    let dir = temp_dir("progress");
+    fs::create_dir_all(&dir).expect("create fixture dir");
+    let sample = sample_wav();
+    fs::write(dir.join("a.wav"), &sample).expect("write a.wav");
+    fs::write(dir.join("b.wav"), &sample).expect("write b.wav");
+    fs::write(dir.join("notes.txt"), b"not audio").expect("write non-audio");
+
+    let mut events = Vec::new();
+    let report = scan_media_folder_with_progress(
+        &dir,
+        &HashMap::new(),
+        |progress| events.push(progress.clone()),
+        || false,
+    );
+    assert_eq!(report.items.len(), 2);
+    assert!(
+        events.iter().any(|progress| {
+            progress.phase == ScanPhase::Enumerating && progress.candidates >= 1
+        })
+    );
+    assert!(events.iter().any(|progress| {
+        progress.phase == ScanPhase::Probing && progress.candidates == 2 && progress.processed == 2
+    }));
+
+    let report = scan_media_folder_with_progress(&dir, &HashMap::new(), |_| {}, || true);
+    assert!(report.items.is_empty());
+    assert_eq!(report.scanned_files, 0);
+    assert!(
+        !report.inventory_complete,
+        "cancelled scans must never mark the inventory complete for pruning"
+    );
+
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let cancel_from_progress = cancel.clone();
+    let report = scan_media_folder_with_progress(
+        &dir,
+        &HashMap::new(),
+        |progress| {
+            if progress.phase == ScanPhase::Probing {
+                cancel_from_progress.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        },
+        || cancel.load(std::sync::atomic::Ordering::Relaxed),
+    );
+    assert!(!report.inventory_complete);
+    assert!(
+        report.items.len() < 2,
+        "cancel set during probing must stop before all files are processed"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
