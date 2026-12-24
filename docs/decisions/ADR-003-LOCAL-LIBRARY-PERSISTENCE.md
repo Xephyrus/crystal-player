@@ -83,8 +83,10 @@ must not touch SQLite directly and that scanning must not block the UI thread.
   in-memory caches: progress/upsert/favorite completion sets a dirty flag,
   `playback_snapshot` coalesces async cache refresh, and the pump also runs
   while `is_refreshing`.
-- `lofty` covers common audio containers; FFmpeg-based probing and video-frame
-  covers are still pending.
+- `lofty` covers common audio containers. Folder scans also add recognized video
+  extensions with a stem title and cover resolution (sidecar / embedded / FFmpeg
+  video frame / Windows Shell fallback); video duration and codec metadata probing
+  are still pending.
 - Phase 4.1 stores `file_size_bytes` / `mtime_ms` on `media_items` so rescans
   skip unchanged files, prune rows missing under the scanned root, and expose
   a Library “Choose Folder” picker (`LibraryScanScope::Folder`). Prune runs only

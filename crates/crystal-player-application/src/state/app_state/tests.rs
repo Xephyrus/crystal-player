@@ -351,6 +351,28 @@ fn should_publish_scan_progress_and_handle_cancelled_completion() {
 }
 
 #[test]
+fn should_scan_video_files_into_video_library_rows() {
+    let dir = temp_test_dir("video-scan-flow");
+    fs::create_dir_all(&dir).expect("create temp dir");
+    fs::write(dir.join("Clip.mp4"), b"placeholder video bytes").expect("write video fixture");
+    fs::write(dir.join("Clip.jpg"), b"sidecar cover").expect("write cover fixture");
+    let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
+    let mut state = AppState::with_engine_and_library(Box::new(MockEngine::new()), library);
+    state
+        .execute_playback(PlaybackCommand::ScanLibrary(LibraryScanScope::Folder(
+            dir.clone(),
+        )))
+        .expect("start video scan");
+    let snapshot = wait_for_scan(&mut state);
+    assert_eq!(snapshot.library.len(), 1);
+    assert_eq!(snapshot.library[0].title, "Clip");
+    assert!(snapshot.library[0].is_video);
+    assert!(snapshot.library[0].duration_secs.is_none());
+    assert!(snapshot.library[0].thumbnail.is_some());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn should_persist_progress_and_resume_library_item_and_history_entry() {
     let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
     let source = PathBuf::from("F:/library/Song.wav");

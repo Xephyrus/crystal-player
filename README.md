@@ -148,7 +148,7 @@ pwsh -File .\scripts\check.ps1 -MpvSmoke
 
 ## 媒体库与播放历史（Phase 4 / 4.1）
 
-- **Library 页**：`Open Files`、`Scan Music Folder`、`Scan Demo`、`Choose Folder`（拒绝盘符根；扫描进行中不可再开 folder picker）。后台扫描 + lofty 元数据；状态含 imported / unchanged / skipped / pruned。扫描中显示实时阶段与计数（枚举已发现 N 个 / 正在扫描 processed/total + 进度条），并提供 `Cancel scan` 协作取消；取消后不会 upsert / prune 部分结果。
+- **Library 页**：`Open Files`、`Scan Music Folder`、`Scan Demo`、`Choose Folder`（拒绝盘符根；扫描进行中不可再开 folder picker）。后台扫描识别音频（lofty 元数据）与常见视频容器（标题取文件 stem，解析 sidecar / 嵌入 / ffmpeg / Windows Shell 封面，时长未知）；状态含 imported / unchanged / skipped / pruned。扫描中显示实时阶段与计数（枚举已发现 N 个 / 正在扫描 processed/total + 进度条），并提供 `Cancel scan` 协作取消；取消后不会 upsert / prune 部分结果。
 - **增量与清理（4.1）**：size/mtime 指纹跳过未变更文件；仅 `inventory_complete` 时 prune；路径规范化（`/`，Windows 小写）。
 - **点击播放 / 收藏 / SQLite / 断点续播**：同 Phase 4（见 [ADR-003](docs/decisions/ADR-003-LOCAL-LIBRARY-PERSISTENCE.md)）。播放中约每 5 秒异步自动保存进度；暂停/停止/切歌入队后 brief 等待约 500ms 落库（非全量同步 barrier）。
 
@@ -210,7 +210,7 @@ pwsh -File .\scripts\clean.ps1
 ## 已知限制
 
 - 视频嵌入仅 **Windows + `--features mpv`**：Player 区域用子 HWND + libmpv `wid` 显示画面；纯音频仍用封面；详见 [ADR-002](docs/decisions/ADR-002-VIDEO-RENDERING-STRATEGY.md)。macOS/Linux / 字幕尚未实现。可用 `pwsh -File .\scripts\gen-demo-video.ps1` 生成测试 MP4。
-- 媒体库文件夹扫描只覆盖 `lofty` 能探测的本地音频容器；Open Files 可打开并 upsert 常见视频容器。视频缩略图依赖 ffmpeg（若 PATH / `FFMPEG_PATH` 可用）或 Windows Shell 缩略图提供器；无提供器时显示 clapperboard 占位。FFmpeg 元数据探测仍未接入。
+- 媒体库文件夹扫描识别常见音频容器（lofty 元数据）与常见视频扩展名（`.mp4` / `.mkv` / `.webm` 等，视频时长与编码元数据暂不探测，标题取文件 stem）；未列出的容器仍通过 Open Files 交给引擎验证。视频缩略图依赖 sidecar / ffmpeg（若 PATH / `FFMPEG_PATH` 可用）或 Windows Shell 缩略图提供器；无提供器时显示 clapperboard 占位。FFmpeg 媒体元数据探测仍未接入。
 - 界面语言目前仅简体中文 / English 两种；错误类别与已知校验文案已本地化，非常规引擎 / 存储底层诊断可能仍作为英文原文后缀保留，用于排障。
 - 仅改标签且 size/mtime 不变时，增量扫描不会重新探测元数据；文件夹 walk 不完整时跳过 prune（避免误删）。
 - 库列表、点播、历史行、收藏切换、续播位置都命中内存缓存；快速车道的同步边界只剩启动时的缓存/会话加载与 `Drop` 的最终 flush（仍在 UI 线程等待短 RPC，但不会等待 probe/upsert，且等待有 10 秒超时与 error 日志；缓存读超时会写 library_message）；切歌与暂停/停止同用约 500ms brief barrier。

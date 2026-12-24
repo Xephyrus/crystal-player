@@ -102,4 +102,4 @@ Input entry points: the root `div` has `.on_drop(...)` receiving GPUI `ExternalP
 - Letter shortcuts are global with no text-input context isolation yet (settings/search inputs will need to be excluded).
 - Windows video surface (Phase 5.2): Player stage hosts a full-stage child HWND; mpv `keepaspect` letterboxes; overlay cutout via `SetWindowRgn`. See ADR-002. `layout::contain_video_bounds` remains available for non-HWND layout math.
 - Cover resolution runs on the GPUI background executor for the current track (and on the scan/upsert background lanes for library work); results are cached per path for the app session.
-- Library scanning currently covers local audio containers supported by lofty; control-bar Tooltip/Active are in place, Focus ring visuals are still incomplete.
+- Library folder scanning covers lofty-supported local audio containers plus recognized video extensions (sidecar/embedded/ffmpeg/Shell covers; duration unknown until playback). Control-bar Tooltip/Active are in place; Focus ring visuals are still incomplete.

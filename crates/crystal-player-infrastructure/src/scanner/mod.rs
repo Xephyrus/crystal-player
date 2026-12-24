@@ -17,8 +17,8 @@ use std::time::UNIX_EPOCH;
 const AUDIO_EXTENSIONS: &[&str] = &[
     "mp3", "flac", "wav", "m4a", "m4b", "aac", "ogg", "opus", "wma", "aiff", "aif", "ape", "mka",
 ];
-/// Common video containers accepted by Open Files (engine still validates).
-/// Library folder scans remain audio-only via [`has_audio_extension`].
+/// Common video containers accepted by Open Files and folder scans (the engine
+/// still validates playability when a file is opened).
 const VIDEO_EXTENSIONS: &[&str] = &[
     "mp4", "m4v", "mkv", "webm", "avi", "mov", "wmv", "flv", "mpg", "mpeg", "ts", "m2ts", "ogv",
 ];
@@ -38,7 +38,7 @@ const MAX_ERRORS: usize = 10;
 /// Which phase a library folder scan is currently in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScanPhase {
-    /// Walking directories and collecting audio candidates.
+    /// Walking directories and collecting audio/video candidates.
     Enumerating,
     /// Probing candidate files for metadata.
     Probing,
@@ -68,7 +68,8 @@ impl Default for ScanProgress {
     }
 }
 
-/// Recursively scans `root` for audio files and extracts basic metadata.
+/// Recursively scans `root` for recognized audio and video files and extracts
+/// basic metadata (audio via lofty, video via stem/cover resolution).
 ///
 /// Files are filtered by known audio container extensions as a cheap first
 /// pass and must then probe successfully with `lofty`; extension alone never
@@ -105,7 +106,7 @@ where
 
     report.inventory_complete = true;
     let mut candidates = Vec::new();
-    collect_audio_candidates(
+    collect_media_candidates(
         root,
         &mut candidates,
         &mut report,
@@ -148,13 +149,18 @@ where
             continue;
         }
 
-        match probe_audio_file(&path, &path_key, size, mtime_ms) {
+        let item = if has_video_extension(&path) {
+            probe_video_file(&path, &path_key, size, mtime_ms)
+        } else {
+            probe_audio_file(&path, &path_key, size, mtime_ms)
+        };
+        match item {
             Some(item) => report.items.push(item),
             None => {
                 report.skipped_files += 1;
                 push_error(
                     &mut report,
-                    format!("could not read audio metadata: {}", path.display()),
+                    format!("could not read media metadata: {}", path.display()),
                 );
             }
         }
@@ -168,7 +174,7 @@ where
     report
 }
 
-fn collect_audio_candidates<F, C>(
+fn collect_media_candidates<F, C>(
     dir: &Path,
     out: &mut Vec<PathBuf>,
     report: &mut ScanReport,
@@ -221,8 +227,8 @@ fn collect_audio_candidates<F, C>(
         let path = entry.path();
         if file_type.is_dir() {
             // Do not follow directory symlinks here, avoiding loops.
-            collect_audio_candidates(&path, out, report, on_progress, should_cancel);
-        } else if file_type.is_file() && has_audio_extension(&path) {
+            collect_media_candidates(&path, out, report, on_progress, should_cancel);
+        } else if file_type.is_file() && has_openable_media_extension(&path) {
             out.push(path);
             on_progress(&ScanProgress {
                 phase: ScanPhase::Enumerating,
@@ -301,6 +307,10 @@ pub fn probe_local_media(path: &Path) -> Option<ScannedMedia> {
 fn probe_local_video(path: &Path) -> Option<ScannedMedia> {
     let path_key = normalize_library_path(path);
     let (size, mtime_ms) = read_file_fingerprint(path)?;
+    probe_video_file(path, &path_key, size, mtime_ms)
+}
+
+fn probe_video_file(path: &Path, path_key: &str, size: u64, mtime_ms: i64) -> Option<ScannedMedia> {
     let title = path
         .file_stem()
         .and_then(|stem| stem.to_str())

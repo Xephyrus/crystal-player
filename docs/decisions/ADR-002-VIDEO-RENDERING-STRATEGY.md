@@ -39,7 +39,7 @@ Through Phase 5.1 the product shipped **audio-first** with `vo=null`. Phase 5.2 
 
 - `VideoTarget` in `crystal-player-engine` (window handle only); `PlaybackCommand::SetVideoTarget` for synchronous/drop paths, `begin_set_video_target` / `poll_video_target` for shell-driven async updates.
 - UI module `crystal-player-ui::platform::video_host` (Windows) + stub elsewhere.
-- Library folder scans remain audio-only; Open Files only skips clearly non-media extensions and lets the engine validate everything else (including uncommon video containers).
+- Library folder scans include recognized video extensions (title = stem, cover resolution; duration remains unknown until playback); Open Files only skips clearly non-media extensions and lets the engine validate everything else (including uncommon video containers).
 
 ## Related
 

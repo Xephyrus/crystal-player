@@ -256,6 +256,51 @@ fn fingerprint_helper_reads_size_and_mtime() {
 }
 
 #[test]
+fn should_scan_video_files_into_library_items_with_sidecar_cover() {
+    let dir = temp_dir("video-scan");
+    fs::create_dir_all(&dir).expect("create fixture dir");
+    fs::write(dir.join("Song.wav"), sample_wav()).expect("write audio fixture");
+    fs::write(dir.join("Clip.mp4"), b"placeholder video bytes").expect("write video fixture");
+    fs::write(dir.join("Clip.jpg"), b"sidecar cover").expect("write cover fixture");
+
+    let report = scan_media_folder(&dir, &HashMap::new());
+    assert!(
+        report.errors.is_empty(),
+        "unexpected errors: {:?}",
+        report.errors
+    );
+    assert_eq!(report.scanned_files, 2);
+    assert_eq!(report.items.len(), 2);
+    assert_eq!(report.seen_paths.len(), 2);
+
+    let video = report
+        .items
+        .iter()
+        .find(|item| item.title == "Clip")
+        .expect("video item");
+    assert!(
+        video
+            .source_path
+            .to_string_lossy()
+            .to_ascii_lowercase()
+            .ends_with("clip.mp4")
+    );
+    assert!(video.duration.is_none());
+    assert!(
+        video.thumbnail.is_some(),
+        "stem sidecar cover should resolve"
+    );
+    let audio = report
+        .items
+        .iter()
+        .find(|item| item.title == "Song")
+        .expect("audio item");
+    assert!(audio.duration.is_some());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn should_report_scan_progress_and_honor_cooperative_cancel() {
     let dir = temp_dir("progress");
     fs::create_dir_all(&dir).expect("create fixture dir");
