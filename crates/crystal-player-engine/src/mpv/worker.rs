@@ -5,6 +5,7 @@ use crystal_player_domain::{MediaItem, MediaSource, PlaybackState};
 use libmpv2::Format;
 use libmpv2::events::Event;
 use libmpv2::mpv_end_file_reason;
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -13,7 +14,7 @@ use tracing::{debug, error, warn};
 
 use super::backend::{self, create_mpv};
 use crate::state_machine::preserve_terminal_state;
-use crate::{EngineError, PlayerEvent};
+use crate::{EngineError, PlayerEvent, VideoTarget};
 
 const POSITION_EVENT_MIN_INTERVAL: Duration = Duration::from_millis(100);
 const EVENT_POLL_TIMEOUT: Duration = Duration::from_millis(50);
@@ -30,6 +31,12 @@ pub(crate) struct CachedSnapshot {
     pub is_muted: bool,
     /// Latest async engine error for the UI to surface (cleared when taken).
     pub last_error: Option<String>,
+    /// Decoded video frame size when a video track is present.
+    pub video_size: Option<(u32, u32)>,
+    /// Selected video track (`vid > 0`), independent of decoded frame size.
+    pub has_video_track: bool,
+    /// Whether a native embed target is currently attached.
+    pub video_target_attached: bool,
 }
 
 impl Default for CachedSnapshot {
@@ -43,6 +50,9 @@ impl Default for CachedSnapshot {
             speed: DEFAULT_PLAYBACK_SPEED,
             is_muted: false,
             last_error: None,
+            video_size: None,
+            has_video_track: false,
+            video_target_attached: false,
         }
     }
 }
@@ -51,6 +61,7 @@ pub(crate) enum EngineCommand {
     Load {
         source: MediaSource,
         reply: SyncSender<Result<(), EngineError>>,
+        cancel: Arc<AtomicBool>,
     },
     Play {
         reply: SyncSender<Result<(), EngineError>>,
@@ -77,6 +88,10 @@ pub(crate) enum EngineCommand {
         muted: bool,
         reply: SyncSender<Result<(), EngineError>>,
     },
+    SetVideoTarget {
+        target: Option<VideoTarget>,
+        reply: SyncSender<Result<(), EngineError>>,
+    },
     Refresh,
     Quit,
 }
@@ -87,6 +102,7 @@ pub(crate) fn spawn_worker() -> Result<WorkerEndpoints, EngineError> {
     let (event_tx, event_rx) = std::sync::mpsc::sync_channel::<PlayerEvent>(64);
     let cache = Arc::new(Mutex::new(CachedSnapshot::default()));
     let cache_for_worker = Arc::clone(&cache);
+    let load_cancel = Arc::new(AtomicBool::new(false));
 
     let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<Result<(), EngineError>>(1);
 
@@ -111,6 +127,7 @@ pub(crate) fn spawn_worker() -> Result<WorkerEndpoints, EngineError> {
         event_rx,
         cache,
         join: Some(join),
+        load_cancel,
     })
 }
 
@@ -119,6 +136,7 @@ pub(crate) struct WorkerEndpoints {
     pub event_rx: Receiver<PlayerEvent>,
     pub cache: Arc<Mutex<CachedSnapshot>>,
     pub join: Option<JoinHandle<()>>,
+    pub load_cancel: Arc<AtomicBool>,
 }
 
 fn run_worker(
@@ -148,6 +166,7 @@ fn run_worker(
     let _ = ready_tx.send(Ok(()));
 
     let mut eof_reached = false;
+    let mut attached_wid: Option<u64> = None;
     let mut last_position_emit = Instant::now()
         .checked_sub(POSITION_EVENT_MIN_INTERVAL)
         .unwrap_or_else(Instant::now);
@@ -156,12 +175,18 @@ fn run_worker(
         match cmd_rx.recv_timeout(EVENT_POLL_TIMEOUT) {
             Ok(EngineCommand::Quit) => {
                 debug!("mpv worker received quit");
+                if attached_wid.take().is_some() {
+                    let _ = backend::detach_video_target(&mpv);
+                }
                 break;
             }
             Ok(command) => {
                 let command = coalesce_refresh(&cmd_rx, command);
                 if matches!(command, EngineCommand::Quit) {
                     debug!("mpv worker received quit");
+                    if attached_wid.take().is_some() {
+                        let _ = backend::detach_video_target(&mpv);
+                    }
                     break;
                 }
                 handle_command(
@@ -171,6 +196,7 @@ fn run_worker(
                     &event_tx,
                     &mut eof_reached,
                     &mut last_position_emit,
+                    &mut attached_wid,
                 );
             }
             Err(RecvTimeoutError::Timeout) => {}
@@ -225,6 +251,13 @@ fn observe_core_properties(mpv: &libmpv2::Mpv) -> Result<(), EngineError> {
     // this property instead of sending `EndFile(eof)`.
     mpv.observe_property("eof-reached", Format::Flag, 7)
         .map_err(|error| backend::map_mpv_error("observe eof-reached", error))?;
+    mpv.observe_property("dwidth", Format::Int64, 8)
+        .map_err(|error| backend::map_mpv_error("observe dwidth", error))?;
+    mpv.observe_property("dheight", Format::Int64, 9)
+        .map_err(|error| backend::map_mpv_error("observe dheight", error))?;
+    // Track selection can flip before `dwidth` is published (vo=null chicken-egg).
+    mpv.observe_property("vid", Format::Int64, 10)
+        .map_err(|error| backend::map_mpv_error("observe vid", error))?;
     Ok(())
 }
 
@@ -235,27 +268,36 @@ fn handle_command(
     event_tx: &SyncSender<PlayerEvent>,
     eof_reached: &mut bool,
     last_position_emit: &mut Instant,
+    attached_wid: &mut Option<u64>,
 ) {
     match command {
-        EngineCommand::Load { source, reply } => {
+        EngineCommand::Load {
+            source,
+            reply,
+            cancel,
+        } => {
             *eof_reached = false;
             let previous = cache.lock().ok().map(|snap| snap.clone());
             update_cache(cache, |snap| {
                 snap.state = PlaybackState::Loading;
                 snap.last_error = None;
+                snap.video_size = None;
+                snap.has_video_track = false;
             });
             emit(
                 event_tx,
                 PlayerEvent::PlaybackStateChanged(PlaybackState::Loading),
             );
 
-            let result = match backend::load(mpv, &source) {
+            let result = match backend::load(mpv, &source, &cancel) {
                 Ok(media) => {
                     let duration = media.duration.or_else(|| backend::read_duration(mpv));
                     let mut media = media;
                     if media.duration.is_none() {
                         media.duration = duration;
                     }
+                    let video_size = backend::read_video_size(mpv);
+                    let has_video_track = backend::read_has_video_track(mpv);
                     update_cache(cache, |snap| {
                         snap.current_media = Some(media.clone());
                         snap.duration = media.duration;
@@ -264,6 +306,8 @@ fn handle_command(
                         snap.volume = backend::read_volume(mpv);
                         snap.speed = backend::read_speed(mpv);
                         snap.is_muted = backend::read_muted(mpv);
+                        snap.video_size = video_size;
+                        snap.has_video_track = has_video_track;
                         snap.last_error = None;
                     });
                     emit(event_tx, PlayerEvent::MediaLoaded(media));
@@ -273,6 +317,9 @@ fn handle_command(
                     );
                     if let Some(duration) = duration {
                         emit(event_tx, PlayerEvent::DurationChanged(duration));
+                    }
+                    if let Some((width, height)) = video_size {
+                        emit(event_tx, PlayerEvent::VideoSizeChanged { width, height });
                     }
                     Ok(())
                 }
@@ -407,6 +454,60 @@ fn handle_command(
             });
             let _ = reply.send(result);
         }
+        EngineCommand::SetVideoTarget { target, reply } => {
+            let result = match target {
+                Some(target) if target.window_handle != 0 => {
+                    if *attached_wid == Some(target.window_handle) {
+                        Ok(())
+                    } else {
+                        // Detach any previous target first so we never stack wids.
+                        if attached_wid.is_some() {
+                            let _ = backend::detach_video_target(mpv);
+                            *attached_wid = None;
+                        }
+                        match backend::attach_video_target(mpv, target.window_handle) {
+                            Ok(()) => {
+                                *attached_wid = Some(target.window_handle);
+                                let video_size = backend::read_video_size(mpv);
+                                let has_video_track = backend::read_has_video_track(mpv);
+                                update_cache(cache, |snap| {
+                                    snap.video_target_attached = true;
+                                    snap.video_size = video_size;
+                                    snap.has_video_track = has_video_track;
+                                });
+                                if let Some((width, height)) = video_size {
+                                    emit(event_tx, PlayerEvent::VideoSizeChanged { width, height });
+                                }
+                                Ok(())
+                            }
+                            Err(error) => {
+                                *attached_wid = None;
+                                update_cache(cache, |snap| {
+                                    snap.video_target_attached = false;
+                                });
+                                Err(error)
+                            }
+                        }
+                    }
+                }
+                Some(_) => Err(EngineError::PlaybackFailed(
+                    "video target window handle is null".into(),
+                )),
+                None => {
+                    // Always run detach: attach may have left wid set even when
+                    // our bookkeeping was cleared by a failed rollback path.
+                    let result = backend::detach_video_target(mpv);
+                    if result.is_ok() {
+                        *attached_wid = None;
+                        update_cache(cache, |snap| {
+                            snap.video_target_attached = false;
+                        });
+                    }
+                    result
+                }
+            };
+            let _ = reply.send(result);
+        }
         EngineCommand::Refresh => {
             refresh_runtime_cache(mpv, cache, *eof_reached, false);
             maybe_emit_position(cache, event_tx, last_position_emit, true);
@@ -439,6 +540,7 @@ fn drain_mpv_events(
                     });
                     emit(event_tx, PlayerEvent::DurationChanged(duration));
                 }
+                publish_video_presence(mpv, cache, event_tx);
             }
             Some(Ok(Event::EndFile(reason))) => {
                 // Intentional stop / redirect should not look like natural EOF.
@@ -562,6 +664,9 @@ fn drain_mpv_events(
                         emit(event_tx, PlayerEvent::MutedChanged(muted));
                     }
                 }
+                "dwidth" | "dheight" | "vid" => {
+                    publish_video_presence(mpv, cache, event_tx);
+                }
                 _ => {}
             },
             Some(Ok(Event::Seek | Event::PlaybackRestart | Event::StartFile)) => {
@@ -592,6 +697,8 @@ fn refresh_runtime_cache(
     let volume = backend::read_volume(mpv);
     let speed = backend::read_speed(mpv);
     let muted = backend::read_muted(mpv);
+    let video_size = backend::read_video_size(mpv);
+    let has_video_track = backend::read_has_video_track(mpv);
     update_cache(cache, |snap| {
         let has_media = snap.current_media.is_some();
         snap.position = position;
@@ -604,9 +711,38 @@ fn refresh_runtime_cache(
         snap.volume = volume;
         snap.speed = speed;
         snap.is_muted = muted;
+        snap.video_size = video_size;
+        snap.has_video_track = has_video_track;
         let derived = backend::playback_state_from_flags(has_media, paused, eof_reached);
         snap.state = preserve_terminal_state(snap.state, derived, force_state);
     });
+}
+
+/// Publishes video track / frame-size changes used by the HWND attach gate.
+fn publish_video_presence(
+    mpv: &libmpv2::Mpv,
+    cache: &Arc<Mutex<CachedSnapshot>>,
+    event_tx: &SyncSender<PlayerEvent>,
+) {
+    let size = backend::read_video_size(mpv);
+    let has_video_track = backend::read_has_video_track(mpv);
+    let previous = cache
+        .lock()
+        .ok()
+        .map(|snap| (snap.video_size, snap.has_video_track));
+    if previous == Some((size, has_video_track)) {
+        return;
+    }
+    let previous_size = previous.and_then(|(size, _)| size);
+    update_cache(cache, |snap| {
+        snap.video_size = size;
+        snap.has_video_track = has_video_track;
+    });
+    if size != previous_size {
+        if let Some((width, height)) = size {
+            emit(event_tx, PlayerEvent::VideoSizeChanged { width, height });
+        }
+    }
 }
 
 fn maybe_emit_position(

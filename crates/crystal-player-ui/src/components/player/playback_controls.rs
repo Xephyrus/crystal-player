@@ -10,6 +10,7 @@ use gpui::{
     App, Bounds, ClickEvent, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, Pixels,
     Rgba, SharedString, StatefulInteractiveElement, Window, canvas, div, prelude::*, px, relative,
 };
+use std::rc::Rc;
 
 /// Callbacks wired by the shell into the control bar.
 #[allow(clippy::type_complexity)]
@@ -45,6 +46,8 @@ pub struct PlaybackControlHandlers<
     pub on_volume_track_down: VolTrackDown,
     pub on_progress_bounds: ProgBounds,
     pub on_volume_bounds: VolBounds,
+    /// Cancels an in-flight non-blocking media load.
+    pub on_cancel_load: Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
 }
 
 /// Renders the bottom playback controls bar with progress and volume tracks.
@@ -105,7 +108,11 @@ where
 {
     let theme = Theme;
     let title: SharedString = snapshot.title().into();
-    let state_label: SharedString = snapshot.state_label().into();
+    let state_label: SharedString = if snapshot.is_load_pending {
+        "Loading…".into()
+    } else {
+        snapshot.state_label().into()
+    };
     let position_label: SharedString = snapshot.position_label().into();
     let duration_label: SharedString = snapshot.duration_label().into();
     let status: Option<SharedString> = status_message.map(SharedString::from);
@@ -124,6 +131,7 @@ where
     let progress = snapshot.progress_ratio();
     let volume = snapshot.volume.clamp(0.0, 1.0);
     let can_seek = snapshot.duration.is_some() && snapshot.current_media.is_some();
+    let on_cancel_load = handlers.on_cancel_load.clone();
 
     div()
         .flex()
@@ -204,6 +212,17 @@ where
                         .flex()
                         .items_center()
                         .gap(space(SPACE_2))
+                        .when(snapshot.is_load_pending, move |row| {
+                            let on_cancel_load = on_cancel_load.clone();
+                            row.child(control_button(
+                                "ctrl-cancel-load",
+                                "Cancel Load",
+                                "Cancel in-flight media load",
+                                theme.bg_tertiary(),
+                                true,
+                                move |event, window, app| on_cancel_load(event, window, app),
+                            ))
+                        })
                         .child(control_button(
                             "ctrl-load-demo",
                             "Load Demo",

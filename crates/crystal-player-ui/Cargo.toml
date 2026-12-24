@@ -10,7 +10,15 @@ description = "GPUI presentation layer for Crystal Player"
 crystal-player-common = { workspace = true }
 crystal-player-application = { workspace = true }
 gpui = { workspace = true }
+raw-window-handle = { workspace = true }
 tracing = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true }
+
+[dev-dependencies]
+crystal-player-engine = { workspace = true }
+crystal-player-domain = { workspace = true }
 
 [lints]
 workspace = true

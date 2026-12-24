@@ -76,6 +76,12 @@ pub struct PlaybackSnapshot {
     pub library_message: Option<String>,
     /// Whether an asynchronous library/history/favorite cache refresh is in flight.
     pub is_refreshing: bool,
+    /// Whether a non-blocking media load is pending (CancelLoad is valid).
+    pub is_load_pending: bool,
+    /// Decoded video frame size when the current media has a video track.
+    pub video_size: Option<(u32, u32)>,
+    /// Whether a video track is selected (may be true before frame size is known).
+    pub has_video_track: bool,
 }
 
 impl Default for PlaybackSnapshot {
@@ -96,6 +102,9 @@ impl Default for PlaybackSnapshot {
             is_scanning: false,
             library_message: None,
             is_refreshing: false,
+            is_load_pending: false,
+            video_size: None,
+            has_video_track: false,
         }
     }
 }
@@ -112,6 +121,14 @@ impl PlaybackSnapshot {
             self.current_media.as_ref().map(|media| &media.source),
             Some(MediaSource::Url(_))
         )
+    }
+
+    /// Returns whether the engine reports an active video track.
+    ///
+    /// Prefers the explicit track flag so HWND attach is not blocked waiting for
+    /// `dwidth`/`dheight` under `vo=null`.
+    pub fn has_video(&self) -> bool {
+        self.has_video_track || self.video_size.is_some_and(|(w, h)| w > 0 && h > 0)
     }
 
     /// Returns the raw stream URL when the current media is remote.
@@ -175,4 +192,30 @@ pub fn format_clock(duration: Duration) -> String {
     let minutes = total_seconds / 60;
     let seconds = total_seconds % 60;
     format!("{minutes}:{seconds:02}")
+}
+
+#[cfg(test)]
+mod video_tests {
+    use super::PlaybackSnapshot;
+
+    #[test]
+    fn should_detect_video_when_frame_size_is_positive() {
+        let mut snapshot = PlaybackSnapshot::default();
+        assert!(!snapshot.has_video());
+        snapshot.video_size = Some((1920, 1080));
+        assert!(snapshot.has_video());
+        snapshot.video_size = Some((0, 1080));
+        assert!(!snapshot.has_video());
+    }
+
+    #[test]
+    fn should_detect_video_from_track_flag_without_frame_size() {
+        let with_track = PlaybackSnapshot {
+            has_video_track: true,
+            ..Default::default()
+        };
+        assert!(with_track.has_video());
+        let without = PlaybackSnapshot::default();
+        assert!(!without.has_video());
+    }
 }

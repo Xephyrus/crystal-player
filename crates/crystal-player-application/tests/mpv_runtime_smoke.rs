@@ -14,7 +14,7 @@
 //! generates its own multi-second WAV instead of relying on the tiny demo file.
 
 use crystal_player_application::{AppState, NavigationSection, PlaybackCommand, PlaybackSnapshot};
-use crystal_player_domain::PlaybackState;
+use crystal_player_domain::{MediaSource, PlaybackState};
 use crystal_player_engine::create_default_engine;
 use crystal_player_infrastructure::repositories::SqliteMediaLibrary;
 use std::env;
@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 const WAIT_LIMIT: Duration = Duration::from_secs(10);
 const TEST_SECONDS: u32 = 4;
 const SAMPLE_RATE: u32 = 16_000;
+const COVER_PNG: &[u8] = include_bytes!("../../../resources/demo/cover.png");
 
 fn wait_for(
     state: &mut AppState,
@@ -90,6 +91,8 @@ fn should_handle_real_mpv_eof_queue_replay_and_stop() {
     let demo_dir = temp_root.join("resources").join("demo");
     fs::create_dir_all(&demo_dir).expect("create smoke fixture dirs");
     write_test_wav(&demo_dir.join("sample.wav"), TEST_SECONDS);
+    write_test_wav(&demo_dir.join("second.wav"), TEST_SECONDS);
+    fs::write(demo_dir.join("cover.png"), COVER_PNG).expect("write cover fixture");
     env::set_current_dir(&temp_root).expect("switch to smoke fixture cwd");
 
     let created = create_default_engine();
@@ -105,9 +108,16 @@ fn should_handle_real_mpv_eof_queue_replay_and_stop() {
     state
         .dispatch_playback(PlaybackCommand::LoadDemo)
         .expect("load generated demo via real mpv");
+    wait_for(&mut state, "LoadDemo to finish loading", |snapshot| {
+        snapshot.state == PlaybackState::Paused && snapshot.current_media.is_some()
+    });
     assert_eq!(state.current_section(), NavigationSection::Player);
     let loaded = state.playback_snapshot();
     assert_eq!(loaded.state, PlaybackState::Paused);
+    assert!(
+        !loaded.has_video(),
+        "sidecar cover art must not enter the video path: {loaded:?}"
+    );
     let duration = loaded.duration.expect("mpv duration");
     assert!(
         duration >= Duration::from_secs(3) && duration <= Duration::from_secs(5),
@@ -190,11 +200,39 @@ fn should_handle_real_mpv_eof_queue_replay_and_stop() {
     );
     assert_eq!(stopped.position, Duration::ZERO);
 
-    // Queue auto-advance with the real backend: enqueue a second item, select
-    // and play the first one, then let it end naturally.
+    // Repeating Load Demo must reuse the existing queue row (no duplicate).
     state
         .dispatch_playback(PlaybackCommand::LoadDemo)
         .expect("load demo a second time");
+    wait_for(
+        &mut state,
+        "second LoadDemo to finish loading",
+        |snapshot| {
+            snapshot.state == PlaybackState::Playing
+                && snapshot.queue.len() == 1
+                && snapshot.queue[0].is_current
+        },
+    );
+    let one_item = state.playback_snapshot();
+    assert_eq!(one_item.queue.len(), 1);
+    assert!(one_item.queue[0].is_current);
+
+    // Queue auto-advance with the real backend: open a second local file so
+    // the queue has two items, then play the first and let it end naturally.
+    state
+        .dispatch_playback(PlaybackCommand::OpenPaths(vec![
+            demo_dir.join("second.wav"),
+        ]))
+        .expect("open second test track");
+    wait_for(
+        &mut state,
+        "second test track to finish loading",
+        |snapshot| {
+            snapshot.state == PlaybackState::Playing
+                && snapshot.queue.len() == 2
+                && snapshot.queue[1].is_current
+        },
+    );
     let two_items = state.playback_snapshot();
     assert_eq!(two_items.queue.len(), 2);
     assert!(two_items.queue[1].is_current);
@@ -233,4 +271,32 @@ fn should_handle_real_mpv_eof_queue_replay_and_stop() {
     drop(state);
     env::set_current_dir(&original_dir).ok();
     fs::remove_dir_all(&temp_root).ok();
+}
+
+#[test]
+fn should_detect_real_video_track_without_a_video_window() {
+    if env::var_os("CRYSTAL_MPV_SMOKE").is_none() {
+        eprintln!(
+            "skipping real mpv video-track smoke test; set CRYSTAL_MPV_SMOKE=1 and enable the engine mpv feature"
+        );
+        return;
+    }
+    let created = create_default_engine();
+    assert!(
+        created.startup_notice.is_none(),
+        "libmpv did not start: {:?}",
+        created.startup_notice
+    );
+    let mut engine = created.engine;
+    engine
+        .load(&MediaSource::Url(
+            "av://lavfi:testsrc=size=320x240:rate=15".into(),
+        ))
+        .expect("load lavfi video source");
+    engine.poll();
+    assert!(
+        engine.has_video_track(),
+        "a real video track must be detectable before attaching an HWND"
+    );
+    engine.stop().expect("stop lavfi video");
 }

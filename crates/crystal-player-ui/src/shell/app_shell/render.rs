@@ -3,7 +3,7 @@
 use super::*;
 
 impl Render for AppShell {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme;
         let current = self.state.current_section();
         let snapshot = self.state.playback_snapshot();
@@ -11,7 +11,12 @@ impl Render for AppShell {
         let weak = cx.weak_entity();
         let url_draft = self.url_draft.clone();
 
+        self.handle_video_target_result(cx);
         self.ensure_progress_pump(cx);
+        // ensure_progress_pump builds another snapshot (which may poll a reply
+        // that just arrived), so drain once more before syncing the host.
+        self.handle_video_target_result(cx);
+        self.sync_video_host(window, snapshot.has_video(), cx);
 
         let mut nav_items = Vec::new();
         for section in NavigationSection::all() {
@@ -188,6 +193,19 @@ impl Render for AppShell {
                                      _cx: &mut gpui::App| {
                                         window.toggle_fullscreen();
                                     },
+                                on_video_bounds: {
+                                    let weak = weak.clone();
+                                    Rc::new(
+                                        move |bounds: Bounds<Pixels>,
+                                              _window: &mut Window,
+                                              app: &mut gpui::App| {
+                                            let _ = weak.update(app, |this, cx| {
+                                                this.apply_video_bounds(bounds, cx);
+                                            });
+                                        },
+                                    )
+                                },
+                                video_fallback: self.video_attach_latched_failure,
                                 on_scan_music: {
                                     let weak = weak.clone();
                                     Rc::new(
@@ -395,6 +413,9 @@ impl Render for AppShell {
                     ),
                     on_progress_bounds: progress_bounds_cb,
                     on_volume_bounds: volume_bounds_cb,
+                    on_cancel_load: Rc::new(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.dispatch(PlaybackCommand::CancelLoad, cx);
+                    })),
                 },
             ))
     }

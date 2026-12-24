@@ -9,7 +9,7 @@ mod playlist;
 mod settings;
 
 use crystal_player_application::{NavigationSection, PlaybackSnapshot};
-use gpui::{AnyElement, App, ClickEvent, IntoElement, Window};
+use gpui::{AnyElement, App, Bounds, ClickEvent, IntoElement, Pixels, Window};
 use std::rc::Rc;
 
 use self::{
@@ -28,6 +28,9 @@ pub type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>
 /// Click callback that carries a stable library/history row id.
 pub type IdClickHandler = Rc<dyn Fn(i64, &ClickEvent, &mut Window, &mut App) + 'static>;
 
+/// Layout bounds callback for the Player video host region.
+pub type BoundsHandler = Rc<dyn Fn(Bounds<Pixels>, &mut Window, &mut App) + 'static>;
+
 /// Queue / page actions wired by the shell into the content views.
 pub struct ContentHandlers<Select, Clear, Fullscreen> {
     /// Play the queue item at the given index.
@@ -36,13 +39,17 @@ pub struct ContentHandlers<Select, Clear, Fullscreen> {
     pub on_clear_queue: Clear,
     /// Toggle window fullscreen.
     pub on_toggle_fullscreen: Fullscreen,
+    /// Report the Player artwork / video host layout bounds.
+    pub on_video_bounds: BoundsHandler,
+    /// Whether video-host attach failed and the Player should fall back to cover art.
+    pub video_fallback: bool,
     /// Scan the platform Music folder.
     pub on_scan_music: ClickHandler,
     /// Scan the bundled demo folder.
     pub on_scan_demo: ClickHandler,
     /// Open a system folder picker and scan the chosen directory.
     pub on_choose_folder: ClickHandler,
-    /// Open a system file picker and enqueue selected audio files.
+    /// Open a system file picker and enqueue selected audio/video files.
     pub on_open_files: ClickHandler,
     /// Paste clipboard text into the URL draft field.
     pub on_paste_url: ClickHandler,

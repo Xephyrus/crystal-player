@@ -1,4 +1,4 @@
-//! libmpv-backed media engine (audio-first, feature-gated).
+//! libmpv-backed media engine (Windows video embed via `wid`, feature-gated).
 
 mod backend;
 mod handle;

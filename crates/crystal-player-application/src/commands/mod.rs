@@ -1,7 +1,7 @@
 //! Application command types.
 
 use crystal_player_domain::{LibraryError, QueueError};
-use crystal_player_engine::EngineError;
+use crystal_player_engine::{EngineError, VideoTarget};
 use std::path::PathBuf;
 use std::time::Duration;
 use thiserror::Error;
@@ -26,6 +26,8 @@ pub enum PlaybackCommand {
     Pause,
     /// Stop playback.
     Stop,
+    /// Cancel an in-flight non-blocking media load.
+    CancelLoad,
     /// Toggle between play and pause.
     TogglePlayPause,
     /// Seek to an absolute position.
@@ -68,6 +70,8 @@ pub enum PlaybackCommand {
     PlayHistoryItem(i64),
     /// Add or remove a library item from favorites by id.
     ToggleFavorite(i64),
+    /// Bind or clear the native video embed host (Windows HWND child).
+    SetVideoTarget(Option<VideoTarget>),
 }
 
 /// Errors returned while handling playback commands.

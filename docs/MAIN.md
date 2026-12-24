@@ -117,8 +117,8 @@ crystal-player-app
 - 倍速：预设循环（0.5–2.0x），命令 `SetSpeed` / `CycleSpeed*`，快捷键 `[` / `]`
 - 封面：`infrastructure::resolve_cover_path`（sidecar + lofty 嵌入图缓存）；demo 含 `cover.png`
 - 快捷键：Space / ← → / ↑ ↓ / M / S / N / P / F / [ ]
-- 已知限制（部分已由 Phase 5.1 收口）：`engine.load` 仍在 UI 线程同步等待（本地 ~15s / URL ~8s + `network-timeout`，超时会 `stop`）；字母快捷键暂无输入框上下文隔离；控制栏 Tooltip/Active 已补，Focus 环仍未齐。进度/音量轨拖动与本地封面后台解析已在 5.1 完成。
-- 待办：视频嵌入（ADR-002 spike 尚未开始）；完整 FFmpeg 探测 / 视频帧封面留待后续阶段
+- 已知限制（部分已由 Phase 5.1 收口）：`engine.load` 仍在 UI 线程同步等待（本地 ~15s / URL ~8s + `network-timeout`，超时会 `stop`；**后续已由 Phase 5.2 异步加载 + Cancel Load 收口**）；字母快捷键暂无输入框上下文隔离；控制栏 Tooltip/Active 已补，Focus 环仍未齐。进度/音量轨拖动与本地封面后台解析已在 5.1 完成。
+- 视频嵌入：见 Phase 5.2；完整 FFmpeg 探测 / 视频帧封面仍待后续
 
 ### Phase 3 复检与加固（已完成）
 
@@ -150,7 +150,7 @@ crystal-player-app
 - 断点续播：暂停/停止/切歌/替换加载与 `AppState` 析构时保存；重新加载时仅当进度 > 5 秒且距结尾 > 5 秒（duration 已知时）才自动 seek
 - 扫描进行时扩展 UI 进度泵（playing 或 scanning）并轮询扫描结果
 - 架构记录：`docs/decisions/ADR-003-LOCAL-LIBRARY-PERSISTENCE.md`
-- 已知限制：扫描仅覆盖 lofty 支持的音频容器，无 FFmpeg/视频帧封面；仅改标签且 size/mtime 不变时不重探测；`MpvEngine::load` 仍同步等待（快捷库 IO 队列见 5.1；快速车道的短 RPC 等待仍在 UI 线程）
+- 已知限制：扫描仅覆盖 lofty 支持的音频容器，无 FFmpeg/视频帧封面；仅改标签且 size/mtime 不变时不重探测；`MpvEngine::load` 仍同步等待（后续已由 Phase 5.2 异步加载收口；快捷库 IO 队列见 5.1；快速车道的短 RPC 等待仍在 UI 线程）
 
 #### Phase 4 后续增强（待做）
 
@@ -158,7 +158,7 @@ crystal-player-app
 
 ### Phase 5.1 — 音频播放闭环（已完成）
 
-- `OpenPaths` / Library·Playlist「Open Files」：先按音频扩展名过滤 txt/pdf；再对候选逐个 `load`，跳过失败直到首个成功入队；其余音频扩展名同伴直接入队；后台仅对接受路径 probe + upsert
+- `OpenPaths` / Library·Playlist「Open Files」：只跳过明显非媒体的文档/图片/压缩包/源码扩展名；其余候选（含未列出的容器扩展名）逐个 `load`，跳过失败直到首个成功入队；其余候选同伴随队（由引擎校验）；后台仅对 lofty 能探测的音频路径 probe + upsert
 - 会话队列：`0003_session_queue.sql` + `save_session_queue` / `load_session_queue`；重启恢复队列与索引（跳过缺失本地文件），不自动播放
 - 进度/音量轨拖动 scrub（seek 约 80ms 节流；移出窗口松开结束拖动）
 - Playing 期间约每 5 秒入队自动保存进度；暂停/停止/切歌短等（约 500ms）落库以降低强杀丢点；只有 `Drop` 的最终 flush 走快速 `crystal-library-io` 全超时 barrier（同队列 FIFO 保证旧 autosave 不会覆盖新值）
@@ -166,7 +166,7 @@ crystal-player-app
 - 点播/历史行/收藏切换使用内存缓存，收藏切换异步落库（dirty 在写后置位）；续播位置从内存 `resume_positions` 读取；同步等待只剩启动缓存/会话加载与 `Drop`
 - 本地封面：按路径缓存（含无封面负缓存，应用会话内），重复加载同一路径不会丢封面；scrub 与自动下一曲分别处理封面调度
 - `OpenUrl`：Library Paste URL / Play Stream，仅 http(s)（scheme 统一小写、host 必填、拒绝控制字符、空格 `%20`）；主机标题 + Player / History 轻量 Stream 标识；URL 区是静态粘贴预览；未知时长流不自动续播
-- 已知限制：无字幕/多音轨/均衡器；URL 非完整 HLS 控制台；`load` 含网络源仍可能阻塞 UI；URL 框仅支持粘贴预览、无键盘输入；未知时长流不自动续播；视频面仍见 ADR-002
+- 已知限制：无字幕/多音轨/均衡器；URL 非完整 HLS 控制台；`load` 含网络源仍可能阻塞 UI（后续已由 Phase 5.2 异步加载收口）；URL 框仅支持粘贴预览、无键盘输入；未知时长流不自动续播；视频面已由 Phase 5.2 收口
 
 ### Phase 5.1 复检与加固（已完成）
 
@@ -184,9 +184,23 @@ crystal-player-app
 - 快照性能：`PlaybackSnapshot.library` / `history` 改为 `Arc<[...]>` 共享的预计算视图，只在缓存或收藏变化时重建，避免 4Hz UI 泵为整库反复分配标题/副标题字符串
 - 中低风险收口：URL/`load` 本地 15s、网络 8s + `network-timeout`；控制栏 Tooltip/Active；引擎失败的领先音频文件也会被 OpenPaths 跳过
 
+### Phase 5.2 — Windows 视频播放闭环（已完成）
+
+- ADR-002 选定路径：Player 区域 Win32 子 HWND + libmpv `wid` / `vo=gpu`（默认仍 `vo=null`）
+- `MediaEngine::set_video_target` / `PlaybackCommand::SetVideoTarget`；`dwidth`/`dheight` → `VideoSizeChanged` / `PlaybackSnapshot::has_video`
+- UI：`platform::video_host` 创建/移动/显隐子窗口；离开 Player 仅隐藏并保留绑定，切到纯音频才 detach/销毁；返回 Player 直接显示复用 host；`AppShell`/`AppState` Drop 先 detach 再毁窗
+- Open Files 接受常见视频扩展名（库文件夹扫描仍仅音频）；可用 `scripts/gen-demo-video.ps1` 生成测试片
+- 已知限制：仅 Windows + `--features mpv`；无字幕/多音轨；子窗口圆角/主题与 GPUI 不完全一致；macOS/Linux 未做
+- 复检修复：mpv 初始化 `audio-display=no` / `cover-art-auto=no` 并排除 albumart 视频轨（sidecar/嵌入封面不再触发 HWND）；attach 失败隐藏/销毁 host 并回退 GPUI 封面；detach 任一步失败返回 Err 并保留 host；`VideoTarget` 收敛为仅含 `window_handle`；真实 mpv smoke 覆盖侧载封面排除、真实视频轨检测与 `LoadDemo` 去重
+- 异步化视频目标：`MediaEngine::begin_set_video_target` / `poll_video_target`，`AppState` 记录 pending/result；`AppShell` 不再在 render 中同步等待 `SetVideoTarget`，pending 经 `is_refreshing` 驱动 UI pump 轮询，result 更新 host/fallback 状态
+- 二轮收口：离开 Player 仅隐藏并复用已绑定的 host（不再 detach/重建）；`VideoHost::set_bounds` 返回 `Result`，Win32 失败会记录日志而非静默忽略；Open Files 改为只跳过明显非媒体扩展名，其他容器扩展名交给引擎校验
+- 测试环节：`scripts/check.ps1 -MpvSmoke` 在默认质量门后运行真实 libmpv 音频冒烟（侧载封面排除、真实视频轨检测）与 UI `video_runtime_smoke`（`VideoHost` 子 HWND + 异步 attach/poll + 视频尺寸 + detach）；默认无 libmpv 环境仍自动跳过
+- 异步媒体加载：`MediaEngine::begin_load` / `poll_load` / `has_pending_load` / `cancel_load`；`AppState` 用 `pending_load` 保存后续动作（LoadDemo、队列切换、上一/下一曲、库/历史/URL、OpenPaths 逐个重试、自动下一曲），加载完成后在 `poll_engine` 中入队/播放/续播；加载期间拒绝引擎命令，`Drop` 时取消并在超时/取消时 `stop` in-flight 加载
+- 取消加载：`PlaybackCommand::CancelLoad`；`PlaybackSnapshot::is_load_pending` 驱动控制栏 `Loading…` 与 `Cancel Load` 按钮；取消标记 pending 为 canceled、调用引擎 `cancel_load`，worker 中止等待后丢弃该次加载 action（OpenPaths 不再重试），显示 `Load canceled.` 并恢复先前状态
+
 ### Phase 5 — 高级功能（规划）
 
-- 字幕 / 多音轨、均衡器、截图、可视化等（视频相关继续延后）
+- 字幕 / 多音轨、均衡器、截图、可视化；跨平台视频 / Render API
 - URL / 流媒体：`load` 异步化、缓冲状态与更完整的流媒体 UI
 
 ### Phase 6 — 发布与优化

@@ -9,6 +9,7 @@ use libmpv2::Mpv;
 use libmpv2::events::{Event, PropertyData};
 use libmpv2::mpv_end_file_reason;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tracing::{debug, info, warn};
 
@@ -28,6 +29,9 @@ pub(crate) fn map_mpv_error(context: &str, error: libmpv2::Error) -> EngineError
 }
 
 /// Creates an audio-first libmpv instance (`vo=null`, no terminal).
+///
+/// Video pixels stay disabled until [`attach_video_target`] sets `wid` and a
+/// real VO. Headless CI / Mock paths never call attach.
 pub(crate) fn create_mpv() -> Result<Mpv, EngineError> {
     Mpv::with_initializer(|init| {
         init.set_option("vo", "null")?;
@@ -38,11 +42,96 @@ pub(crate) fn create_mpv() -> Result<Mpv, EngineError> {
         init.set_option("osc", "no")?;
         init.set_option("input-default-bindings", "no")?;
         init.set_option("input-vo-keyboard", "no")?;
+        // Embedded wid window should not steal focus or create a top-level chrome.
+        init.set_option("force-window", "no")?;
+        init.set_option("input-cursor", "no")?;
+        // The app renders its own cover art from lofty metadata. Never let mpv
+        // select embedded/sidecar cover art as a "video track" (otherwise an
+        // ordinary audio file with cover.png would enter the HWND video path).
+        init.set_option("audio-display", "no")?;
+        init.set_option("cover-art-auto", "no")?;
         // Bound network open attempts so Open URL cannot hang until the UI wait.
         init.set_option("network-timeout", NETWORK_TIMEOUT_SECS)?;
         Ok(())
     })
     .map_err(|error| EngineError::Initialization(error.to_string()))
+}
+
+/// Embeds libmpv video into the given native window handle (`HWND` as `i64`).
+///
+/// If `vo=gpu` fails after `wid` is set, rolls back to `vo=null` / `wid=0` so
+/// callers never observe a half-attached target that skip-detach would miss.
+pub(crate) fn attach_video_target(mpv: &Mpv, window_handle: u64) -> Result<(), EngineError> {
+    let wid = window_handle as i64;
+    mpv.set_property("wid", wid)
+        .map_err(|error| map_mpv_error("set wid", error))?;
+    // Switch off the audio-only VO so frames present into the embedded window.
+    if let Err(error) = mpv.set_property("vo", "gpu") {
+        // Best-effort rollback; ignore secondary failures after logging.
+        if let Err(rollback) = mpv.set_property("vo", "null") {
+            warn!(%rollback, "failed to roll back vo=null after vo=gpu failure");
+        }
+        if let Err(rollback) = mpv.set_property("wid", 0i64) {
+            warn!(%rollback, "failed to roll back wid=0 after vo=gpu failure");
+        }
+        return Err(map_mpv_error("set vo=gpu", error));
+    }
+    Ok(())
+}
+
+/// Detaches the embedded VO and returns to audio-only `vo=null`.
+///
+/// Always attempts both steps so a partially attached target cannot linger.
+/// Idempotent when already detached.
+pub(crate) fn detach_video_target(mpv: &Mpv) -> Result<(), EngineError> {
+    // Prefer null VO first so a destroyed HWND is not painted into.
+    let mut first_error = None;
+    if let Err(error) = mpv.set_property("vo", "null") {
+        warn!(%error, "failed to set vo=null while detaching video target");
+        first_error = Some(map_mpv_error("set vo=null", error));
+    }
+    if let Err(error) = mpv.set_property("wid", 0i64) {
+        warn!(%error, "failed to clear wid while detaching video target");
+        if first_error.is_none() {
+            first_error = Some(map_mpv_error("clear wid", error));
+        }
+    }
+    first_error.map_or(Ok(()), Err)
+}
+
+/// Reads the current decoded video size when a video track is active.
+pub(crate) fn read_video_size(mpv: &Mpv) -> Option<(u32, u32)> {
+    if current_video_is_albumart(mpv) {
+        return None;
+    }
+    let width = mpv.get_property::<i64>("dwidth").ok().filter(|w| *w > 0)? as u32;
+    let height = mpv.get_property::<i64>("dheight").ok().filter(|h| *h > 0)? as u32;
+    Some((width, height))
+}
+
+/// Returns whether a video track is selected, even before `dwidth` is known.
+///
+/// With `vo=null`, some files never publish a positive `dwidth` until a real VO
+/// is attached. Relying only on frame size creates a chicken-egg where the UI
+/// never calls [`attach_video_target`]. `vid > 0` breaks that loop.
+pub(crate) fn read_has_video_track(mpv: &Mpv) -> bool {
+    if current_video_is_albumart(mpv) {
+        return false;
+    }
+    if read_video_size(mpv).is_some() {
+        return true;
+    }
+    mpv.get_property::<i64>("vid")
+        .ok()
+        .is_some_and(|track_id| track_id > 0)
+}
+
+/// Cover art is exposed as a video track by mpv; it must not drive the video
+/// embedding UI. The property is available on modern mpv; on older builds the
+/// `audio-display=no` startup option above is the primary guard.
+fn current_video_is_albumart(mpv: &Mpv) -> bool {
+    mpv.get_property::<bool>("current-tracks/video/albumart")
+        .unwrap_or(false)
 }
 
 /// Applies default volume/speed after construction.
@@ -53,7 +142,11 @@ pub(crate) fn apply_defaults(mpv: &Mpv) -> Result<(), EngineError> {
     Ok(())
 }
 
-pub(crate) fn load(mpv: &Mpv, source: &MediaSource) -> Result<MediaItem, EngineError> {
+pub(crate) fn load(
+    mpv: &Mpv,
+    source: &MediaSource,
+    cancel: &AtomicBool,
+) -> Result<MediaItem, EngineError> {
     let path_or_url = match source {
         MediaSource::File(path) => {
             ensure_local_file(path)?;
@@ -74,7 +167,7 @@ pub(crate) fn load(mpv: &Mpv, source: &MediaSource) -> Result<MediaItem, EngineE
     mpv.command("loadfile", &[&path_or_url, "replace"])
         .map_err(|error| EngineError::LoadFailed(format!("loadfile failed: {error}")))?;
 
-    wait_until_file_ready(mpv, load_timeout)?;
+    wait_until_file_ready(mpv, load_timeout, cancel)?;
 
     // Pause after load so behavior matches MockEngine (load does not auto-play).
     set_paused(mpv, true)?;
@@ -109,9 +202,17 @@ fn ensure_local_file(path: &Path) -> Result<(), EngineError> {
 }
 
 /// Blocks until libmpv reports the replacement file is ready, or fails/times out.
-fn wait_until_file_ready(mpv: &Mpv, timeout: Duration) -> Result<(), EngineError> {
+fn wait_until_file_ready(
+    mpv: &Mpv,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Result<(), EngineError> {
     let deadline = Instant::now() + timeout;
     loop {
+        if cancel.load(Ordering::Acquire) {
+            abort_in_flight_load(mpv);
+            return Err(EngineError::LoadFailed("load canceled".into()));
+        }
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             // Abort the in-flight load so a hung URL/file does not keep running

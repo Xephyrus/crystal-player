@@ -873,8 +873,12 @@ version = "0.1.0"
 dependencies = [
  "crystal-player-application",
  "crystal-player-common",
+ "crystal-player-domain",
+ "crystal-player-engine",
  "gpui",
+ "raw-window-handle",
  "tracing",
+ "windows 0.62.2",
 ]
 
 [[package]]

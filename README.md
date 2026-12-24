@@ -9,7 +9,7 @@
 
 基于 **Rust + GPUI + libmpv** 的跨平台桌面音视频播放器（模块化单体架构）。
 
-当前已完成 **Phase 3（播放控制、内存队列、倍速、真实封面）**、**Phase 4 / 4.1（媒体库、扫描、历史/续播、收藏、增量 prune）** 与 **Phase 5.1（音频闭环：打开文件、会话队列、拖动 seek、进度自动保存、简易 URL）**；视频嵌入、字幕/多音轨、均衡器等仍待后续。默认构建使用 `MockEngine`（CI 无需 DLL）；启用 `--features mpv` 且本机有 libmpv 时，走工作线程中的 `MpvEngine`（`vo=null`，Windows x64 已通过真实 mpv 运行冒烟验证；视频内嵌仍见 ADR-002）。
+当前已完成 **Phase 3（播放控制、内存队列、倍速、真实封面）**、**Phase 4 / 4.1（媒体库、扫描、历史/续播、收藏、增量 prune）**、**Phase 5.1（音频闭环：打开文件、会话队列、拖动 seek、进度自动保存、简易 URL）** 与 **Phase 5.2（Windows 视频闭环：HWND `wid` 嵌入、异步媒体加载、Cancel Load）**；字幕/多音轨、均衡器、跨平台视频等仍待后续。默认构建使用 `MockEngine`（CI 无需 DLL）；启用 `--features mpv` 且本机有 libmpv 时，走工作线程中的 `MpvEngine`（默认 `vo=null`，检测到真实视频轨后才切到 `vo=gpu` + 子 HWND；媒体加载与视频目标绑定均为非阻塞 `begin_*` / `poll_*`；Windows x64 已通过真实 mpv 的音频、视频嵌入与 UI 冒烟验证，详见 [ADR-002](docs/decisions/ADR-002-VIDEO-RENDERING-STRATEGY.md)）。
 
 ## 目标
 
@@ -38,7 +38,8 @@
 crystal-player/
 ├── crates/
 │   ├── crystal-player-app/               # 进程入口；透传 feature mpv
-│   ├── crystal-player-ui/                # GPUI 视图、主题、组件
+│   ├── crystal-player-ui/                # GPUI 视图、主题、组件、Windows VideoHost
+│   │   └── tests/video_runtime_smoke.rs  # 可选真实 mpv + HWND 视频嵌入冒烟测试
 │   ├── crystal-player-application/       # 用例、命令、AppState
 │   │   └── tests/mpv_runtime_smoke.rs    # 可选真实 mpv 冒烟测试（默认跳过）
 │   ├── crystal-player-domain/            # 领域模型（无 GPUI / 无引擎依赖）
@@ -55,10 +56,11 @@ crystal-player/
 │       ├── sample.wav                    # Load Demo 样例
 │       └── cover.png                     # Demo sidecar 封面
 └── scripts/
-    ├── check.ps1                         # fmt / check / clippy / test
+    ├── check.ps1                         # fmt / check / clippy / test；-MpvSmoke 追加真实冒烟
     ├── clean.ps1                         # 清理 target/
     ├── setup-mpv-windows.ps1             # 检查 libmpv DLL + MSVC import library
-    └── gen-demo-wav.ps1                  # 生成 demo WAV
+    ├── gen-demo-wav.ps1                  # 生成 demo WAV
+    └── gen-demo-video.ps1                # 生成 demo MP4（需要 ffmpeg）
 ```
 
 ## 环境要求
@@ -77,7 +79,7 @@ crystal-player/
 cargo run -p crystal-player-app
 ```
 
-真实 libmpv（音频优先）：
+真实 libmpv（含 Windows 视频嵌入）：
 
 ```powershell
 # 在当前 pwsh 会话里 dot-source，PATH / LIB 才会保留到后续命令
@@ -95,7 +97,13 @@ $env:CRYSTAL_MPV_SMOKE = '1'
 cargo test -p crystal-player-application --features crystal-player-engine/mpv --test mpv_runtime_smoke -- --nocapture
 ```
 
-该测试用临时生成的 4 秒 WAV 走真实 `MpvEngine`，覆盖播放后位置推进、自然 EOF 到 `Ended`、`Ended` 后重播、`Stopped` 不被被动刷新覆盖，以及队列自动下一曲。没有设置 `CRYSTAL_MPV_SMOKE=1` 时会立即跳过。
+也可以一键先跑默认质量门，再跑真实 libmpv 的音频 + Windows 视频嵌入冒烟：
+
+```powershell
+pwsh -File .\scripts\check.ps1 -MpvSmoke
+```
+
+应用层测试用临时生成的 4 秒 WAV / `cover.png` 走真实 `MpvEngine`，覆盖播放后位置推进、自然 EOF 到 `Ended`、`Ended` 后重播、`Stopped` 不被被动刷新覆盖、队列自动下一曲、侧载封面不误判为视频，以及真实 lavfi 视频轨检测。UI 层 `video_runtime_smoke` 会创建 `VideoHost` 子 HWND，验证异步 attach/poll、真实视频尺寸出现和 detach。没有设置 `CRYSTAL_MPV_SMOKE=1` 时这些测试会立即跳过。
 
 > 真实 mpv 冒烟测试需要 DLL + import library，**不在 CI 中运行**；CI 只对 `mpv` feature 做不链接的 clippy 检查。
 
@@ -109,7 +117,7 @@ cargo test -p crystal-player-application --features crystal-player-engine/mpv --
 
 ## 音频闭环（Phase 5.1）
 
-- **Open Files**：多选时先按音频扩展名丢掉 txt/pdf 等；再对候选逐个 `load`，跳过引擎失败项直到首个成功再入队；其余音频扩展名同伴直接入队（播放时再由引擎校验）；后台仅对接受的路径 probe + upsert；会话队列异步持久化。
+- **Open Files**：多选时只跳过明显非媒体的文档/图片/压缩包/源码等扩展名；其余候选（含未列出的音视频容器扩展名）交给引擎 `load` 校验，跳过失败项直到首个成功后入队；其余候选随队（播放时再由引擎校验）；后台仅对 lofty 可探测的音频路径 probe + upsert；会话队列异步持久化。
 - **会话队列**：迁移 `0003_session_queue.sql`；重启恢复队列与当前索引（跳过已缺失的本地文件），**不自动播放**。
 - **Open URL**：Library 页 Paste URL / Play Stream（仅 `http://` / `https://`，scheme 统一小写、空格编码为 `%20`、必须有主机名、拒绝控制字符）；粘贴的 URL 仅做静态预览，不提供键盘文本输入；入队播放，历史与会话以 URL 为 key；Player / History 显示轻量 Stream 标识与主机标题。未知时长的网络流不做自动续播。
 - **拖动 scrub**：进度条与音量轨支持按住拖动；进度 seek 约 80ms 节流；在窗口外松开时用“按键仍按住时最后记录的位置”收尾并清除拖动状态，不会用之后的悬停位置。
@@ -156,17 +164,18 @@ pwsh -File .\scripts\clean.ps1
 - Phase 4.1：增量重扫（size/mtime）、扫描根 prune、Choose Folder、路径规范化与盘符根拒绝 — **已完成**
 - Phase 5.1：Open Files / 会话队列 / 拖动 scrub / 进度自动保存 / 简易 http(s) Stream / 双车道库 IO 与 Stream 轻量 UI — **已完成**
 - Phase 5.1 复检与加固：History 同会话刷新、OpenPaths 回滚、拖动/封面/URL 修复、缓存竞态与可维护性重构 — **已完成**
-- Phase 5.1 中低风险收口：OpenPaths 跳过不可播、URL/`load` 超时收紧、切歌 brief 落库、收藏乐观态保护、控制栏 Tooltip/Active — **已完成**（完整异步 `load` 仍待做）
-- Phase 5 后续：字幕 / 多音轨、均衡器、截图、可视化；FFmpeg 探测 / 视频帧封面；URL `load` 异步化与完整 HLS 控制台 — **待做**
+- Phase 5.1 中低风险收口：OpenPaths 跳过不可播、URL/`load` 超时收紧、切歌 brief 落库、收藏乐观态保护、控制栏 Tooltip/Active — **已完成**（完整异步 `load` 已随后落地）
+- Phase 5.2：Windows 视频闭环（HWND `wid` 嵌入、Open Files 视频与未列扩展名交给引擎、音视频切换、异步媒体加载、Cancel Load、控制栏 Loading 态）— **已完成**（视频需 Windows + `--features mpv`）
+- Phase 5 后续：字幕 / 多音轨、均衡器、截图、可视化；跨平台视频 / Render API；FFmpeg 探测 / 视频帧封面；完整 HLS 控制台 — **待做**
 - Phase 6：安装包、Release 产物与下载页 — **规划中**（见 MAIN）
 
 ## 已知限制
 
-- 视频嵌入尚未实现：当前为音频优先（`vo=null`），Player 页只有封面与占位信息，详见 [ADR-002](docs/decisions/ADR-002-VIDEO-RENDERING-STRATEGY.md)。
-- 媒体库扫描只覆盖 `lofty` 能探测的本地音频容器；FFmpeg 探测、视频帧封面尚未接入。
+- 视频嵌入仅 **Windows + `--features mpv`**：Player 区域用子 HWND + libmpv `wid` 显示画面；纯音频仍用封面；详见 [ADR-002](docs/decisions/ADR-002-VIDEO-RENDERING-STRATEGY.md)。macOS/Linux / 字幕尚未实现。可用 `pwsh -File .\scripts\gen-demo-video.ps1` 生成测试 MP4。
+- 媒体库扫描只覆盖 `lofty` 能探测的本地音频容器；Open Files 可打开常见视频容器，但入库 upsert 仍只收音频。FFmpeg 探测、视频帧封面尚未接入。
 - 仅改标签且 size/mtime 不变时，增量扫描不会重新探测元数据；文件夹 walk 不完整时跳过 prune（避免误删）。
 - 库列表、点播、历史行、收藏切换、续播位置都命中内存缓存；快速车道的同步边界只剩启动时的缓存/会话加载与 `Drop` 的最终 flush（仍在 UI 线程等待短 RPC，但不会等待 probe/upsert，且等待有 10 秒超时与 error 日志；缓存读超时会写 library_message）；切歌与暂停/停止同用约 500ms brief barrier。
-- `MpvEngine::load`（含 Open URL）仍在 UI 线程等待 `FileLoaded`；本地最长约 15s、URL 约 8s（`network-timeout` 对齐），超时会 `stop` 中止 in-flight 加载，完整异步 load 仍待后续；URL 仅有轻量 Stream 标识，无专用 HLS 控制台。
+- `MpvEngine` 的加载已改为非阻塞 `begin_load` / `poll_load`：`AppState` 保存 pending load 动作并在 UI pump 中完成入队/播放/续播，不再阻塞 UI 线程；加载期间除 `CancelLoad` / `SetVideoTarget` 外的引擎命令（播放/暂停/切歌等）会被拒绝，直到加载结束或超时。控制栏在加载显示 `Loading…` 与 `Cancel Load` 按钮（`PlaybackCommand::CancelLoad`）：取消会中止 worker 等待、丢弃 pending 动作（包括 OpenPaths 后续候选）并恢复先前播放状态。超时仍为本地约 15s / URL 约 8s（`network-timeout` 对齐），超时或退出时 `cancel_load` / `stop` 会中止 in-flight 加载。URL 仅有轻量 Stream 标识，无专用 HLS 控制台。
 - 字母快捷键暂无文本输入上下文隔离；控制栏按钮已有 Tooltip 与 Active 按压缩放，Focus 环仍未补齐。
 
 ## 许可证

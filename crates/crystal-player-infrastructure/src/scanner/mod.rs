@@ -15,6 +15,22 @@ const AUDIO_EXTENSIONS: &[&str] = &[
     "mp3", "flac", "wav", "m4a", "m4b", "mp4", "aac", "ogg", "opus", "wma", "aiff", "aif", "ape",
     "mka", "webm",
 ];
+/// Common video containers accepted by Open Files (engine still validates).
+/// Library folder scans remain audio-only via [`has_audio_extension`].
+const VIDEO_EXTENSIONS: &[&str] = &[
+    "mp4", "m4v", "mkv", "webm", "avi", "mov", "wmv", "flv", "mpg", "mpeg", "ts", "m2ts", "ogv",
+];
+/// Document/image/archive/code extensions that are clearly not playable media.
+/// Used only as a fast skip for explicit Open Files selections; anything else
+/// (including uncommon video containers) is handed to the engine for validation.
+const NON_MEDIA_EXTENSIONS: &[&str] = &[
+    "txt", "md", "json", "toml", "yaml", "yml", "xml", "html", "htm", "css", "js", "mjs", "cjs",
+    "jsx", "tsx", "rs", "py", "c", "h", "cc", "cpp", "hpp", "java", "cs", "go", "sh", "bat", "cmd",
+    "ps1", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf", "csv", "log", "ini", "cfg",
+    "conf", "nfo", "srt", "ass", "ssa", "vtt", "lrc", "jpg", "jpeg", "png", "gif", "webp", "bmp",
+    "tif", "tiff", "svg", "ico", "heic", "avif", "zip", "rar", "7z", "tar", "gz", "bz2", "xz",
+    "exe", "dll", "sys", "lnk", "torrent",
+];
 const MAX_ERRORS: usize = 10;
 
 /// Recursively scans `root` for audio files and extracts basic metadata.
@@ -124,6 +140,30 @@ pub fn has_audio_extension(path: &Path) -> bool {
         .is_some_and(|extension| AUDIO_EXTENSIONS.contains(&extension.as_str()))
 }
 
+/// Returns whether `path` has a known video-container extension.
+pub fn has_video_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase)
+        .is_some_and(|extension| VIDEO_EXTENSIONS.contains(&extension.as_str()))
+}
+
+/// Returns whether Open Files should attempt to load `path` (audio or video).
+pub fn has_openable_media_extension(path: &Path) -> bool {
+    has_audio_extension(path) || has_video_extension(path)
+}
+
+/// Returns whether `path` has a clearly non-media extension (documents, images,
+/// archives, source/config files). Open Files uses this only to skip obvious
+/// non-media; unknown extensions are still attempted by the engine so uncommon
+/// audio/video containers are not rejected by an allow-list.
+pub fn is_non_media_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase)
+        .is_some_and(|extension| NON_MEDIA_EXTENSIONS.contains(&extension.as_str()))
+}
+
 /// Probes a single local audio file into a [`ScannedMedia`] row.
 ///
 /// Returns `None` when the path is missing, unreadable, or not a supported
@@ -215,6 +255,19 @@ mod tests {
         ));
         let _ = fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn should_recognize_openable_audio_and_video_extensions() {
+        assert!(has_audio_extension(Path::new("a.wav")));
+        assert!(has_video_extension(Path::new("clip.MKV")));
+        assert!(has_openable_media_extension(Path::new("movie.mp4")));
+        assert!(has_openable_media_extension(Path::new("song.flac")));
+        assert!(!has_openable_media_extension(Path::new("notes.txt")));
+        assert!(!has_video_extension(Path::new("song.flac")));
+        assert!(is_non_media_extension(Path::new("notes.TXT")));
+        assert!(!is_non_media_extension(Path::new("movie.3gp")));
+        assert!(!is_non_media_extension(Path::new("video.ts")));
     }
 
     #[test]

@@ -1,9 +1,9 @@
-﻿//! Media engine trait definition.
+//! Media engine trait definition.
 
 use crystal_player_domain::{MediaItem, MediaSource, PlaybackState};
 use std::time::Duration;
 
-use crate::EngineError;
+use crate::{EngineError, VideoTarget};
 
 /// Unified playback engine interface.
 ///
@@ -12,6 +12,25 @@ use crate::EngineError;
 pub trait MediaEngine: Send {
     /// Loads a media source without necessarily starting playback.
     fn load(&mut self, source: &MediaSource) -> Result<(), EngineError>;
+
+    /// Starts loading a media source without blocking when the backend supports
+    /// asynchronous completion; poll with `poll_load`.
+    fn begin_load(&mut self, source: &MediaSource) -> Result<(), EngineError> {
+        self.load(source)
+    }
+
+    /// Returns a completed result for an async load, if any.
+    fn poll_load(&mut self) -> Option<Result<(), EngineError>> {
+        None
+    }
+
+    /// Whether an async load is still in flight.
+    fn has_pending_load(&self) -> bool {
+        false
+    }
+
+    /// Best-effort cancellation of an in-flight async load.
+    fn cancel_load(&mut self) {}
 
     /// Starts or resumes playback.
     fn play(&mut self) -> Result<(), EngineError>;
@@ -66,5 +85,41 @@ pub trait MediaEngine: Send {
     /// Takes a pending asynchronous engine error for UI display, if any.
     fn take_runtime_error(&mut self) -> Option<String> {
         None
+    }
+
+    /// Binds or clears the native video embed target (Windows HWND via `wid`).
+    ///
+    /// Default is a no-op so mock / headless engines stay audio-only.
+    fn set_video_target(&mut self, _target: Option<VideoTarget>) -> Result<(), EngineError> {
+        Ok(())
+    }
+
+    /// Starts binding/clearing the native video target without blocking when
+    /// the backend supports asynchronous completion.
+    fn begin_set_video_target(&mut self, target: Option<VideoTarget>) -> Result<(), EngineError> {
+        self.set_video_target(target)
+    }
+
+    /// Returns a completed result for an async video target update, if any.
+    fn poll_video_target(&mut self) -> Option<Result<(), EngineError>> {
+        None
+    }
+
+    /// Whether an async video target update is still in flight.
+    fn has_pending_video_target(&self) -> bool {
+        false
+    }
+
+    /// Last known decoded video frame size, if a video track is present.
+    fn video_size(&self) -> Option<(u32, u32)> {
+        None
+    }
+
+    /// Whether the current media has an active / selected video track.
+    ///
+    /// May be true before decoded frame size (`dwidth`/`dheight`) is known so
+    /// the UI can attach an embed target without a chicken-egg.
+    fn has_video_track(&self) -> bool {
+        self.video_size().is_some_and(|(w, h)| w > 0 && h > 0)
     }
 }

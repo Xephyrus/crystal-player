@@ -1,6 +1,9 @@
 # Crystal Player local quality gate
 # Prefer PowerShell 7: pwsh -File .\scripts\check.ps1
-# Usage: .\scripts\check.ps1
+# Usage: .\scripts\check.ps1 [-MpvSmoke]
+#   -MpvSmoke additionally runs the opt-in real libmpv audio/video smoke tests.
+
+param([switch]$MpvSmoke)
 
 $ErrorActionPreference = 'Stop'
 
@@ -31,5 +34,24 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Write-Host '== cargo test ==' -ForegroundColor Cyan
 cargo test --workspace
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+if ($MpvSmoke) {
+    Write-Host '== real libmpv smoke tests ==' -ForegroundColor Cyan
+    . (Join-Path $PSScriptRoot 'setup-mpv-windows.ps1')
+    $previousMpvSmoke = $env:CRYSTAL_MPV_SMOKE
+    try {
+        $env:CRYSTAL_MPV_SMOKE = '1'
+        cargo test -p crystal-player-application --features crystal-player-engine/mpv --test mpv_runtime_smoke -- --nocapture
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cargo test -p crystal-player-ui --features crystal-player-engine/mpv --test video_runtime_smoke -- --nocapture
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    } finally {
+        if ($null -eq $previousMpvSmoke) {
+            Remove-Item Env:CRYSTAL_MPV_SMOKE -ErrorAction SilentlyContinue
+        } else {
+            $env:CRYSTAL_MPV_SMOKE = $previousMpvSmoke
+        }
+    }
+}
 
 Write-Host 'All checks passed.' -ForegroundColor Green

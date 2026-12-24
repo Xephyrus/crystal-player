@@ -22,7 +22,7 @@ GPUI is the only desktop UI framework. Theme and layout tokens must stay central
 
 Pages: Home, Player, Library, Playlist, History, Favorites, Settings — each under `views/<name>/` (or a single module per page while thin).
 
-Phase 3.1–3.3 control bar: progress/volume tracks, stop/mute/seek/prev/next, speed cycle button, and `status_message` for failures. Action buttons get explicit stable IDs from the caller (`control_button(id, label, …)`) so Play/Pause, Mute/Unmute and speed label changes never change element identity or collide with sibling buttons. Progress/volume tracks support mouse-down and drag scrub (Phase 5.1; seek throttled). Player shows cover art via GPUI `img` when `MediaItem.thumbnail` is set; Playlist shows the session-restored in-memory queue. Global shortcuts on `AppShell`: `Space` / arrows / `M` / `S` / `N` / `P` / `F` (fullscreen) / `[` `]` (speed).
+Phase 3.1–3.3 control bar: progress/volume tracks, stop/mute/seek/prev/next, speed cycle button, and `status_message` for failures. Action buttons get explicit stable IDs from the caller (`control_button(id, label, …)`) so Play/Pause, Mute/Unmute and speed label changes never change element identity or collide with sibling buttons. When `PlaybackSnapshot::is_load_pending` is true, the state reads `Loading…` and a `Cancel Load` button (`ctrl-cancel-load`, `PlaybackCommand::CancelLoad`) appears before Load Demo; canceling returns to the prior playback state with `Load canceled.`. Progress/volume tracks support mouse-down and drag scrub (Phase 5.1; seek throttled). Player shows cover art via GPUI `img` when `MediaItem.thumbnail` is set; Playlist shows the session-restored in-memory queue. Global shortcuts on `AppShell`: `Space` / arrows / `M` / `S` / `N` / `P` / `F` (fullscreen) / `[` `]` (speed).
 
 Library (Phase 4 / 5.1) shows the SQLite-backed local catalog with `Open Files` / `Scan Music Folder` / `Scan Demo` / `Choose Folder`, plus a stream URL row (`Paste URL` / `Play Stream`; the URL area is a static paste preview, not an editable text input). Scan status text includes imported/unchanged/skipped/pruned counts (incomplete walks note that prune was skipped). Rows split into a clickable play area (`library-play-{id}`) plus a sibling ☆/★ favorite toggle (`library-favorite-{id}`). Folder scan buttons disable while scanning; `Choose Folder` is blocked during a scan and drive roots are refused. `Open Files` uses a multi-file picker; Playlist also exposes Open Files. Progress and volume tracks support click and drag scrub; if mouse-up is missed the drag ends at the last held-pointer position (never a later hover position). Covers are cached per path (including misses) for the app session. Player shows a Stream badge and raw URL for http(s) sources. History shows recent progress rows (`history-{id}`) with a Stream marker for URL keys, refreshed asynchronously after progress saves; Favorites filters by `LibraryEntryView.is_favorite`. Messages live in `PlaybackSnapshot.library_message`.
 
@@ -78,9 +78,9 @@ Control-bar text buttons now expose hover tooltips (shortcut hints) and an activ
 - Page-local UI only in the view.
 - No libmpv / SQLite access from components.
 
-## Known limitations (after Phase 3.3)
+## Known limitations (current)
 
 - Letter shortcuts are global with no text-input context isolation yet (settings/search inputs will need to be excluded).
-- No video surface yet: Player shows cover artwork / now-playing placeholders; see ADR-002.
+- Windows video surface (Phase 5.2): Player artwork region hosts a child HWND when `PlaybackSnapshot::has_video()`; otherwise cover art. See ADR-002.
 - Cover resolution runs on the GPUI background executor for the current track (and on the scan/upsert background lanes for library work); results are cached per path for the app session.
 - Library scanning currently covers local audio containers supported by lofty; control-bar Tooltip/Active are in place, Focus ring visuals are still incomplete.

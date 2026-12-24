@@ -2,10 +2,11 @@
 
 use crate::components::navigation::{build_nav_item, sidebar};
 use crate::components::player::{PlaybackControlHandlers, playback_controls};
+use crate::platform::{VideoHost, parent_hwnd_from_window};
 use crate::theme::Theme;
 use crate::views::{ContentHandlers, render_section};
 use crystal_player_application::{
-    AppState, LibraryScanScope, NavigationSection, PlaybackCommand, resolve_cover_path,
+    AppState, LibraryScanScope, NavigationSection, PlaybackCommand, VideoTarget, resolve_cover_path,
 };
 use gpui::{
     Bounds, ClickEvent, Context, FocusHandle, Focusable, IntoElement, KeyBinding, MouseButton,
@@ -26,6 +27,12 @@ use super::shortcuts::{
 enum TrackDrag {
     Progress,
     Volume,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VideoTargetRequest {
+    Attach(u64),
+    Detach,
 }
 
 /// Top-level Crystal Player shell.
@@ -51,6 +58,20 @@ pub struct AppShell {
     cover_cache: HashMap<std::path::PathBuf, Option<std::path::PathBuf>>,
     /// Path whose cover resolve task is currently running.
     cover_in_flight: Option<std::path::PathBuf>,
+    /// Windows child HWND that libmpv paints into (Phase 5.2).
+    video_host: Option<VideoHost>,
+    /// Last layout bounds reported by the Player artwork / video panel.
+    video_host_bounds: Option<Bounds<Pixels>>,
+    /// Whether the engine currently has a video target attached.
+    video_target_attached: bool,
+    /// Last HWND successfully passed to `SetVideoTarget`.
+    video_attached_hwnd: Option<u64>,
+    /// After a failed attach, skip further attempts until media/host resets.
+    video_attach_latched_failure: bool,
+    /// Pending non-blocking video target request (attach HWND or detach).
+    video_target_request: Option<VideoTargetRequest>,
+    /// After a failed detach, skip retries until Player is shown again.
+    video_detach_latched_failure: bool,
 }
 
 impl AppShell {
@@ -74,6 +95,13 @@ impl AppShell {
             last_seek_at: None,
             cover_cache: HashMap::new(),
             cover_in_flight: None,
+            video_host: None,
+            video_host_bounds: None,
+            video_target_attached: false,
+            video_attached_hwnd: None,
+            video_attach_latched_failure: false,
+            video_target_request: None,
+            video_detach_latched_failure: false,
         }
     }
 
@@ -257,12 +285,240 @@ impl AppShell {
         }
     }
 
+    /// Records Player video-host layout bounds; notifies only when they change.
+    fn apply_video_bounds(&mut self, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
+        if self.video_host_bounds == Some(bounds) {
+            return;
+        }
+        self.video_host_bounds = Some(bounds);
+        cx.notify();
+    }
+
+    /// Consumes one completed async video-target update and updates shell state.
+    fn handle_video_target_result(&mut self, cx: &mut Context<Self>) {
+        let Some(result) = self.state.take_video_target_result() else {
+            return;
+        };
+        let Some(request) = self.video_target_request.take() else {
+            return;
+        };
+        match (request, result) {
+            (VideoTargetRequest::Attach(hwnd), Ok(())) => {
+                self.video_target_attached = true;
+                self.video_attached_hwnd = Some(hwnd);
+                self.video_attach_latched_failure = false;
+            }
+            (VideoTargetRequest::Attach(_), Err(error)) => {
+                warn!(%error, "SetVideoTarget failed");
+                self.state
+                    .set_library_message(format!("Video embed failed: {error}"));
+                self.video_target_attached = false;
+                self.video_attached_hwnd = None;
+                self.video_attach_latched_failure = true;
+                // Drop the just-created black child; Player falls back to cover art.
+                self.video_host = None;
+                cx.notify();
+            }
+            (VideoTargetRequest::Detach, Ok(())) => {
+                self.video_target_attached = false;
+                self.video_attached_hwnd = None;
+                self.video_detach_latched_failure = false;
+            }
+            (VideoTargetRequest::Detach, Err(error)) => {
+                warn!(%error, "clear video target failed");
+                self.video_detach_latched_failure = true;
+            }
+        }
+    }
+
+    /// Enqueues one non-blocking attach/detach request on the engine.
+    fn request_video_target(&mut self, request: VideoTargetRequest, cx: &mut Context<Self>) {
+        let target = match request {
+            VideoTargetRequest::Attach(hwnd) => Some(VideoTarget {
+                window_handle: hwnd,
+            }),
+            VideoTargetRequest::Detach => None,
+        };
+        self.video_target_request = Some(request);
+        if let Err(error) = self.state.begin_set_video_target(target) {
+            self.video_target_request = None;
+            warn!(%error, "begin video target update failed");
+            match request {
+                VideoTargetRequest::Attach(_) => {
+                    self.state
+                        .set_library_message(format!("Video embed failed: {error}"));
+                    self.video_target_attached = false;
+                    self.video_attached_hwnd = None;
+                    self.video_attach_latched_failure = true;
+                    self.video_host = None;
+                    cx.notify();
+                }
+                VideoTargetRequest::Detach => {
+                    self.video_detach_latched_failure = true;
+                }
+            }
+            return;
+        }
+        self.handle_video_target_result(cx);
+        if self.video_target_request.is_some() {
+            // A pending worker reply must keep the pump/render polling even when
+            // playback is paused or idle and no other pump condition holds.
+            cx.notify();
+        }
+    }
+
+    /// Creates / moves / shows the HWND host and queues target updates.
+    ///
+    /// `has_video` comes from the already-built snapshot so we do not call
+    /// `playback_snapshot()` twice per paint. Attach/detach requests are
+    /// non-blocking (even MPV's reply is polled in `handle_video_target_result`);
+    /// geometry updates use cached `MoveWindow` only.
+    fn sync_video_host(&mut self, window: &Window, has_video: bool, cx: &mut Context<Self>) {
+        let on_player = self.state.current_section() == NavigationSection::Player;
+        let scale = window.scale_factor();
+        if !has_video {
+            self.video_attach_latched_failure = false;
+            if self.video_target_request.is_none()
+                && !self.video_detach_latched_failure
+                && (self.video_target_attached || self.video_attached_hwnd.is_some())
+            {
+                self.request_video_target(VideoTargetRequest::Detach, cx);
+            }
+            if self.video_target_request.is_none()
+                && !self.video_target_attached
+                && self.video_attached_hwnd.is_none()
+            {
+                self.video_host = None;
+            } else if let (Some(host), Some(bounds)) =
+                (self.video_host.as_mut(), self.video_host_bounds)
+            {
+                // A pending / failed detach must never cover other pages.
+                if let Err(error) = host.set_bounds(bounds, scale, false) {
+                    warn!(%error, "failed to hide video host during detach");
+                }
+            }
+            return;
+        }
+        if !on_player {
+            // Leaving Player only hides the host; keep the engine target bound
+            // so returning can show the same video surface without re-init.
+            self.video_attach_latched_failure = false;
+            if let (Some(host), Some(bounds)) = (self.video_host.as_mut(), self.video_host_bounds) {
+                if let Err(error) = host.set_bounds(bounds, scale, false) {
+                    warn!(%error, "failed to hide video host");
+                }
+            }
+            return;
+        }
+
+        self.video_detach_latched_failure = false;
+        if self.video_attach_latched_failure {
+            // Player falls back to cover art; retry only after leaving Player.
+            return;
+        }
+        if self.video_target_request.is_some() {
+            // Keep a pending attach host geometry in sync without another RPC.
+            if let (Some(host), Some(bounds)) = (self.video_host.as_mut(), self.video_host_bounds) {
+                if let Err(error) = host.set_bounds(bounds, scale, true) {
+                    warn!(%error, "failed to show pending video host");
+                }
+            }
+            return;
+        }
+
+        let Some(bounds) = self.video_host_bounds else {
+            return;
+        };
+
+        let Some(parent) = parent_hwnd_from_window(window) else {
+            if !self.video_attach_latched_failure {
+                warn!("could not read parent HWND for video host");
+                self.state
+                    .set_library_message("Video embed unavailable: no window handle.");
+                self.video_attach_latched_failure = true;
+                cx.notify();
+            }
+            return;
+        };
+
+        if self
+            .video_host
+            .as_ref()
+            .is_some_and(|host| host.parent_u64() != parent)
+        {
+            if self.video_target_attached || self.video_attached_hwnd.is_some() {
+                self.request_video_target(VideoTargetRequest::Detach, cx);
+                if self.video_target_request.is_some() {
+                    return;
+                }
+            }
+            if !self.video_target_attached && self.video_attached_hwnd.is_none() {
+                self.video_host = None;
+            } else {
+                return;
+            }
+        }
+
+        if self.video_host.is_none() {
+            match VideoHost::create(parent) {
+                Ok(host) => {
+                    self.video_host = Some(host);
+                }
+                Err(error) => {
+                    if !self.video_attach_latched_failure {
+                        warn!(%error, "failed to create video host");
+                        self.state
+                            .set_library_message(format!("Video host failed: {error}"));
+                        self.video_attach_latched_failure = true;
+                        cx.notify();
+                    }
+                    return;
+                }
+            }
+        }
+
+        let hwnd = {
+            let Some(host) = self.video_host.as_mut() else {
+                return;
+            };
+            match host.set_bounds(bounds, scale, true) {
+                Ok(_) => host.hwnd_u64(),
+                Err(error) => {
+                    warn!(%error, "failed to show video host");
+                    return;
+                }
+            }
+        };
+
+        if self.video_target_attached && self.video_attached_hwnd == Some(hwnd) {
+            return;
+        }
+        self.request_video_target(VideoTargetRequest::Attach(hwnd), cx);
+    }
+
+    /// Synchronous detach used only from `Drop` (never from painting).
+    fn detach_video_target(&mut self) -> bool {
+        if !self.video_target_attached && self.video_attached_hwnd.is_none() {
+            return true;
+        }
+        if let Err(error) = self
+            .state
+            .dispatch_playback(PlaybackCommand::SetVideoTarget(None))
+        {
+            warn!(%error, "clear video target failed");
+            return false;
+        }
+        self.video_target_attached = false;
+        self.video_attached_hwnd = None;
+        true
+    }
+
     fn begin_open_files(&mut self, cx: &mut Context<Self>) {
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some(SharedString::from("Open audio files")),
+            prompt: Some(SharedString::from("Open media files")),
         });
         self._file_pick_task = cx.spawn(async move |this, cx| {
             let outcome = receiver.await;
@@ -333,6 +589,15 @@ fn track_ratio(bounds: Bounds<Pixels>, position: Point<Pixels>) -> f32 {
 impl Focusable for AppShell {
     fn focus_handle(&self, _cx: &gpui::App) -> FocusHandle {
         self.focus_handle.clone()
+    }
+}
+
+impl Drop for AppShell {
+    fn drop(&mut self) {
+        self.state.cancel_pending_load();
+        // Detach libmpv from the child HWND before destroying it.
+        let _ = self.detach_video_target();
+        self.video_host = None;
     }
 }
 

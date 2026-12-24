@@ -194,13 +194,7 @@ impl AppState {
             .find(|media| media.id == id)
             .map(LibraryMedia::to_media_item)
             .ok_or(LibraryError::NotFound(id))?;
-        self.load_media(&item)?;
-        self.queue.push(item, true);
-        self.auto_advanced_from = None;
-        self.engine.play()?;
-        self.persist_session_queue_async();
-        self.navigate_to(NavigationSection::Player);
-        Ok(())
+        self.begin_media_load(item, PendingLoadAction::PlayLibraryItem)
     }
 
     pub(super) fn play_history_item(&mut self, id: i64) -> Result<(), PlaybackCommandError> {
@@ -231,13 +225,7 @@ impl AppState {
                 }
             }
         };
-        self.load_media(&item)?;
-        self.queue.push(item, true);
-        self.auto_advanced_from = None;
-        self.engine.play()?;
-        self.persist_session_queue_async();
-        self.navigate_to(NavigationSection::Player);
-        Ok(())
+        self.begin_media_load(item, PendingLoadAction::PlayHistoryItem)
     }
 
     pub(super) fn open_paths(&mut self, paths: Vec<PathBuf>) -> Result<(), PlaybackCommandError> {
@@ -251,89 +239,46 @@ impl AppState {
         }
 
         // Open Files batch policy:
-        // 1) Drop non-audio extensions up front (txt/pdf must not clog the queue
-        //    or burn multi-second mpv load attempts).
-        // 2) Among audio-extension candidates, try load until one succeeds so a
-        //    leading corrupt/unplayable file does not abort the whole selection.
-        // 3) Remaining audio-extension siblings enqueue without pre-loading;
-        //    the engine still validates them when they become current.
+        // 1) Drop clearly non-media extensions up front. Everything else
+        //    (including uncommon media container extensions) goes to the engine.
+        // 2) Try candidates asynchronously until one succeeds; failures skip to
+        //    the next candidate without blocking the UI thread.
+        // 3) Remaining candidates enqueue after the first success (validated
+        //    again by the engine when they become current).
         self.auto_advanced_from = None;
-        let mut accepted: Vec<PathBuf> = Vec::new();
         let mut skipped = 0usize;
-        let mut last_error: Option<PlaybackCommandError> = None;
-        let mut playing = false;
-
+        let mut candidates = VecDeque::new();
         for path in files {
-            if !has_audio_extension(&path) {
+            if is_non_media_extension(&path) {
                 warn!(
                     path = %path.display(),
-                    "skipping non-audio file in OpenPaths selection"
+                    "skipping non-media file in OpenPaths selection"
                 );
                 skipped += 1;
                 continue;
             }
-            let item = MediaItem::from_file_path(path.clone());
-            if !playing {
-                match self.load_media(&item) {
-                    Ok(()) => {
-                        self.queue.push(item, true);
-                        accepted.push(path);
-                        playing = true;
-                    }
-                    Err(error) => {
-                        warn!(
-                            path = %path.display(),
-                            %error,
-                            "skipping unplayable file during OpenPaths"
-                        );
-                        skipped += 1;
-                        last_error = Some(error);
-                    }
-                }
-                continue;
-            }
-            self.queue.push(item, false);
-            accepted.push(path);
+            candidates.push_back(path);
         }
-
-        if !playing {
-            return Err(last_error.unwrap_or_else(|| {
-                LibraryError::Unavailable("no playable files were selected".into()).into()
-            }));
-        }
-
-        self.engine.play()?;
-        self.persist_session_queue_async();
-        if let Some(io) = self.library_io.as_ref() {
-            io.enqueue_upsert_paths(accepted);
-        }
-        if skipped > 0 {
-            let detail = last_error
-                .map(|error| format!(" ({error})"))
-                .unwrap_or_default();
-            self.library_message = Some(format!(
-                "Opened selection; skipped {skipped} unplayable or non-audio file(s).{detail}"
-            ));
-        }
-        self.navigate_to(NavigationSection::Player);
-        Ok(())
+        let Some(current_path) = candidates.pop_front() else {
+            return Err(LibraryError::Unavailable("no playable files were selected".into()).into());
+        };
+        let item = MediaItem::from_file_path(current_path.clone());
+        self.begin_media_load(
+            item,
+            PendingLoadAction::OpenPaths {
+                current_path,
+                remaining: candidates,
+                accepted: Vec::new(),
+                skipped,
+                last_error: None,
+            },
+        )
     }
 
     pub(super) fn open_url(&mut self, url: String) -> Result<(), PlaybackCommandError> {
         let url = validate_http_url(&url)?;
         let item = MediaItem::from_url(url);
-        if let Err(error) = self.load_media(&item) {
-            self.library_message = Some(format!("Failed to open stream: {error}"));
-            return Err(error);
-        }
-        self.queue.push(item, true);
-        self.auto_advanced_from = None;
-        self.engine.play()?;
-        self.persist_session_queue_async();
-        self.library_message =
-            Some("Streaming http(s) via mpv — resume applies when duration is known.".into());
-        self.navigate_to(NavigationSection::Player);
-        Ok(())
+        self.begin_media_load(item, PendingLoadAction::OpenUrl)
     }
 
     pub(super) fn toggle_favorite(&mut self, id: i64) -> Result<(), PlaybackCommandError> {
@@ -565,6 +510,9 @@ impl AppState {
 
 impl Drop for AppState {
     fn drop(&mut self) {
+        self.cancel_pending_load();
+        // Detach embedded VO before flushing so a destroyed HWND is not painted.
+        let _ = self.engine.set_video_target(None);
         self.persist_current_progress_sync();
         self.persist_session_queue_sync();
     }

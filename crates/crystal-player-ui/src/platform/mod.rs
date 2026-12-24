@@ -1,0 +1,13 @@
+//! Platform helpers used by the GPUI shell (HWND video host on Windows).
+
+#[cfg(windows)]
+mod video_host;
+
+#[cfg(windows)]
+pub use video_host::{VideoHost, parent_hwnd_from_window};
+
+#[cfg(not(windows))]
+mod video_host_stub;
+
+#[cfg(not(windows))]
+pub use video_host_stub::{VideoHost, parent_hwnd_from_window};

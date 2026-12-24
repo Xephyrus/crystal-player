@@ -20,10 +20,12 @@ Do **not** introduce GStreamer or Symphonia as parallel playback engines.
 Implemented in `crates/crystal-player-engine`:
 
 - `load` / `play` / `pause` / `stop` / `seek`
+- `begin_load` / `poll_load` / `has_pending_load` / `cancel_load` — non-blocking load lifecycle; default `begin_load` falls back to synchronous `load` for Mock/simple engines
 - `set_volume` / `set_speed` / `set_muted`
 - `get_position` / `get_duration` / `get_state` / volume/speed/mute getters
 - `current_media` — owned `Option<MediaItem>` snapshot
 - `poll` — mock finalizes `Ended`; mpv handle requests refresh + drains events
+- `begin_set_video_target` / `poll_video_target` / `has_pending_video_target` / `set_video_target` / `video_size` / `has_video_track`
 
 ### MockEngine (default)
 
@@ -34,9 +36,9 @@ Implemented in `crates/crystal-player-engine`:
 ### MpvEngine (feature `mpv`)
 
 - Binding: `libmpv2` with **default features disabled** (no render API in Phase 2)
-- Init options: `vo=null`, `terminal=no`, `idle=yes`, `keep-open=yes` (audio-first)
+- Init options: `vo=null`, `terminal=no`, `idle=yes`, `keep-open=yes`, `force-window=no`, `input-cursor=no`, `audio-display=no`, `cover-art-auto=no`, bounded `network-timeout` (audio-first; cover art never selects a video track)
 - Worker thread owns `Mpv`; UI `MpvEngine` handle implements `MediaEngine` via command RPC + cached snapshot
-- `load` waits only for `FileLoaded` before returning (local files ~15 s, http(s) ~8 s with matching `network-timeout`); failed loads restore the prior snapshot. On timeout the worker issues `stop` and drains events so a hung load does not keep running after `LoadFailed` returns.
+- Direct `load` is synchronous for tests/direct callers (local files ~15 s, http(s) ~8 s with matching `network-timeout`); production `AppState` uses `begin_load` + `poll_load` so the UI thread never waits for `FileLoaded`. Failed loads restore the prior snapshot. On timeout, cancel, or shutdown the worker issues `stop` and exits the wait loop promptly; `cancel_load` sets the shared cancellation flag.
 - `stop` is soft (pause + seek 0) so the file stays loaded (aligned with Mock)
 - Play after `Ended` seeks to start then unpauses
 - Natural EOF is detected through the observed `eof-reached` property: with `keep-open=yes` mpv pauses at the end and does not send `EndFile(eof)`
@@ -61,15 +63,16 @@ cargo run -p crystal-player-app --features mpv
 
 ### Real mpv smoke test
 
-With DLL + `mpv.lib` available and the `mpv` feature enabled, the opt-in integration test drives the real backend:
+With DLL + `mpv.lib` available and the `mpv` feature enabled, the opt-in integration tests drive the real backend (or run `pwsh -File .\scripts\check.ps1 -MpvSmoke` for the default gate plus all real-smoke suites):
 
 ```powershell
 . .\scripts\setup-mpv-windows.ps1
 $env:CRYSTAL_MPV_SMOKE = '1'
 cargo test -p crystal-player-application --features crystal-player-engine/mpv --test mpv_runtime_smoke -- --nocapture
+cargo test -p crystal-player-ui --features crystal-player-engine/mpv --test video_runtime_smoke -- --nocapture
 ```
 
-It generates a 4-second WAV and covers position advance, natural EOF → `Ended` (the `eof-reached` path), replay from `Ended`, `Stopped` persistence, and queue auto-advance. Without `CRYSTAL_MPV_SMOKE=1` it is skipped; CI only runs the non-linking `--features crystal-player-app/mpv` clippy check.
+Application smoke generates a 4-second WAV/cover fixture and covers position advance, natural EOF → `Ended` (the `eof-reached` path), replay from `Ended`, `Stopped` persistence, queue auto-advance, sidecar-cover exclusion, and lavfi video-track detection. UI smoke creates a real `VideoHost` child HWND and covers non-blocking video-target attach/poll, frame size, and detach. Without `CRYSTAL_MPV_SMOKE=1` they are skipped; CI only runs the non-linking `--features crystal-player-app/mpv` clippy check.
 
 ## Threading model
 
@@ -88,7 +91,8 @@ Rules:
 2. Prefer message passing; do not share the raw `Mpv` handle with the UI thread.
 3. Throttle `PositionChanged` to avoid redraw storms.
 4. On `Drop`, send `Quit` and join the worker.
-5. Video surfaces remain out of scope until the ADR-002 video spike is completed (still open after Phase 3.3).
+5. Windows video surfaces use the HWND `wid` embedding path validated in ADR-002; cross-platform / Render API paths remain out of scope.
+6. Media loads and video target updates expose non-blocking `begin_*` / `poll_*` methods; `AppState` drives pending work from `playback_snapshot` and the UI pump. Timeout and shutdown use `stop` / `cancel_load` to abort the worker's in-flight wait.
 
 ## Playback state
 
@@ -102,20 +106,28 @@ Use `PlaybackState` (`Idle`, `Loading`, `Playing`, `Paused`, `Buffering`, `Seeki
 
 Library scanning, playback history and resume positions are handled outside the engine: the application opens the media source, then optionally seeds the position from `MediaLibrary::resume_position`; saving happens in `AppState`. See [ARCHITECTURE.md](ARCHITECTURE.md) and [ADR-003](decisions/ADR-003-LOCAL-LIBRARY-PERSISTENCE.md).
 
-## Video rendering risk
+## Video rendering (Phase 5.2)
 
-GPUI has its own GPU pipeline. libmpv Render API / platform surfaces need an explicit adapter — a plain image widget is **not** assumed sufficient for high-performance video.
+GPUI has its own GPU pipeline. A plain image widget is **not** used for video. [ADR-002](decisions/ADR-002-VIDEO-RENDERING-STRATEGY.md) selects **Windows HWND child embedding** via libmpv `wid`.
 
-Current status (after Phase 3.3): still audio-first; `MpvEngine` sets `vo=null`, no GPUI video render adapter exists, and video embedding remains unimplemented. [ADR-002](decisions/ADR-002-VIDEO-RENDERING-STRATEGY.md) is still an interim decision.
+Runtime shape:
 
-Open spike checklist (not yet done):
+1. `MpvEngine` still starts with `vo=null`.
+2. UI creates a child HWND over the Player artwork region and sends `PlaybackCommand::SetVideoTarget`.
+3. Worker sets `wid` + `vo=gpu` (idempotent on the same handle); observes `vid` / `dwidth`/`dheight` → track flag + `VideoSizeChanged`. Attach is gated on `has_video_track` (`vid > 0`), not only frame size, so `vo=null` cannot chicken-egg the embed. mpv starts with `audio-display=no` / `cover-art-auto=no` and excludes album-art tracks, so embedded/sidecar cover art never triggers video embedding. Target updates are non-blocking (`begin_set_video_target` / `poll_video_target`); the UI polls results through `playback_snapshot` and its pump rather than waiting on `render`.
+4. Audio-only media keeps cover art, detaches and destroys the host. Leaving Player while a video is active only hides the host and keeps the target bound, so returning shows the same surface without re-init.
+5. Detach before HWND destroy (`AppShell::drop` / `AppState::drop` / worker `Quit`). Child uses `SetWindowPos(HWND_TOP)` after show so it stays above the D3D layer.
 
-1. GPUI window opens
-2. libmpv loads a local MP4
-3. Video displays; audio plays
-4. Resize / pause / resume / seek behave
-5. Windows (then macOS/Linux) paths validated
-6. Resources released on window close
+Checklist status:
+
+1. GPUI window opens — yes
+2. libmpv loads a local MP4 — yes (`Open Files`, Windows + `mpv`)
+3. Video displays; audio plays — yes (HWND host)
+4. Resize / pause / resume / seek — yes (bounds sync + existing controls)
+5. Windows validated; macOS/Linux — **not yet**
+6. Resources released on window close — yes (detach then destroy)
+
+Generate a tiny fixture with `pwsh -File .\scripts\gen-demo-video.ps1` (needs ffmpeg) or open any local MP4.
 
 ## Format compatibility
 
