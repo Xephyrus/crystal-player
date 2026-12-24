@@ -1,6 +1,7 @@
 //! Read-only playback snapshot for UI consumption.
 
 use crystal_player_domain::{MediaItem, MediaSource, PlaybackState};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// One row in the UI-facing playback queue.
@@ -65,10 +66,10 @@ pub struct PlaybackSnapshot {
     pub has_previous: bool,
     /// Whether next track is available.
     pub has_next: bool,
-    /// Local media-library rows.
-    pub library: Vec<LibraryEntryView>,
-    /// Recent playback history rows, most recent first.
-    pub history: Vec<HistoryEntryView>,
+    /// Local media-library rows (shared immutable snapshot; cheap to clone).
+    pub library: Arc<[LibraryEntryView]>,
+    /// Recent playback history rows, most recent first (shared immutable snapshot).
+    pub history: Arc<[HistoryEntryView]>,
     /// Whether a background library scan is still running.
     pub is_scanning: bool,
     /// Library scan/status feedback (separate from playback errors).
@@ -90,8 +91,8 @@ impl Default for PlaybackSnapshot {
             queue: Vec::new(),
             has_previous: false,
             has_next: false,
-            library: Vec::new(),
-            history: Vec::new(),
+            library: Arc::from([]),
+            history: Arc::from([]),
             is_scanning: false,
             library_message: None,
             is_refreshing: false,

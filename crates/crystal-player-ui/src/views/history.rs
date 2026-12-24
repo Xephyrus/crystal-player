@@ -18,7 +18,7 @@ pub fn history_view(
     let heading: SharedString = format!("History ({count})").into();
 
     let mut rows = Vec::with_capacity(count);
-    for entry in &snapshot.history {
+    for entry in snapshot.history.iter() {
         let id = entry.id;
         let on_play = on_play_history.clone();
         let title: SharedString = entry.title.clone().into();

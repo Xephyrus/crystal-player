@@ -181,6 +181,7 @@ crystal-player-app
 - URL scheme 大小写不敏感并规范为小写；校验 host/控制字符；未知时长 stream 不续播
 - 可维护性：抽出 `state/rules.rs` 纯规则模块、`LibraryViewHandlers` 结构、去掉 URL focus 死状态；迁移由 `build.rs` 生成嵌入表
 - 结构整理：`AppState` 的库/会话/打开操作拆入 `state/app_state/library.rs`，单元测试拆入 `state/app_state/tests.rs`（生产文件约 580 行）；`AppShell` 渲染实现拆入 `shell/app_shell/render.rs`（`app_shell.rs` 约 330 行）；`OpenUrl` 加载失败时写入明确的失败消息且不污染队列；快速车道 UI 等待增加 10 秒超时保护与 warning 日志，worker 卡死时不会无限冻结
+- 快照性能：`PlaybackSnapshot.library` / `history` 改为 `Arc<[...]>` 共享的预计算视图，只在缓存或收藏变化时重建，避免 4Hz UI 泵为整库反复分配标题/副标题字符串
 
 ### Phase 5 — 高级功能（规划）
 

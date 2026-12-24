@@ -46,6 +46,14 @@ impl AppState {
             .collect()
     }
 
+    pub(super) fn refresh_library_view_cache(&mut self) {
+        self.library_view_cache = self.library_views().into();
+    }
+
+    pub(super) fn refresh_history_view_cache(&mut self) {
+        self.history_view_cache = self.history_views().into();
+    }
+
     pub(super) fn start_library_scan(
         &mut self,
         scope: LibraryScanScope,
@@ -167,6 +175,7 @@ impl AppState {
             Ok(ScanCompletion { library, message }) => {
                 self.library_cache = library;
                 self.library_message = Some(message);
+                self.refresh_library_view_cache();
                 self.reload_library_cache_async();
             }
             Err(error) => {
@@ -294,6 +303,7 @@ impl AppState {
             self.favorite_ids.remove(&id);
             self.library_message = Some("Removed from favorites".into());
         }
+        self.refresh_library_view_cache();
         Ok(())
     }
 

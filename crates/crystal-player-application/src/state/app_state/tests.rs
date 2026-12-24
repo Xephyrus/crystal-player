@@ -941,3 +941,43 @@ fn should_toggle_favorites_in_snapshot_and_store() {
     state.persist_session_queue_sync();
     assert!(library.list_favorites().expect("favorites").is_empty());
 }
+
+#[test]
+fn should_reuse_view_caches_until_library_or_history_changes() {
+    let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
+    library
+        .upsert_scanned_media(&[ScannedMedia {
+            source_path: PathBuf::from("F:/library/Cached.wav"),
+            title: "Cached".into(),
+            artist: None,
+            album: None,
+            duration: Some(Duration::from_secs(120)),
+            thumbnail: None,
+            file_size_bytes: None,
+            mtime_ms: None,
+        }])
+        .expect("seed library");
+    library
+        .record_progress(&PlaybackProgress {
+            source_path: PathBuf::from("F:/library/Cached.wav"),
+            title: "Cached".into(),
+            position: Duration::from_secs(30),
+            duration: Some(Duration::from_secs(120)),
+        })
+        .expect("seed progress");
+    let mut state = AppState::with_engine_and_library(Box::new(MockEngine::new()), library);
+    let first = state.playback_snapshot();
+    assert_eq!(first.library.len(), 1);
+    assert_eq!(first.history.len(), 1);
+    let second = state.playback_snapshot();
+    assert!(Arc::ptr_eq(&first.library, &second.library));
+    assert!(Arc::ptr_eq(&first.history, &second.history));
+
+    state
+        .execute_playback(PlaybackCommand::ToggleFavorite(first.library[0].id))
+        .expect("favorite");
+    let third = state.playback_snapshot();
+    assert!(third.library[0].is_favorite);
+    assert!(!Arc::ptr_eq(&first.library, &third.library));
+    assert!(Arc::ptr_eq(&first.history, &third.history));
+}

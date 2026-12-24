@@ -48,6 +48,9 @@ pub struct AppState {
     library_cache: Vec<LibraryMedia>,
     /// Cached history rows for UI snapshots.
     history_cache: Vec<PlaybackHistoryEntry>,
+    /// Precomputed immutable view rows reused by every snapshot until data changes.
+    library_view_cache: Arc<[LibraryEntryView]>,
+    history_view_cache: Arc<[HistoryEntryView]>,
     /// Saved resume positions keyed by normalized source path / raw URL key.
     resume_positions: HashMap<PathBuf, Duration>,
     /// Library row ids currently marked as favorites.
@@ -123,6 +126,8 @@ impl AppState {
             library: None,
             library_cache: Vec::new(),
             history_cache: Vec::new(),
+            library_view_cache: Arc::from([]),
+            history_view_cache: Arc::from([]),
             resume_positions: HashMap::new(),
             favorite_ids: HashSet::new(),
             library_message: None,
@@ -194,6 +199,8 @@ impl AppState {
         self.library_cache = snapshot.library;
         self.history_cache = snapshot.history;
         self.favorite_ids = snapshot.favorite_ids;
+        self.refresh_library_view_cache();
+        self.refresh_history_view_cache();
         // Resume positions are maintained optimistically by persist_current_progress;
         // only seed the initial map so an older queued snapshot cannot roll them back.
         if self.resume_positions.is_empty() {
@@ -458,8 +465,8 @@ impl AppState {
             queue: self.queue_views(),
             has_previous: self.queue.has_previous(),
             has_next: self.queue.has_next(),
-            library: self.library_views(),
-            history: self.history_views(),
+            library: self.library_view_cache.clone(),
+            history: self.history_view_cache.clone(),
             is_scanning: self.scan_receiver.is_some(),
             library_message: self.library_message.clone(),
             is_refreshing: self.cache_reload_rx.is_some()
