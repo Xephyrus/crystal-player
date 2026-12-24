@@ -117,7 +117,7 @@ crystal-player-app
 - 倍速：预设循环（0.5–2.0x），命令 `SetSpeed` / `CycleSpeed*`，快捷键 `[` / `]`
 - 封面：`infrastructure::resolve_cover_path`（sidecar + lofty 嵌入图缓存）；demo 含 `cover.png`
 - 快捷键：Space / ← → / ↑ ↓ / M / S / N / P / F / [ ]
-- 已知限制（部分已由 Phase 5.1 收口）：`engine.load` 仍在 UI 线程同步等待；加载 15s 超时后不会取消 mpv 中仍在进行的加载；字母快捷键暂无输入框上下文隔离；按钮 Tooltip 与完整 Active/Focus 视觉未补齐。进度/音量轨拖动与本地封面后台解析已在 5.1 完成。
+- 已知限制（部分已由 Phase 5.1 收口）：`engine.load` 仍在 UI 线程同步等待（本地 ~15s / URL ~8s + `network-timeout`，超时会 `stop`）；字母快捷键暂无输入框上下文隔离；控制栏 Tooltip/Active 已补，Focus 环仍未齐。进度/音量轨拖动与本地封面后台解析已在 5.1 完成。
 - 待办：视频嵌入（ADR-002 spike 尚未开始）；完整 FFmpeg 探测 / 视频帧封面留待后续阶段
 
 ### Phase 3 复检与加固（已完成）
@@ -158,12 +158,12 @@ crystal-player-app
 
 ### Phase 5.1 — 音频播放闭环（已完成）
 
-- `OpenPaths` / Library·Playlist「Open Files」：多选本地文件，先由引擎加载第一首，成功后才入队并播放（不再按扩展名预过滤）；后台 probe + upsert 入库
+- `OpenPaths` / Library·Playlist「Open Files」：先按音频扩展名过滤 txt/pdf；再对候选逐个 `load`，跳过失败直到首个成功入队；其余音频扩展名同伴直接入队；后台仅对接受路径 probe + upsert
 - 会话队列：`0003_session_queue.sql` + `save_session_queue` / `load_session_queue`；重启恢复队列与索引（跳过缺失本地文件），不自动播放
 - 进度/音量轨拖动 scrub（seek 约 80ms 节流；移出窗口松开结束拖动）
-- Playing 期间约每 5 秒入队自动保存进度；暂停/停止/切歌的进度保存为异步入队；只有 `Drop` 的最终 flush 走快速 `crystal-library-io` barrier（同队列 FIFO 保证旧 autosave 不会覆盖新值）
-- 双车道：快速 `crystal-library-io` 处理进度/会话/列表缓存/会话恢复/收藏写入；慢速 `crystal-library-upsert` 独立做 Open Files probe + 封面 + upsert，不再阻塞暂停/停止/切歌/`Drop`；dirty 标志驱动合并的异步缓存刷新（History 同会话更新，pump 增加 `is_refreshing` 条件）
-- 点播/历史行/收藏切换使用内存缓存，收藏切换异步落库；续播位置从内存 `resume_positions` 读取（启动缓存一次性加载、保存时乐观更新）；同步等待只剩启动缓存/会话加载与 `Drop`
+- Playing 期间约每 5 秒入队自动保存进度；暂停/停止/切歌短等（约 500ms）落库以降低强杀丢点；只有 `Drop` 的最终 flush 走快速 `crystal-library-io` 全超时 barrier（同队列 FIFO 保证旧 autosave 不会覆盖新值）
+- 双车道：快速 `crystal-library-io` 与慢速 `crystal-library-upsert` 使用两个 WAL 连接，upsert 不占用进度写入的 mutex；dirty 标志驱动合并的异步缓存刷新（History 同会话更新，pump 增加 `is_refreshing` 条件）
+- 点播/历史行/收藏切换使用内存缓存，收藏切换异步落库（dirty 在写后置位）；续播位置从内存 `resume_positions` 读取；同步等待只剩启动缓存/会话加载与 `Drop`
 - 本地封面：按路径缓存（含无封面负缓存，应用会话内），重复加载同一路径不会丢封面；scrub 与自动下一曲分别处理封面调度
 - `OpenUrl`：Library Paste URL / Play Stream，仅 http(s)（scheme 统一小写、host 必填、拒绝控制字符、空格 `%20`）；主机标题 + Player / History 轻量 Stream 标识；URL 区是静态粘贴预览；未知时长流不自动续播
 - 已知限制：无字幕/多音轨/均衡器；URL 非完整 HLS 控制台；`load` 含网络源仍可能阻塞 UI；URL 框仅支持粘贴预览、无键盘输入；未知时长流不自动续播；视频面仍见 ADR-002
@@ -172,16 +172,17 @@ crystal-player-app
 
 - 库 IO 拆分为快速 `crystal-library-io` 与慢速 `crystal-library-upsert` 双车道；进度/会话/缓存/续播/收藏写入不再排在 Open Files probe/封面解析之后
 - History 缓存随进度写入 dirty 异步刷新（同会话更新）；`is_refreshing` 与 pending upsert 计数让 UI 泵持续到缓存对齐
-- `OpenPaths` 先加载第一首成功再修改队列；加载失败不污染队列；不再用扩展名白名单决定可播放性，由引擎判定
-- 点播/历史行/收藏切换改走内存缓存，收藏异步落库；不再在 UI 线程直接点查 SQLite
-- 续播位置改为内存缓存 `resume_positions`；暂停/停止/切歌进度保存异步化，移除每次切歌的 `resume_position_and_wait` RPC
+- `OpenPaths` 先扩展名过滤再逐个试加载直到首个可播再入队；全部失败不污染队列
+- 点播/历史行/收藏切换改走内存缓存，收藏异步落库；写未完成或 dirty 未消费时缓存刷新不覆盖乐观星标
+- 续播位置改为内存缓存 `resume_positions`；暂停/停止/切歌用 ~500ms brief barrier，移除每次切歌的 `resume_position_and_wait` RPC
 - 拖动 seek 用按键按住时最后记录的位置收尾并清理状态，避免窗口外松开后的悬停/下一次拖动误触
 - 封面按路径缓存解析结果（含负缓存，应用会话内）；重复加载同一路径会复用封面而不是丢封面
 - 异步缓存刷新只接受最新请求，旧快照不会覆盖新状态
 - URL scheme 大小写不敏感并规范为小写；校验 host/控制字符；未知时长 stream 不续播
 - 可维护性：抽出 `state/rules.rs` 纯规则模块、`LibraryViewHandlers` 结构、去掉 URL focus 死状态；迁移由 `build.rs` 生成嵌入表
-- 结构整理：`AppState` 的库/会话/打开操作拆入 `state/app_state/library.rs`，单元测试拆入 `state/app_state/tests.rs`（生产文件约 580 行）；`AppShell` 渲染实现拆入 `shell/app_shell/render.rs`（`app_shell.rs` 约 330 行）；`OpenUrl` 加载失败时写入明确的失败消息且不污染队列；快速车道 UI 等待增加 10 秒超时保护与 warning 日志，worker 卡死时不会无限冻结
+- 结构整理：`AppState` 的库/会话/打开操作拆入 `state/app_state/library.rs`，单元测试拆入 `state/app_state/tests.rs`；`AppShell` 渲染实现拆入 `shell/app_shell/render.rs`；`OpenUrl` 加载失败时写入明确的失败消息且不污染队列；快速车道 UI 等待 10 秒超时升为 error 日志，缓存读超时写 `library_message`
 - 快照性能：`PlaybackSnapshot.library` / `history` 改为 `Arc<[...]>` 共享的预计算视图，只在缓存或收藏变化时重建，避免 4Hz UI 泵为整库反复分配标题/副标题字符串
+- 中低风险收口：URL/`load` 本地 15s、网络 8s + `network-timeout`；控制栏 Tooltip/Active；引擎失败的领先音频文件也会被 OpenPaths 跳过
 
 ### Phase 5 — 高级功能（规划）
 

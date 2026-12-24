@@ -7,6 +7,7 @@ use crystal_player_domain::{
 };
 use crystal_player_engine::{EngineError, MediaEngine, create_default_engine};
 use crystal_player_infrastructure::absolute_library_path;
+use crystal_player_infrastructure::has_audio_extension;
 use crystal_player_infrastructure::is_filesystem_root;
 use crystal_player_infrastructure::normalize_library_path;
 use crystal_player_infrastructure::platform::default_music_dir;
@@ -101,9 +102,16 @@ impl AppState {
         if let Some(notice) = created.startup_notice {
             state.status_message = Some(notice);
         }
-        match SqliteMediaLibrary::open_default() {
-            Ok(library) => state.attach_library(Arc::new(library)),
-            Err(error) => {
+        // Two file connections (WAL) so the slow upsert lane does not hold the
+        // same mutex as progress / session / favorite writes on the fast lane.
+        match (
+            SqliteMediaLibrary::open_default(),
+            SqliteMediaLibrary::open_default(),
+        ) {
+            (Ok(library), Ok(upsert_library)) => {
+                state.attach_library_lanes(Arc::new(library), Arc::new(upsert_library));
+            }
+            (Err(error), _) | (_, Err(error)) => {
                 warn!(%error, "media library unavailable at startup");
                 if state.status_message.is_none() {
                     state.status_message = Some(format!("media library unavailable: {error}"));
@@ -150,7 +158,19 @@ impl AppState {
     }
 
     fn attach_library(&mut self, library: Arc<dyn MediaLibrary>) {
-        self.library_io = Some(LibraryIoQueue::start(library.clone()));
+        // Tests share one in-memory handle across both lanes.
+        self.attach_library_lanes(Arc::clone(&library), library);
+    }
+
+    fn attach_library_lanes(
+        &mut self,
+        library: Arc<dyn MediaLibrary>,
+        upsert_library: Arc<dyn MediaLibrary>,
+    ) {
+        self.library_io = Some(LibraryIoQueue::start_lanes(
+            Arc::clone(&library),
+            upsert_library,
+        ));
         self.library = Some(library);
         self.reload_library_cache();
         self.restore_session_queue();
@@ -195,10 +215,29 @@ impl AppState {
         self.cache_reload_rx = Some(rx);
     }
 
+    #[cfg(test)]
+    pub(crate) fn apply_library_cache_snapshot_for_test(&mut self, snapshot: LibraryCacheSnapshot) {
+        self.apply_library_cache_snapshot(snapshot);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn favorite_ids_for_test(&self) -> &HashSet<i64> {
+        &self.favorite_ids
+    }
+
     fn apply_library_cache_snapshot(&mut self, snapshot: LibraryCacheSnapshot) {
         self.library_cache = snapshot.library;
         self.history_cache = snapshot.history;
-        self.favorite_ids = snapshot.favorite_ids;
+        // Keep optimistic favorite toggles while a favorite write is in flight,
+        // or while another dirty refresh is already queued (a LoadCaches reply
+        // started before that write must not flash the old stars).
+        let skip_favorite_ids = self
+            .library_io
+            .as_ref()
+            .is_some_and(|io| io.has_pending_favorite_writes() || io.has_pending_refresh());
+        if !skip_favorite_ids {
+            self.favorite_ids = snapshot.favorite_ids;
+        }
         self.refresh_library_view_cache();
         self.refresh_history_view_cache();
         // Resume positions are maintained optimistically by persist_current_progress;
@@ -319,16 +358,16 @@ impl AppState {
             PlaybackCommand::Play => self.engine.play()?,
             PlaybackCommand::Pause => {
                 self.engine.pause()?;
-                self.persist_current_progress();
+                self.persist_current_progress_brief();
             }
             PlaybackCommand::Stop => {
-                self.persist_current_progress();
+                self.persist_current_progress_brief();
                 self.engine.stop()?;
             }
             PlaybackCommand::TogglePlayPause => {
                 if self.engine.get_state().is_playing() {
                     self.engine.pause()?;
-                    self.persist_current_progress();
+                    self.persist_current_progress_brief();
                 } else if self.engine.current_media().is_some() {
                     self.engine.play()?;
                 } else if let Some(item) = self.queue.current().cloned() {
@@ -373,19 +412,40 @@ impl AppState {
                 self.engine.set_speed(next)?;
             }
             PlaybackCommand::LoadDemo => {
-                let path = resolve_demo_media_path().ok_or_else(|| {
+                let path = absolute_library_path(&resolve_demo_media_path().ok_or_else(|| {
                     EngineError::LoadFailed(
                         "demo media not found (expected resources/demo/sample.wav under the workspace)"
                             .into(),
                     )
-                })?;
+                })?);
                 // Cover art is resolved off the UI thread by the shell after load.
-                let item = MediaItem::from_file_path(path);
-                // Load first so a failed load does not leave the queue pointing
-                // at an item that is not playing.
-                self.load_media(&item)?;
-                self.queue.push(item, true);
-                self.auto_advanced_from = None;
+                let item = MediaItem::from_file_path(path.clone());
+                // Prefer an existing queue row for the same demo path so repeated
+                // Load Demo clicks do not flood the session queue.
+                if let Some(index) = self.queue.items().iter().position(|queued| {
+                    matches!(
+                        &queued.source,
+                        MediaSource::File(existing)
+                            if absolute_library_path(existing) == path
+                    )
+                }) {
+                    let previous = self.queue.current_index();
+                    self.auto_advanced_from = None;
+                    self.load_media(&item)?;
+                    if let Err(error) = self.queue.select(index) {
+                        if let Some(prev) = previous {
+                            let _ = self.queue.select(prev);
+                        }
+                        return Err(error.into());
+                    }
+                    self.engine.play()?;
+                } else {
+                    // Load first so a failed load does not leave the queue pointing
+                    // at an item that is not playing.
+                    self.load_media(&item)?;
+                    self.queue.push(item, true);
+                    self.auto_advanced_from = None;
+                }
                 self.persist_session_queue_async();
                 self.navigate_to(NavigationSection::Player);
             }
@@ -478,9 +538,9 @@ impl AppState {
     }
 
     fn load_media(&mut self, item: &MediaItem) -> Result<(), PlaybackCommandError> {
-        // Enqueue prior item progress before replacing the engine media. The
-        // fast worker is FIFO, so later progress/session writes stay ordered.
-        self.persist_current_progress();
+        // Brief wait so next/prev / OpenPaths are less likely to lose the prior
+        // track's position on a process kill (same policy as pause/stop).
+        self.persist_current_progress_brief();
         self.engine.load(&item.source)?;
         self.playing_item = Some(item.clone());
         // Autosave cooldown / position are per-source; reset so the new track

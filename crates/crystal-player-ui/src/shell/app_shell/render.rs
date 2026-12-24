@@ -29,16 +29,16 @@ impl Render for AppShell {
         let progress_bounds_cb = {
             let weak = weak.clone();
             move |bounds: Bounds<Pixels>, _window: &mut Window, cx: &mut gpui::App| {
-                let _ = weak.update(cx, |this, _cx| {
-                    this.progress_bounds = Some(bounds);
+                let _ = weak.update(cx, |this, cx| {
+                    this.apply_progress_bounds(bounds, cx);
                 });
             }
         };
         let volume_bounds_cb = {
             let weak = weak.clone();
             move |bounds: Bounds<Pixels>, _window: &mut Window, cx: &mut gpui::App| {
-                let _ = weak.update(cx, |this, _cx| {
-                    this.volume_bounds = Some(bounds);
+                let _ = weak.update(cx, |this, cx| {
+                    this.apply_volume_bounds(bounds, cx);
                 });
             }
         };

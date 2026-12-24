@@ -1,5 +1,6 @@
 //! Bottom playback control bar (Phase 3.1).
 
+use crate::components::common::TextTooltip;
 use crate::theme::{
     FONT_BODY, FONT_CAPTION, PLAYBACK_BAR_HEIGHT, RADIUS_MD, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3,
     SPACE_4, Theme, font_size, radius, size_px, space,
@@ -206,6 +207,7 @@ where
                         .child(control_button(
                             "ctrl-load-demo",
                             "Load Demo",
+                            "Load bundled demo track",
                             theme.bg_tertiary(),
                             true,
                             handlers.on_load_demo,
@@ -213,6 +215,7 @@ where
                         .child(control_button(
                             "ctrl-prev",
                             "Prev",
+                            "Previous track (P)",
                             theme.bg_tertiary(),
                             snapshot.has_previous,
                             handlers.on_previous,
@@ -220,6 +223,7 @@ where
                         .child(control_button(
                             "ctrl-seek-back",
                             "-10s",
+                            "Seek back 10 seconds (←)",
                             theme.bg_tertiary(),
                             true,
                             handlers.on_seek_back,
@@ -227,6 +231,7 @@ where
                         .child(control_button(
                             "ctrl-stop",
                             "Stop",
+                            "Stop playback (S)",
                             theme.bg_tertiary(),
                             true,
                             handlers.on_stop,
@@ -234,6 +239,7 @@ where
                         .child(control_button(
                             "ctrl-play",
                             play_label,
+                            "Play / Pause (Space)",
                             theme.accent(),
                             true,
                             handlers.on_toggle,
@@ -241,6 +247,7 @@ where
                         .child(control_button(
                             "ctrl-seek-forward",
                             "+10s",
+                            "Seek forward 10 seconds (→)",
                             theme.bg_tertiary(),
                             true,
                             handlers.on_seek_forward,
@@ -248,6 +255,7 @@ where
                         .child(control_button(
                             "ctrl-next",
                             "Next",
+                            "Next track (N)",
                             theme.bg_tertiary(),
                             snapshot.has_next,
                             handlers.on_next,
@@ -255,6 +263,7 @@ where
                         .child(control_button(
                             "ctrl-speed",
                             speed_label,
+                            "Cycle playback speed ([ / ])",
                             theme.bg_tertiary(),
                             true,
                             handlers.on_cycle_speed,
@@ -269,6 +278,7 @@ where
                         .child(control_button(
                             "ctrl-mute",
                             mute_label,
+                            "Mute / Unmute (M)",
                             theme.bg_tertiary(),
                             true,
                             handlers.on_toggle_mute,
@@ -276,6 +286,7 @@ where
                         .child(control_button(
                             "ctrl-volume-down",
                             "−",
+                            "Volume down (↓)",
                             theme.bg_tertiary(),
                             true,
                             handlers.on_volume_down,
@@ -289,6 +300,7 @@ where
                         .child(control_button(
                             "ctrl-volume-up",
                             "+",
+                            "Volume up (↑)",
                             theme.bg_tertiary(),
                             true,
                             handlers.on_volume_up,
@@ -388,12 +400,14 @@ fn volume_track(
 fn control_button(
     id: &'static str,
     label: impl Into<SharedString>,
+    tooltip: impl Into<SharedString>,
     background: Rgba,
     enabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let theme = Theme;
     let label = label.into();
+    let tooltip = tooltip.into();
 
     div()
         // Callers pass a stable, unique id so changing the label (Play/Pause,
@@ -406,8 +420,10 @@ fn control_button(
         .text_size(font_size(FONT_BODY))
         .text_color(theme.text_primary())
         .opacity(if enabled { 1.0 } else { 0.4 })
+        .tooltip(move |_, cx| TextTooltip::view(tooltip.clone(), cx))
         .when(enabled, |this| {
             this.hover(|style| style.opacity(0.9))
+                .active(|style| style.opacity(0.75))
                 .cursor_pointer()
                 .on_click(on_click)
         })

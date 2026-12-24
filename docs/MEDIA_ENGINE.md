@@ -36,7 +36,7 @@ Implemented in `crates/crystal-player-engine`:
 - Binding: `libmpv2` with **default features disabled** (no render API in Phase 2)
 - Init options: `vo=null`, `terminal=no`, `idle=yes`, `keep-open=yes` (audio-first)
 - Worker thread owns `Mpv`; UI `MpvEngine` handle implements `MediaEngine` via command RPC + cached snapshot
-- `load` waits only for `FileLoaded` (15 s timeout) before returning; failed loads restore the prior snapshot. A timeout does not cancel the in-flight mpv load yet (known limitation).
+- `load` waits only for `FileLoaded` before returning (local files ~15 s, http(s) ~8 s with matching `network-timeout`); failed loads restore the prior snapshot. On timeout the worker issues `stop` and drains events so a hung load does not keep running after `LoadFailed` returns.
 - `stop` is soft (pause + seek 0) so the file stays loaded (aligned with Mock)
 - Play after `Ended` seeks to start then unpauses
 - Natural EOF is detected through the observed `eof-reached` property: with `keep-open=yes` mpv pauses at the end and does not send `EndFile(eof)`

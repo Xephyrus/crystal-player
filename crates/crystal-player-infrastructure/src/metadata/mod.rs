@@ -73,6 +73,26 @@ fn find_sidecar_cover(media_path: &Path) -> Option<PathBuf> {
     None
 }
 
+/// Prefers front cover, then other common cover-like types, then first image.
+fn pick_preferred_picture(pictures: &[lofty::picture::Picture]) -> Option<lofty::picture::Picture> {
+    const PREFERRED: &[PictureType] = &[
+        PictureType::CoverFront,
+        PictureType::Other,
+        PictureType::Illustration,
+        PictureType::Media,
+        PictureType::CoverBack,
+    ];
+    for preferred in PREFERRED {
+        if let Some(picture) = pictures
+            .iter()
+            .find(|picture| picture.pic_type() == *preferred)
+        {
+            return Some(picture.clone());
+        }
+    }
+    pictures.first().cloned()
+}
+
 fn extract_embedded_cover(media_path: &Path) -> Option<PathBuf> {
     let tagged = Probe::open(media_path).ok()?.read().ok()?;
 
@@ -83,11 +103,7 @@ fn extract_embedded_cover(media_path: &Path) -> Option<PathBuf> {
         .flat_map(|tag| tag.pictures().iter())
         .cloned()
         .collect();
-    let picture = pictures
-        .iter()
-        .find(|picture| picture.pic_type() == PictureType::CoverFront)
-        .cloned()
-        .or_else(|| pictures.first().cloned())?;
+    let picture = pick_preferred_picture(&pictures)?;
 
     let data = picture.data();
     if data.is_empty() {

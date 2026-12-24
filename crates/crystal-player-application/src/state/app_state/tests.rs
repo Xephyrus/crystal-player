@@ -1,7 +1,10 @@
 use super::*;
+use crate::state::library_io::LibraryCacheSnapshot;
 use crystal_player_domain::{PlaybackState, ScannedMedia};
 use crystal_player_engine::{EngineError, MediaEngine, MockEngine};
+use crystal_player_infrastructure::absolute_library_path;
 use crystal_player_infrastructure::repositories::SqliteMediaLibrary;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::thread;
 use std::time::Duration;
@@ -9,6 +12,28 @@ use std::time::Instant;
 
 fn test_state() -> AppState {
     AppState::with_engine(Box::new(MockEngine::new()))
+}
+
+/// Opens the workspace demo plus a temp copy so tests get a two-item queue.
+fn open_two_demo_tracks(state: &mut AppState) -> PathBuf {
+    let demo = resolve_demo_media_path().expect("demo path");
+    // Unique per call so parallel tests do not delete each other's copies.
+    let dir = std::env::temp_dir().join(format!(
+        "crystal-player-two-tracks-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("temp dir");
+    let second = dir.join("second.wav");
+    fs::copy(&demo, &second).expect("copy demo");
+    state
+        .execute_playback(PlaybackCommand::OpenPaths(vec![demo, second]))
+        .expect("open two tracks");
+    dir
 }
 
 /// Test double whose `load` always fails; other methods delegate to Mock.
@@ -187,6 +212,39 @@ fn should_seek_and_adjust_volume() {
 
 #[test]
 fn should_navigate_queue_next_and_previous() {
+    let demo = resolve_demo_media_path().expect("demo path");
+    let dir = std::env::temp_dir().join("crystal-player-queue-nav");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("temp dir");
+    let second = dir.join("second.wav");
+    fs::copy(&demo, &second).expect("copy demo");
+
+    let mut state = test_state();
+    state
+        .execute_playback(PlaybackCommand::OpenPaths(vec![demo, second]))
+        .expect("open two tracks");
+    assert_eq!(state.playback_snapshot().queue.len(), 2);
+    assert!(!state.playback_snapshot().has_previous);
+    assert!(state.playback_snapshot().has_next);
+
+    state
+        .execute_playback(PlaybackCommand::PlayNext)
+        .expect("next");
+    let snapshot = state.playback_snapshot();
+    assert_eq!(snapshot.queue.iter().filter(|e| e.is_current).count(), 1);
+    assert!(snapshot.queue[1].is_current);
+    assert!(snapshot.has_previous);
+
+    state
+        .execute_playback(PlaybackCommand::PlayPrevious)
+        .expect("previous");
+    assert!(state.playback_snapshot().queue[0].is_current);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn should_not_duplicate_demo_in_queue_on_reload() {
     let mut state = test_state();
     state
         .execute_playback(PlaybackCommand::LoadDemo)
@@ -194,22 +252,12 @@ fn should_navigate_queue_next_and_previous() {
     state
         .execute_playback(PlaybackCommand::LoadDemo)
         .expect("load demo again");
-    assert_eq!(state.playback_snapshot().queue.len(), 2);
-    assert!(state.playback_snapshot().has_previous);
-    assert!(!state.playback_snapshot().has_next);
-
-    state
-        .execute_playback(PlaybackCommand::PlayPrevious)
-        .expect("previous");
-    let snapshot = state.playback_snapshot();
-    assert_eq!(snapshot.queue.iter().filter(|e| e.is_current).count(), 1);
-    assert!(snapshot.queue[0].is_current);
-    assert!(snapshot.has_next);
-
-    state
-        .execute_playback(PlaybackCommand::PlayNext)
-        .expect("next");
-    assert!(state.playback_snapshot().queue[1].is_current);
+    assert_eq!(
+        state.playback_snapshot().queue.len(),
+        1,
+        "Load Demo must reuse the existing demo queue row"
+    );
+    assert_eq!(state.playback_snapshot().state, PlaybackState::Playing);
 }
 
 #[test]
@@ -246,12 +294,7 @@ fn should_clear_queue_without_stopping_engine() {
 #[test]
 fn should_auto_advance_only_after_successful_load() {
     let mut state = test_state();
-    state
-        .execute_playback(PlaybackCommand::LoadDemo)
-        .expect("load demo");
-    state
-        .execute_playback(PlaybackCommand::LoadDemo)
-        .expect("load demo again");
+    let dir = open_two_demo_tracks(&mut state);
     // PlayQueueIndex already load+plays.
     state
         .execute_playback(PlaybackCommand::PlayQueueIndex(0))
@@ -272,17 +315,13 @@ fn should_auto_advance_only_after_successful_load() {
         "auto-advance should commit the next queue index after load"
     );
     assert!(snapshot.is_playing());
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn should_not_mutate_queue_when_reading_engine_duration() {
     let mut state = test_state();
-    state
-        .execute_playback(PlaybackCommand::LoadDemo)
-        .expect("load demo");
-    state
-        .execute_playback(PlaybackCommand::LoadDemo)
-        .expect("load demo again");
+    let dir = open_two_demo_tracks(&mut state);
     state
         .execute_playback(PlaybackCommand::PlayQueueIndex(0))
         .expect("select first");
@@ -302,6 +341,7 @@ fn should_not_mutate_queue_when_reading_engine_duration() {
         Some(0),
         "engine_duration must not auto-advance the queue"
     );
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -354,12 +394,7 @@ fn should_cycle_and_set_playback_speed() {
 #[test]
 fn should_play_queue_index() {
     let mut state = test_state();
-    state
-        .execute_playback(PlaybackCommand::LoadDemo)
-        .expect("load demo");
-    state
-        .execute_playback(PlaybackCommand::LoadDemo)
-        .expect("load demo again");
+    let dir = open_two_demo_tracks(&mut state);
 
     state
         .execute_playback(PlaybackCommand::PlayQueueIndex(0))
@@ -369,6 +404,7 @@ fn should_play_queue_index() {
     assert!(snapshot.queue[0].is_current);
     assert_eq!(snapshot.state, PlaybackState::Playing);
     assert_eq!(state.current_section(), NavigationSection::Player);
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -814,6 +850,268 @@ fn should_not_enqueue_open_paths_when_first_load_fails() {
     assert!(state.playback_snapshot().queue.is_empty());
 }
 
+/// Rejects `.txt` loads; otherwise delegates to [`MockEngine`].
+struct RejectTxtEngine {
+    inner: MockEngine,
+}
+
+impl RejectTxtEngine {
+    fn new() -> Self {
+        Self {
+            inner: MockEngine::new(),
+        }
+    }
+}
+
+impl MediaEngine for RejectTxtEngine {
+    fn load(&mut self, source: &MediaSource) -> Result<(), EngineError> {
+        if let MediaSource::File(path) = source {
+            let is_txt = path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("txt"));
+            if is_txt {
+                return Err(EngineError::LoadFailed(
+                    "text files are not playable".into(),
+                ));
+            }
+        }
+        self.inner.load(source)
+    }
+
+    fn play(&mut self) -> Result<(), EngineError> {
+        self.inner.play()
+    }
+
+    fn pause(&mut self) -> Result<(), EngineError> {
+        self.inner.pause()
+    }
+
+    fn stop(&mut self) -> Result<(), EngineError> {
+        self.inner.stop()
+    }
+
+    fn seek(&mut self, position: Duration) -> Result<(), EngineError> {
+        self.inner.seek(position)
+    }
+
+    fn set_volume(&mut self, volume: f32) -> Result<(), EngineError> {
+        self.inner.set_volume(volume)
+    }
+
+    fn set_speed(&mut self, speed: f64) -> Result<(), EngineError> {
+        self.inner.set_speed(speed)
+    }
+
+    fn set_muted(&mut self, muted: bool) -> Result<(), EngineError> {
+        self.inner.set_muted(muted)
+    }
+
+    fn get_position(&self) -> Duration {
+        self.inner.get_position()
+    }
+
+    fn get_duration(&self) -> Option<Duration> {
+        self.inner.get_duration()
+    }
+
+    fn get_state(&self) -> PlaybackState {
+        self.inner.get_state()
+    }
+
+    fn get_volume(&self) -> f32 {
+        self.inner.get_volume()
+    }
+
+    fn get_speed(&self) -> f64 {
+        self.inner.get_speed()
+    }
+
+    fn is_muted(&self) -> bool {
+        self.inner.is_muted()
+    }
+
+    fn current_media(&self) -> Option<MediaItem> {
+        self.inner.current_media()
+    }
+
+    fn poll(&mut self) {
+        self.inner.poll();
+    }
+
+    fn take_runtime_error(&mut self) -> Option<String> {
+        self.inner.take_runtime_error()
+    }
+}
+
+#[test]
+fn should_skip_leading_unplayable_file_and_open_next() {
+    let demo = resolve_demo_media_path().expect("demo path");
+    let dir = std::env::temp_dir().join("crystal-player-open-paths-skip");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("temp dir");
+    let reject = dir.join("notes.txt");
+    fs::write(&reject, b"not audio").expect("write txt");
+
+    let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
+    let mut state =
+        AppState::with_engine_and_library(Box::new(RejectTxtEngine::new()), library.clone());
+    state
+        .execute_playback(PlaybackCommand::OpenPaths(vec![
+            reject.clone(),
+            demo.clone(),
+        ]))
+        .expect("should open demo after skipping txt");
+    let snapshot = state.playback_snapshot();
+    assert_eq!(snapshot.queue.len(), 1);
+    assert_eq!(snapshot.state, PlaybackState::Playing);
+    assert!(snapshot.queue[0].is_current);
+    let message = snapshot.library_message.expect("skip notice");
+    assert!(message.contains("skipped"), "{message}");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Rejects one specific path; otherwise delegates to [`MockEngine`].
+struct RejectPathEngine {
+    reject: PathBuf,
+    inner: MockEngine,
+}
+
+impl RejectPathEngine {
+    fn new(reject: PathBuf) -> Self {
+        Self {
+            reject,
+            inner: MockEngine::new(),
+        }
+    }
+}
+
+impl MediaEngine for RejectPathEngine {
+    fn load(&mut self, source: &MediaSource) -> Result<(), EngineError> {
+        if let MediaSource::File(path) = source {
+            if path == &self.reject {
+                return Err(EngineError::LoadFailed("injected load failure".into()));
+            }
+        }
+        self.inner.load(source)
+    }
+
+    fn play(&mut self) -> Result<(), EngineError> {
+        self.inner.play()
+    }
+
+    fn pause(&mut self) -> Result<(), EngineError> {
+        self.inner.pause()
+    }
+
+    fn stop(&mut self) -> Result<(), EngineError> {
+        self.inner.stop()
+    }
+
+    fn seek(&mut self, position: Duration) -> Result<(), EngineError> {
+        self.inner.seek(position)
+    }
+
+    fn set_volume(&mut self, volume: f32) -> Result<(), EngineError> {
+        self.inner.set_volume(volume)
+    }
+
+    fn set_speed(&mut self, speed: f64) -> Result<(), EngineError> {
+        self.inner.set_speed(speed)
+    }
+
+    fn set_muted(&mut self, muted: bool) -> Result<(), EngineError> {
+        self.inner.set_muted(muted)
+    }
+
+    fn get_position(&self) -> Duration {
+        self.inner.get_position()
+    }
+
+    fn get_duration(&self) -> Option<Duration> {
+        self.inner.get_duration()
+    }
+
+    fn get_state(&self) -> PlaybackState {
+        self.inner.get_state()
+    }
+
+    fn get_volume(&self) -> f32 {
+        self.inner.get_volume()
+    }
+
+    fn get_speed(&self) -> f64 {
+        self.inner.get_speed()
+    }
+
+    fn is_muted(&self) -> bool {
+        self.inner.is_muted()
+    }
+
+    fn current_media(&self) -> Option<MediaItem> {
+        self.inner.current_media()
+    }
+
+    fn poll(&mut self) {
+        self.inner.poll();
+    }
+
+    fn take_runtime_error(&mut self) -> Option<String> {
+        self.inner.take_runtime_error()
+    }
+}
+
+#[test]
+fn should_skip_leading_audio_file_when_engine_load_fails() {
+    let demo = resolve_demo_media_path().expect("demo path");
+    let dir = std::env::temp_dir().join("crystal-player-open-paths-engine-skip");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("temp dir");
+    let bad = dir.join("corrupt.wav");
+    fs::copy(&demo, &bad).expect("copy wav with audio extension");
+
+    let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
+    let mut state = AppState::with_engine_and_library(
+        Box::new(RejectPathEngine::new(absolute_library_path(&bad))),
+        library,
+    );
+    state
+        .execute_playback(PlaybackCommand::OpenPaths(vec![bad, demo.clone()]))
+        .expect("should open demo after engine rejected leading wav");
+    let snapshot = state.playback_snapshot();
+    assert_eq!(snapshot.queue.len(), 1);
+    assert_eq!(snapshot.state, PlaybackState::Playing);
+    let message = snapshot.library_message.expect("skip notice");
+    assert!(message.contains("skipped"), "{message}");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn should_skip_non_audio_companions_after_playable_head() {
+    let demo = resolve_demo_media_path().expect("demo path");
+    let dir = std::env::temp_dir().join("crystal-player-open-paths-companion");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("temp dir");
+    let companion = dir.join("readme.txt");
+    fs::write(&companion, b"notes").expect("write txt");
+
+    let mut state = AppState::with_engine(Box::new(MockEngine::new()));
+    state
+        .execute_playback(PlaybackCommand::OpenPaths(vec![demo, companion]))
+        .expect("open demo");
+    let snapshot = state.playback_snapshot();
+    assert_eq!(
+        snapshot.queue.len(),
+        1,
+        "txt companion must not enter queue"
+    );
+    assert_eq!(snapshot.state, PlaybackState::Playing);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn should_skip_missing_local_files_when_restoring_session() {
     let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
@@ -906,6 +1204,47 @@ fn should_restore_session_queue_without_autoplay() {
     assert!(!snapshot.is_playing());
     assert_eq!(snapshot.state, PlaybackState::Idle);
     assert!(snapshot.queue[1].is_current);
+}
+
+#[test]
+fn should_keep_optimistic_favorite_while_write_is_pending() {
+    let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
+    library
+        .upsert_scanned_media(&[ScannedMedia {
+            source_path: PathBuf::from("F:/library/Optimistic.wav"),
+            title: "Optimistic".into(),
+            artist: None,
+            album: None,
+            duration: Some(Duration::from_secs(30)),
+            thumbnail: None,
+            file_size_bytes: None,
+            mtime_ms: None,
+        }])
+        .expect("seed library");
+    let mut state = AppState::with_engine_and_library(Box::new(MockEngine::new()), library.clone());
+    // Resolve id without consuming a post-toggle dirty flag.
+    let id = state.playback_snapshot().library[0].id;
+
+    state
+        .execute_playback(PlaybackCommand::ToggleFavorite(id))
+        .expect("favorite");
+
+    // Stale LoadCaches reply (empty favorites) must not clear the optimistic
+    // star while the write is pending or another dirty refresh is queued.
+    let library_rows = library.list_library().expect("library");
+    state.apply_library_cache_snapshot_for_test(LibraryCacheSnapshot {
+        library: library_rows,
+        history: Vec::new(),
+        favorite_ids: HashSet::new(),
+        resume_positions: HashMap::new(),
+        message: None,
+    });
+    assert!(
+        state.favorite_ids_for_test().contains(&id),
+        "optimistic favorite must survive a stale cache snapshot"
+    );
+    state.persist_session_queue_sync();
+    assert_eq!(library.list_favorites().expect("favorites").len(), 1);
 }
 
 #[test]

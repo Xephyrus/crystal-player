@@ -250,21 +250,70 @@ impl AppState {
             return Err(LibraryError::Unavailable("no existing files were selected".into()).into());
         }
 
-        // Load the first file before touching the queue: if the engine rejects
-        // it, the queue stays unchanged. Playability is decided by the engine,
-        // not by an extension allow-list (mpv may support more than lofty).
-        let first = MediaItem::from_file_path(files[0].clone());
+        // Open Files batch policy:
+        // 1) Drop non-audio extensions up front (txt/pdf must not clog the queue
+        //    or burn multi-second mpv load attempts).
+        // 2) Among audio-extension candidates, try load until one succeeds so a
+        //    leading corrupt/unplayable file does not abort the whole selection.
+        // 3) Remaining audio-extension siblings enqueue without pre-loading;
+        //    the engine still validates them when they become current.
         self.auto_advanced_from = None;
-        self.load_media(&first)?;
-        self.queue.push(first, true);
-        for path in &files[1..] {
-            self.queue
-                .push(MediaItem::from_file_path(path.clone()), false);
+        let mut accepted: Vec<PathBuf> = Vec::new();
+        let mut skipped = 0usize;
+        let mut last_error: Option<PlaybackCommandError> = None;
+        let mut playing = false;
+
+        for path in files {
+            if !has_audio_extension(&path) {
+                warn!(
+                    path = %path.display(),
+                    "skipping non-audio file in OpenPaths selection"
+                );
+                skipped += 1;
+                continue;
+            }
+            let item = MediaItem::from_file_path(path.clone());
+            if !playing {
+                match self.load_media(&item) {
+                    Ok(()) => {
+                        self.queue.push(item, true);
+                        accepted.push(path);
+                        playing = true;
+                    }
+                    Err(error) => {
+                        warn!(
+                            path = %path.display(),
+                            %error,
+                            "skipping unplayable file during OpenPaths"
+                        );
+                        skipped += 1;
+                        last_error = Some(error);
+                    }
+                }
+                continue;
+            }
+            self.queue.push(item, false);
+            accepted.push(path);
         }
+
+        if !playing {
+            return Err(last_error.unwrap_or_else(|| {
+                LibraryError::Unavailable("no playable files were selected".into()).into()
+            }));
+        }
+
         self.engine.play()?;
         self.persist_session_queue_async();
         if let Some(io) = self.library_io.as_ref() {
-            io.enqueue_upsert_paths(files);
+            io.enqueue_upsert_paths(accepted);
+        }
+        if skipped > 0 {
+            let detail = last_error
+                .map(|error| format!(" ({error})"))
+                .unwrap_or_default();
+            self.library_message = Some(format!(
+                "Opened selection; skipped {skipped} unplayable or non-audio file(s).{detail}"
+            ));
         }
         self.navigate_to(NavigationSection::Player);
         Ok(())
@@ -346,6 +395,19 @@ impl AppState {
         self.remember_resume_position(&progress);
         if let Some(io) = self.library_io.as_ref() {
             io.write_progress_and_wait(progress);
+        }
+    }
+
+    /// Pause / stop: enqueue progress then briefly wait so a process kill is
+    /// less likely to lose the last position, without blocking for the full
+    /// Drop timeout when the worker is wedged.
+    pub(super) fn persist_current_progress_brief(&mut self) {
+        let Some(progress) = self.current_progress_payload() else {
+            return;
+        };
+        self.remember_resume_position(&progress);
+        if let Some(io) = self.library_io.as_ref() {
+            io.write_progress_and_wait_brief(progress);
         }
     }
 

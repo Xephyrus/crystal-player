@@ -15,7 +15,12 @@ use tracing::{debug, info, warn};
 use crate::EngineError;
 pub(crate) use crate::state_machine::playback_state_from_flags;
 
-const LOAD_WAIT_TIMEOUT: Duration = Duration::from_secs(15);
+/// Local files usually open quickly; keep headroom for slow disks / large tags.
+const LOAD_WAIT_TIMEOUT_FILE: Duration = Duration::from_secs(15);
+/// http(s) loads fail faster so a hung host cannot pin the UI for a full 15s.
+const LOAD_WAIT_TIMEOUT_URL: Duration = Duration::from_secs(8);
+/// Matches [`LOAD_WAIT_TIMEOUT_URL`] so libmpv aborts network I/O before our wait.
+const NETWORK_TIMEOUT_SECS: i64 = 8;
 
 /// Maps libmpv errors into engine errors.
 pub(crate) fn map_mpv_error(context: &str, error: libmpv2::Error) -> EngineError {
@@ -33,6 +38,8 @@ pub(crate) fn create_mpv() -> Result<Mpv, EngineError> {
         init.set_option("osc", "no")?;
         init.set_option("input-default-bindings", "no")?;
         init.set_option("input-vo-keyboard", "no")?;
+        // Bound network open attempts so Open URL cannot hang until the UI wait.
+        init.set_option("network-timeout", NETWORK_TIMEOUT_SECS)?;
         Ok(())
     })
     .map_err(|error| EngineError::Initialization(error.to_string()))
@@ -58,11 +65,16 @@ pub(crate) fn load(mpv: &Mpv, source: &MediaSource) -> Result<MediaItem, EngineE
     // Drop stale events from a previous file before starting a new load.
     drain_events_quiet(mpv);
 
-    debug!(target = %path_or_url, "mpv loadfile");
+    let load_timeout = match source {
+        MediaSource::Url(_) => LOAD_WAIT_TIMEOUT_URL,
+        MediaSource::File(_) => LOAD_WAIT_TIMEOUT_FILE,
+    };
+
+    debug!(target = %path_or_url, ?load_timeout, "mpv loadfile");
     mpv.command("loadfile", &[&path_or_url, "replace"])
         .map_err(|error| EngineError::LoadFailed(format!("loadfile failed: {error}")))?;
 
-    wait_until_file_ready(mpv)?;
+    wait_until_file_ready(mpv, load_timeout)?;
 
     // Pause after load so behavior matches MockEngine (load does not auto-play).
     set_paused(mpv, true)?;
@@ -97,11 +109,14 @@ fn ensure_local_file(path: &Path) -> Result<(), EngineError> {
 }
 
 /// Blocks until libmpv reports the replacement file is ready, or fails/times out.
-fn wait_until_file_ready(mpv: &Mpv) -> Result<(), EngineError> {
-    let deadline = Instant::now() + LOAD_WAIT_TIMEOUT;
+fn wait_until_file_ready(mpv: &Mpv, timeout: Duration) -> Result<(), EngineError> {
+    let deadline = Instant::now() + timeout;
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
+            // Abort the in-flight load so a hung URL/file does not keep running
+            // after we already returned LoadFailed to the UI thread.
+            abort_in_flight_load(mpv);
             return Err(EngineError::LoadFailed(
                 "timed out waiting for media to load".into(),
             ));
@@ -129,6 +144,13 @@ fn wait_until_file_ready(mpv: &Mpv) -> Result<(), EngineError> {
             }
         }
     }
+}
+
+fn abort_in_flight_load(mpv: &Mpv) {
+    if let Err(error) = mpv.command("stop", &[]) {
+        warn!(%error, "failed to stop mpv after load timeout");
+    }
+    drain_events_quiet(mpv);
 }
 
 fn drain_events_quiet(mpv: &Mpv) {

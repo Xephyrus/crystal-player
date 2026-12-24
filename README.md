@@ -109,11 +109,11 @@ cargo test -p crystal-player-application --features crystal-player-engine/mpv --
 
 ## 音频闭环（Phase 5.1）
 
-- **Open Files**：多选本地文件；先由引擎加载第一首，成功后才入队并播放，不再用扩展名当作可播放性依据（mpv 决定最终结果）；后台 probe + upsert 入库（入库仍只收 lofty 能探测的音频容器）；会话队列异步持久化。
+- **Open Files**：多选时先按音频扩展名丢掉 txt/pdf 等；再对候选逐个 `load`，跳过引擎失败项直到首个成功再入队；其余音频扩展名同伴直接入队（播放时再由引擎校验）；后台仅对接受的路径 probe + upsert；会话队列异步持久化。
 - **会话队列**：迁移 `0003_session_queue.sql`；重启恢复队列与当前索引（跳过已缺失的本地文件），**不自动播放**。
 - **Open URL**：Library 页 Paste URL / Play Stream（仅 `http://` / `https://`，scheme 统一小写、空格编码为 `%20`、必须有主机名、拒绝控制字符）；粘贴的 URL 仅做静态预览，不提供键盘文本输入；入队播放，历史与会话以 URL 为 key；Player / History 显示轻量 Stream 标识与主机标题。未知时长的网络流不做自动续播。
 - **拖动 scrub**：进度条与音量轨支持按住拖动；进度 seek 约 80ms 节流；在窗口外松开时用“按键仍按住时最后记录的位置”收尾并清除拖动状态，不会用之后的悬停位置。
-- **双车道库 IO**：快速车道 `crystal-library-io` 串行处理进度 / 会话 / 列表缓存 / 会话恢复 / 收藏写入；慢速车道 `crystal-library-upsert` 独立负责 Open Files 的 probe + 封面 + upsert，**不再阻塞暂停/停止/切歌/`Drop` 的 barrier**。暂停/停止/切歌的进度保存为异步入队，续播位置直接从内存 `resume_positions` 缓存读取（启动时由 worker 一次性加载），只有 `Drop` 的最终 flush 与启动缓存/会话加载同步等待快速车道。进度、收藏或后台 upsert 完成后置 dirty，由 `playback_snapshot` 触发合并后的异步缓存刷新（History 页同会话也会更新）；UI pump 在 `is_playing() || is_scanning || is_refreshing` 时运行。封面按路径缓存（含无封面负缓存，应用会话内），scrub 不触发封面任务。
+- **双车道库 IO**：快速车道 `crystal-library-io` 串行处理进度 / 会话 / 列表缓存 / 会话恢复 / 收藏写入；慢速车道 `crystal-library-upsert` 独立负责 Open Files 的 probe + 封面 + upsert（生产环境双 WAL 连接）。暂停/停止/切歌进度入队后 brief 等待约 500ms；Playing 自动保存仍纯异步；只有 `Drop` 最终 flush 与启动缓存/会话加载走最长 10s barrier。续播位置读内存 `resume_positions`。收藏写未完成或仍有 dirty 时，缓存刷新不覆盖乐观星标。进度/收藏/upsert 完成后置 dirty，由 `playback_snapshot` 合并异步刷新；UI pump 在 `is_playing() || is_scanning || is_refreshing` 时运行。
 
 质量检查（与 CI 一致；测试与 clippy 默认不链接 libmpv，另对 `mpv` feature 做一次不链接的 clippy check）：
 
@@ -156,6 +156,7 @@ pwsh -File .\scripts\clean.ps1
 - Phase 4.1：增量重扫（size/mtime）、扫描根 prune、Choose Folder、路径规范化与盘符根拒绝 — **已完成**
 - Phase 5.1：Open Files / 会话队列 / 拖动 scrub / 进度自动保存 / 简易 http(s) Stream / 双车道库 IO 与 Stream 轻量 UI — **已完成**
 - Phase 5.1 复检与加固：History 同会话刷新、OpenPaths 回滚、拖动/封面/URL 修复、缓存竞态与可维护性重构 — **已完成**
+- Phase 5.1 中低风险收口：OpenPaths 跳过不可播、URL/`load` 超时收紧、切歌 brief 落库、收藏乐观态保护、控制栏 Tooltip/Active — **已完成**（完整异步 `load` 仍待做）
 - Phase 5 后续：字幕 / 多音轨、均衡器、截图、可视化；FFmpeg 探测 / 视频帧封面；URL `load` 异步化与完整 HLS 控制台 — **待做**
 - Phase 6：安装包、Release 产物与下载页 — **规划中**（见 MAIN）
 
@@ -164,9 +165,9 @@ pwsh -File .\scripts\clean.ps1
 - 视频嵌入尚未实现：当前为音频优先（`vo=null`），Player 页只有封面与占位信息，详见 [ADR-002](docs/decisions/ADR-002-VIDEO-RENDERING-STRATEGY.md)。
 - 媒体库扫描只覆盖 `lofty` 能探测的本地音频容器；FFmpeg 探测、视频帧封面尚未接入。
 - 仅改标签且 size/mtime 不变时，增量扫描不会重新探测元数据；文件夹 walk 不完整时跳过 prune（避免误删）。
-- 库列表、点播、历史行、收藏切换、续播位置都命中内存缓存；快速车道的同步边界只剩启动时的缓存/会话加载与 `Drop` 的最终 flush（仍在 UI 线程等待短 RPC，但不会等待 probe/upsert，且等待有 10 秒超时与日志告警）；`MpvEngine::load` 的阻塞见下条。
-- `MpvEngine::load`（含 Open URL）仍在 UI 线程等待 `FileLoaded`；URL 仅有轻量 Stream 标识，无专用 HLS 控制台。
-- 加载超时 15 秒后不会主动取消 mpv 中仍在进行的加载；字母快捷键暂无文本输入上下文隔离；按钮 Tooltip 与完整 Active/Focus 状态尚未补齐。
+- 库列表、点播、历史行、收藏切换、续播位置都命中内存缓存；快速车道的同步边界只剩启动时的缓存/会话加载与 `Drop` 的最终 flush（仍在 UI 线程等待短 RPC，但不会等待 probe/upsert，且等待有 10 秒超时与 error 日志；缓存读超时会写 library_message）；切歌与暂停/停止同用约 500ms brief barrier。
+- `MpvEngine::load`（含 Open URL）仍在 UI 线程等待 `FileLoaded`；本地最长约 15s、URL 约 8s（`network-timeout` 对齐），超时会 `stop` 中止 in-flight 加载，完整异步 load 仍待后续；URL 仅有轻量 Stream 标识，无专用 HLS 控制台。
+- 字母快捷键暂无文本输入上下文隔离；控制栏按钮已有 Tooltip 与 Active 按压缩放，Focus 环仍未补齐。
 
 ## 许可证
 

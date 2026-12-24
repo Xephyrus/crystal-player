@@ -100,8 +100,9 @@ must not touch SQLite directly and that scanning must not block the UI thread.
   History (not a full streaming console). Schemes are normalized lowercase,
   hosts are required, control characters are rejected, unknown-duration
   streams skip auto-resume, and the URL area is a paste preview rather than a
-  keyboard editor. `OpenPaths` loads the first file before mutating the queue
-  and lets the engine decide playability. `AppShell` keeps per-path cover
+  keyboard editor. `OpenPaths` filters non-audio extensions, then tries loads until
+  one succeeds before mutating the queue (remaining audio-extension siblings
+  enqueue without a pre-load). `AppShell` keeps per-path cover
   results (including misses) for the app session; re-loading the same local
   path reapplies the cached cover.
 

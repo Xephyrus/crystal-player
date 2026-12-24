@@ -18,6 +18,11 @@ use tracing::{error, warn};
 /// and the final Drop flush). A wedged worker must not freeze the app forever.
 const IO_WAIT_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Short wait used when pausing / stopping so the last position is more likely
+/// to reach disk before a process kill, without freezing the UI for the full
+/// Drop timeout.
+const IO_BRIEF_WAIT_TIMEOUT: Duration = Duration::from_millis(500);
+
 /// Snapshot of library/history/favorites lists loaded on the IO worker.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct LibraryCacheSnapshot {
@@ -57,14 +62,32 @@ pub(crate) struct LibraryIoQueue {
     upsert_tx: Sender<Vec<PathBuf>>,
     library_dirty: Arc<AtomicBool>,
     pending_upserts: Arc<AtomicUsize>,
+    /// Favorite toggles still in the fast-lane queue or executing. While > 0,
+    /// cache reloads must not overwrite optimistic `favorite_ids`.
+    pending_favorite_writes: Arc<AtomicUsize>,
 }
 
 impl LibraryIoQueue {
+    /// Starts both lanes on the same [`MediaLibrary`] handle (tests / single DB).
+    #[cfg(test)]
     pub(crate) fn start(library: Arc<dyn MediaLibrary>) -> Self {
+        Self::start_lanes(Arc::clone(&library), library)
+    }
+
+    /// Starts the fast lane and slow upsert lane on separate library handles.
+    ///
+    /// Production file databases should pass two connections to the same path
+    /// (WAL) so a long upsert does not hold the mutex that progress writes need.
+    /// In-memory tests must keep sharing one handle so both lanes see one DB.
+    pub(crate) fn start_lanes(
+        library: Arc<dyn MediaLibrary>,
+        upsert_library: Arc<dyn MediaLibrary>,
+    ) -> Self {
         let (tx, rx) = mpsc::channel::<LibraryIoJob>();
         let library_dirty = Arc::new(AtomicBool::new(false));
         let dirty = Arc::clone(&library_dirty);
-        let upsert_library = Arc::clone(&library);
+        let pending_favorite_writes = Arc::new(AtomicUsize::new(0));
+        let pending_favorites = Arc::clone(&pending_favorite_writes);
         if let Err(error) = std::thread::Builder::new()
             .name("crystal-library-io".into())
             .spawn(move || {
@@ -88,6 +111,9 @@ impl LibraryIoQueue {
                             if let Err(error) = library.set_favorite(media_id, is_favorite) {
                                 warn!(%error, "failed to update favorite");
                             }
+                            // Drop the pending count before dirty so a concurrent
+                            // reload sees either "still pending" or the new DB row.
+                            pending_favorites.fetch_sub(1, Ordering::AcqRel);
                             // Success or failure: refresh caches so the UI reflects DB truth.
                             dirty.store(true, Ordering::Release);
                         }
@@ -142,6 +168,7 @@ impl LibraryIoQueue {
             upsert_tx,
             library_dirty,
             pending_upserts,
+            pending_favorite_writes,
         }
     }
 
@@ -174,12 +201,10 @@ impl LibraryIoQueue {
     }
 
     /// Queues a favorite toggle on the fast lane (callers update their cache
-    /// optimistically and refresh when the dirty flag is observed).
+    /// optimistically; dirty is set after the write so a concurrent cache
+    /// reload cannot observe a pre-write DB snapshot as "fresh").
     pub(crate) fn enqueue_set_favorite(&self, media_id: i64, is_favorite: bool) {
-        // Queue the refresh before the actual write: the load-caches job will
-        // be ordered after this SetFavorite job on the same fast worker, so the
-        // UI is guaranteed to reconcile even if the write fails.
-        self.library_dirty.store(true, Ordering::Release);
+        self.pending_favorite_writes.fetch_add(1, Ordering::AcqRel);
         if self
             .tx
             .send(LibraryIoJob::SetFavorite {
@@ -188,8 +213,14 @@ impl LibraryIoQueue {
             })
             .is_err()
         {
+            self.pending_favorite_writes.fetch_sub(1, Ordering::AcqRel);
             warn!("library IO worker is not accepting favorite writes");
         }
+    }
+
+    /// True while a favorite write is queued or executing.
+    pub(crate) fn has_pending_favorite_writes(&self) -> bool {
+        self.pending_favorite_writes.load(Ordering::Acquire) > 0
     }
 
     pub(crate) fn enqueue_load_caches(&self, reply: Sender<LibraryCacheSnapshot>) {
@@ -205,12 +236,23 @@ impl LibraryIoQueue {
         match rx.recv_timeout(IO_WAIT_TIMEOUT) {
             Ok(snapshot) => snapshot,
             Err(RecvTimeoutError::Timeout) => {
-                warn!("timed out waiting for library cache read");
-                LibraryCacheSnapshot::default()
+                warn!(
+                    timeout = ?IO_WAIT_TIMEOUT,
+                    "timed out waiting for library cache read; UI will start with empty caches"
+                );
+                LibraryCacheSnapshot {
+                    message: Some(
+                        "Library cache load timed out; lists may be empty until refresh.".into(),
+                    ),
+                    ..LibraryCacheSnapshot::default()
+                }
             }
             Err(RecvTimeoutError::Disconnected) => {
                 warn!("library IO worker closed before cache reply");
-                LibraryCacheSnapshot::default()
+                LibraryCacheSnapshot {
+                    message: Some("Library IO worker stopped before cache load finished.".into()),
+                    ..LibraryCacheSnapshot::default()
+                }
             }
         }
     }
@@ -244,32 +286,52 @@ impl LibraryIoQueue {
     }
 
     /// Enqueues `progress` then waits until the worker has processed it (and
-    /// any jobs queued before the barrier).
-    pub(crate) fn write_progress_and_wait(&self, progress: PlaybackProgress) {
+    /// any jobs queued before the barrier). Returns `false` when the wait
+    /// timed out or the worker is unavailable.
+    pub(crate) fn write_progress_and_wait(&self, progress: PlaybackProgress) -> bool {
         self.enqueue_progress(progress);
-        self.wait_barrier();
+        self.wait_barrier()
     }
 
-    pub(crate) fn write_session_and_wait(&self, session: SessionQueue) {
+    /// Like [`Self::write_progress_and_wait`], but with a short timeout for
+    /// pause / stop so a hung worker cannot freeze the UI for 10 seconds.
+    pub(crate) fn write_progress_and_wait_brief(&self, progress: PlaybackProgress) -> bool {
+        self.enqueue_progress(progress);
+        self.wait_barrier_timeout(IO_BRIEF_WAIT_TIMEOUT)
+    }
+
+    /// Enqueues `session` then waits for the fast-lane barrier. Returns `false`
+    /// when the wait timed out or the worker is unavailable.
+    pub(crate) fn write_session_and_wait(&self, session: SessionQueue) -> bool {
         self.enqueue_session(session);
-        self.wait_barrier();
+        self.wait_barrier()
     }
 
-    pub(crate) fn wait_barrier(&self) {
+    /// Waits until previously queued fast-lane jobs finish (full Drop timeout).
+    pub(crate) fn wait_barrier(&self) -> bool {
+        self.wait_barrier_timeout(IO_WAIT_TIMEOUT)
+    }
+
+    fn wait_barrier_timeout(&self, timeout: Duration) -> bool {
         let (done_tx, done_rx) = mpsc::channel();
         if self.tx.send(LibraryIoJob::Barrier(done_tx)).is_err() {
             warn!("library IO worker is not accepting barriers");
-            return;
+            return false;
         }
-        match done_rx.recv_timeout(IO_WAIT_TIMEOUT) {
-            Ok(()) => {}
+        match done_rx.recv_timeout(timeout) {
+            Ok(()) => true,
             Err(RecvTimeoutError::Timeout) => {
-                warn!(
+                // Drop / startup callers continue so the UI never hangs forever;
+                // in-memory resume_positions still hold the latest values.
+                tracing::error!(
+                    ?timeout,
                     "timed out waiting for library IO barrier; continuing without flush confirmation"
                 );
+                false
             }
             Err(RecvTimeoutError::Disconnected) => {
-                warn!("library IO worker closed before barrier reply");
+                tracing::error!("library IO worker closed before barrier reply");
+                false
             }
         }
     }
@@ -442,7 +504,15 @@ mod tests {
         assert!(!io.take_cache_dirty(), "dirty flag should be consumed once");
 
         io.enqueue_set_favorite(id, true);
+        assert!(
+            io.has_pending_favorite_writes(),
+            "favorite enqueue should mark pending before the worker finishes"
+        );
         io.wait_barrier();
+        assert!(
+            !io.has_pending_favorite_writes(),
+            "pending favorite count should clear after the write"
+        );
         assert!(io.take_cache_dirty(), "favorite writes should dirty caches");
         assert_eq!(library.list_favorites().expect("favorites").len(), 1);
     }

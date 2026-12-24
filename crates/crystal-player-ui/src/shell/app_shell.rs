@@ -43,6 +43,9 @@ pub struct AppShell {
     track_drag: Option<TrackDrag>,
     /// Last pointer position observed while the primary button was held.
     drag_last_position: Option<Point<Pixels>>,
+    /// Seek/volume click that arrived before the track canvas reported bounds.
+    pending_progress_pointer: Option<Point<Pixels>>,
+    pending_volume_pointer: Option<Point<Pixels>>,
     last_seek_at: Option<Instant>,
     /// Per-path cover results for this app session (`None` = known miss).
     cover_cache: HashMap<std::path::PathBuf, Option<std::path::PathBuf>>,
@@ -66,6 +69,8 @@ impl AppShell {
             volume_bounds: None,
             track_drag: None,
             drag_last_position: None,
+            pending_progress_pointer: None,
+            pending_volume_pointer: None,
             last_seek_at: None,
             cover_cache: HashMap::new(),
             cover_in_flight: None,
@@ -201,8 +206,12 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let Some(bounds) = bounds else {
+            // First paint may not have reported canvas bounds yet; apply when
+            // on_bounds arrives with this pointer retained.
+            self.pending_progress_pointer = Some(position);
             return;
         };
+        self.pending_progress_pointer = None;
         let Some(duration) = self.state.engine_duration() else {
             return;
         };
@@ -226,10 +235,26 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let Some(bounds) = bounds else {
+            self.pending_volume_pointer = Some(position);
             return;
         };
+        self.pending_volume_pointer = None;
         let volume = track_ratio(bounds, position);
         self.dispatch_scrub(PlaybackCommand::SetVolume(volume), cx);
+    }
+
+    fn apply_progress_bounds(&mut self, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
+        self.progress_bounds = Some(bounds);
+        if let Some(position) = self.pending_progress_pointer.take() {
+            self.seek_from_position(Some(bounds), position, false, cx);
+        }
+    }
+
+    fn apply_volume_bounds(&mut self, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
+        self.volume_bounds = Some(bounds);
+        if let Some(position) = self.pending_volume_pointer.take() {
+            self.volume_from_position(Some(bounds), position, cx);
+        }
     }
 
     fn begin_open_files(&mut self, cx: &mut Context<Self>) {

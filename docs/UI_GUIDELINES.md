@@ -68,7 +68,7 @@ Component names: `IconButton`, `PlaybackControls`, `MediaCard` — never `MyButt
 
 Interaction states to cover: default, hover, active, focused, disabled, loading (when async). Empty lists need empty states; icon buttons need tooltips.
 
-Current gaps: control buttons are text buttons without tooltips, and active/focused styling is minimal; these still need to be filled in to match the states above.
+Control-bar text buttons now expose hover tooltips (shortcut hints) and an active press opacity; focused ring styling is still minimal and should be filled in to match the states above.
 
 ## State
 
@@ -83,4 +83,4 @@ Current gaps: control buttons are text buttons without tooltips, and active/focu
 - Letter shortcuts are global with no text-input context isolation yet (settings/search inputs will need to be excluded).
 - No video surface yet: Player shows cover artwork / now-playing placeholders; see ADR-002.
 - Cover resolution runs on the GPUI background executor for the current track (and on the scan/upsert background lanes for library work); results are cached per path for the app session.
-- Library scanning currently covers local audio containers supported by lofty; button Tooltip and full Active/Focus visuals are still incomplete.
+- Library scanning currently covers local audio containers supported by lofty; control-bar Tooltip/Active are in place, Focus ring visuals are still incomplete.
