@@ -231,6 +231,7 @@ fn appearance_icon(
     let icon_color = theme.text_primary();
     div()
         .id(id)
+        .aria_label(tooltip.clone())
         .flex()
         .items_center()
         .justify_center()

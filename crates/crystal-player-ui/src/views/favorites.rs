@@ -4,10 +4,10 @@ use super::IdClickHandler;
 use super::library::library_row;
 use crate::i18n;
 use crate::theme::{
-    FONT_BRAND, FONT_CAPTION, SPACE_1, SPACE_2, SPACE_4, SPACE_6, Theme, font_size, size_px, space,
+    FONT_BRAND, FONT_CAPTION, SPACE_2, SPACE_4, SPACE_6, Theme, font_size, size_px, space,
 };
 use crystal_player_application::PlaybackSnapshot;
-use gpui::{IntoElement, SharedString, div, prelude::*};
+use gpui::{AnyElement, IntoElement, SharedString, div, prelude::*, uniform_list};
 
 /// Renders favorited library items with the same play/star row as Library.
 pub fn favorites_view(
@@ -48,28 +48,33 @@ pub fn favorites_view(
             )
             .into_any_element()
     } else {
-        let rows = favorites
-            .iter()
-            .map(|entry| {
-                library_row(
-                    entry,
-                    on_play_library.clone(),
-                    on_toggle_favorite.clone(),
-                    on_add_library_to_queue.clone(),
-                    on_play_next_library.clone(),
-                )
-            })
-            .collect::<Vec<_>>();
-        div()
-            .id("favorites-scroll")
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h(size_px(0.0))
-            .gap(space(SPACE_1))
-            .overflow_y_scroll()
-            .children(rows)
-            .into_any_element()
+        let entries: Vec<_> = favorites.iter().map(|entry| (*entry).clone()).collect();
+        let on_play = on_play_library.clone();
+        let on_favorite = on_toggle_favorite.clone();
+        let on_add = on_add_library_to_queue.clone();
+        let on_next = on_play_next_library.clone();
+        uniform_list(
+            "favorites-list",
+            entries.len(),
+            move |range, _window, _cx| {
+                range
+                    .filter_map(|index| {
+                        entries.get(index).map(|entry| {
+                            library_row(
+                                entry,
+                                on_play.clone(),
+                                on_favorite.clone(),
+                                on_add.clone(),
+                                on_next.clone(),
+                            )
+                        })
+                    })
+                    .collect::<Vec<AnyElement>>()
+            },
+        )
+        .flex_1()
+        .min_h(size_px(0.0))
+        .into_any_element()
     };
 
     div()

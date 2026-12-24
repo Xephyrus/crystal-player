@@ -9,7 +9,10 @@ use crate::theme::{
     Theme, font_size, radius, size_px, space,
 };
 use crystal_player_application::{LibraryEntryView, PlaybackSnapshot, ScanPhaseView};
-use gpui::{AnyElement, IntoElement, SharedString, StatefulInteractiveElement, div, prelude::*};
+use gpui::{
+    AnyElement, IntoElement, SharedString, StatefulInteractiveElement, div, prelude::*,
+    uniform_list,
+};
 
 /// Library row filter, applied by the view on the immutable snapshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -182,18 +185,7 @@ pub fn library_view(
         theme.text_primary()
     };
 
-    let rows: Vec<AnyElement> = visible
-        .iter()
-        .map(|entry| {
-            library_row(
-                entry,
-                on_play_library.clone(),
-                on_toggle_favorite.clone(),
-                on_add_library_to_queue.clone(),
-                on_play_next_library.clone(),
-            )
-        })
-        .collect();
+    let visible_entries: Vec<LibraryEntryView> = visible.into_iter().cloned().collect();
 
     let body = if total_count == 0 {
         div()
@@ -238,16 +230,29 @@ pub fn library_view(
             )
             .into_any_element()
     } else {
-        div()
-            .id("library-scroll")
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h(size_px(0.0))
-            .gap(space(SPACE_1))
-            .overflow_y_scroll()
-            .children(rows)
-            .into_any_element()
+        let entries = visible_entries;
+        let on_play = on_play_library.clone();
+        let on_favorite = on_toggle_favorite.clone();
+        let on_add = on_add_library_to_queue.clone();
+        let on_next = on_play_next_library.clone();
+        uniform_list("library-list", entries.len(), move |range, _window, _cx| {
+            range
+                .filter_map(|index| {
+                    entries.get(index).map(|entry| {
+                        library_row(
+                            entry,
+                            on_play.clone(),
+                            on_favorite.clone(),
+                            on_add.clone(),
+                            on_next.clone(),
+                        )
+                    })
+                })
+                .collect::<Vec<AnyElement>>()
+        })
+        .flex_1()
+        .min_h(size_px(0.0))
+        .into_any_element()
     };
 
     let search_text: SharedString = if query.is_empty() {
@@ -625,6 +630,7 @@ pub(super) fn library_row(
         .child(
             div()
                 .id(play_id)
+                .aria_label(title.clone())
                 .flex()
                 .flex_1()
                 .items_center()
@@ -678,6 +684,9 @@ pub(super) fn library_row(
                             div()
                                 .text_size(font_size(FONT_CAPTION))
                                 .text_color(theme.text_muted())
+                                .whitespace_nowrap()
+                                .overflow_hidden()
+                                .text_ellipsis()
                                 .child(subtitle),
                         ),
                 )

@@ -242,6 +242,7 @@ crystal-player-app
 - 拖放 / 命令行 / 文件关联入口（第 6 项）：窗口根元素 `.on_drop(ExternalPaths)` → `AppShell::open_dropped_files` → `OpenPaths`；`main` 收集位置参数（忽略 `-` 开头 flag），`startup::startup_paths_from_args` 提供可测试纯函数，`AppShell::open_startup_paths` 在窗口创建后入队。OS 文件关联 / Open With 可使用命令行参数；真正的注册表关联注册、单实例转发留待 Phase 6 安装包处理。新增 CLI 参数解析测试与 README 用法。
 - 视频扫描与视频库（第 7 项）：scanner 枚举改为 `has_openable_media_extension`，音频走 lofty，视频走 `probe_video_file`（stem 标题、fingerprint、sidecar/嵌入/ffmpeg/Shell 封面，时长未知）；视频与音频共用进度、取消、fingerprint 跳过与 prune 逻辑；Library 扫描后的视频行原生显示 Video Badge 并可按库内条目播放。新增 scanner/app 视频扫描测试并更新已知限制与 ADR 文档。
 - 字幕与多音轨（第 8 项）：domain 新增 `MediaTrack` / `MediaTrackKind`；`MediaEngine` 新增 `tracks` / `select_audio_track` / `select_subtitle_track` / `add_subtitle_file`（默认不支持错误）。MockEngine 支持 `with_tracks` 测试夹具与选择 / 添加字幕；MpvEngine 缓存 `track-list`，worker 新增 SelectAudioTrack(aid) / SelectSubtitleTrack(sid 或 no) / AddSubtitleFile(sub-add select)；`PlaybackSnapshot.tracks` 驱动 Player 轨道按钮、关闭/循环字幕与加载字幕后端命令。新增 track 选择 / 外部字幕测试。
+- 长列表虚拟化与无障碍（第 9 项）：Library / Favorites / Queue 从全量 `children` 迁移到 `uniform_list`（固定行高、可视窗口范围渲染，行高由首项测量；Library 字幕单行截断，Queue 行含 bottom margin）；History / Home 保留有界滚动。`icon_button`、Settings 外观图标、队列操作按钮、Library/Favorites/Queue 行区域新增 aria_label（tooltip 或标题）。完整 Focus ring / 键盘激活仍未实现并已在文档标明。
 
 ### Phase 5 — 高级功能（规划）
 

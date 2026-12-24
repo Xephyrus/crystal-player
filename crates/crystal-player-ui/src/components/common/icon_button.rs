@@ -48,6 +48,7 @@ pub fn icon_button_themed(
 
     div()
         .id(id)
+        .aria_label(tooltip.clone())
         .flex()
         .items_center()
         .justify_center()

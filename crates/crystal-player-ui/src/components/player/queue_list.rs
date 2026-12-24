@@ -10,7 +10,7 @@ use crate::theme::{
 use crystal_player_application::QueueEntryView;
 use gpui::{
     AnyElement, App, ClickEvent, IntoElement, SharedString, StatefulInteractiveElement, Window,
-    div, prelude::*,
+    div, prelude::*, uniform_list,
 };
 use std::rc::Rc;
 
@@ -51,165 +51,179 @@ pub fn queue_list(
 
     let current_index = entries.iter().position(|entry| entry.is_current);
     let row_count = entries.len();
-    let mut rows = Vec::with_capacity(row_count);
-    for entry in entries {
-        let index = entry.index;
-        let title: SharedString = entry.title.clone().into();
+    let entries = entries.to_vec();
+    uniform_list("queue-list", entries.len(), move |range, _window, _cx| {
         let on_select = on_select.clone();
-        let is_current = entry.is_current;
-        let is_video = entry.is_video;
-        let is_stream = entry.is_stream;
-        let kind_badge: SharedString = if is_stream {
-            i18n::BADGE_STREAM().into()
-        } else if is_video {
-            i18n::BADGE_VIDEO().into()
-        } else {
-            i18n::BADGE_AUDIO().into()
-        };
+        let edit = edit.clone();
+        range
+            .filter_map(|index| {
+                entries.get(index).map(|entry| {
+                    queue_row(entry, current_index, row_count, theme, &on_select, &edit)
+                })
+            })
+            .collect::<Vec<AnyElement>>()
+    })
+    .flex_1()
+    .min_h(size_px(0.0))
+    .into_any_element()
+}
 
-        let index_label: SharedString = format!("{}", index + 1).into();
-        let marker = media_thumb(
-            ThumbSpec {
-                thumbnail: entry.thumbnail.as_deref(),
-                size: 44.0,
-                is_video,
-                is_stream,
-                is_current,
-                index_label: Some(index_label),
-                border: if is_current {
-                    theme.accent()
-                } else {
-                    theme.border()
-                },
-            },
-            theme,
-        );
-
-        let play_next_enabled =
-            current_index.is_some_and(|current| index != current && index != current + 1);
-        let play_next = {
-            let on_play_next = edit.on_play_next.clone();
-            queue_action_button(
-                SharedString::from(format!("queue-play-next-{index}")),
-                IconName::ListPlus,
-                i18n::TIP_PLAY_NEXT(),
-                play_next_enabled,
-                theme,
-                move |event, window, cx| on_play_next(index, event, window, cx),
-            )
-        };
-        let move_up = {
-            let on_move = edit.on_move.clone();
-            queue_action_button(
-                SharedString::from(format!("queue-move-up-{index}")),
-                IconName::ArrowUp,
-                i18n::TIP_QUEUE_MOVE_UP(),
-                index > 0,
-                theme,
-                move |event, window, cx| on_move(index, index - 1, event, window, cx),
-            )
-        };
-        let move_down = {
-            let on_move = edit.on_move.clone();
-            queue_action_button(
-                SharedString::from(format!("queue-move-down-{index}")),
-                IconName::ArrowDown,
-                i18n::TIP_QUEUE_MOVE_DOWN(),
-                index + 1 < row_count,
-                theme,
-                move |event, window, cx| on_move(index, index + 1, event, window, cx),
-            )
-        };
-        let remove = {
-            let on_remove = edit.on_remove.clone();
-            queue_action_button(
-                SharedString::from(format!("queue-remove-{index}")),
-                IconName::Trash2,
-                i18n::TIP_QUEUE_REMOVE(),
-                true,
-                theme,
-                move |event, window, cx| on_remove(index, event, window, cx),
-            )
-        };
-
-        let row = div()
-            .id(SharedString::from(format!("queue-row-{index}")))
-            .flex()
-            .items_center()
-            .gap(space(SPACE_1))
-            .rounded(radius(RADIUS_MD))
-            .border_1()
-            .border_color(if is_current {
+fn queue_row<S>(
+    entry: &QueueEntryView,
+    current_index: Option<usize>,
+    row_count: usize,
+    theme: Theme,
+    on_select: &S,
+    edit: &QueueEditHandlers,
+) -> AnyElement
+where
+    S: Fn(usize, &ClickEvent, &mut Window, &mut App) + Clone + 'static,
+{
+    let index = entry.index;
+    let title: SharedString = entry.title.clone().into();
+    let on_select = on_select.clone();
+    let is_current = entry.is_current;
+    let is_video = entry.is_video;
+    let is_stream = entry.is_stream;
+    let kind_badge: SharedString = if is_stream {
+        i18n::BADGE_STREAM().into()
+    } else if is_video {
+        i18n::BADGE_VIDEO().into()
+    } else {
+        i18n::BADGE_AUDIO().into()
+    };
+    let index_label: SharedString = format!("{}", index + 1).into();
+    let marker = media_thumb(
+        ThumbSpec {
+            thumbnail: entry.thumbnail.as_deref(),
+            size: 44.0,
+            is_video,
+            is_stream,
+            is_current,
+            index_label: Some(index_label),
+            border: if is_current {
                 theme.accent()
             } else {
                 theme.border()
-            })
-            .bg(if is_current {
-                theme.bg_tertiary()
-            } else {
-                theme.bg_secondary()
-            })
-            .child(
-                div()
-                    .id(SharedString::from(format!("queue-{index}")))
-                    .flex()
-                    .flex_1()
-                    .items_center()
-                    .gap(space(SPACE_3))
-                    .min_w(size_px(0.0))
-                    .px(space(SPACE_2))
-                    .py(space(SPACE_2))
-                    .rounded(radius(RADIUS_MD))
-                    .hover(|style| style.bg(theme.bg_tertiary()))
-                    .cursor_pointer()
-                    .on_click(move |event, window, cx| on_select(index, event, window, cx))
-                    .child(marker)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w(size_px(0.0))
-                            .gap(space(SPACE_1))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(space(SPACE_2))
-                                    .min_w(size_px(0.0))
-                                    .child(
-                                        div()
-                                            .text_size(font_size(FONT_BODY))
-                                            .text_color(if is_current {
-                                                theme.text_primary()
-                                            } else {
-                                                theme.text_secondary()
-                                            })
-                                            .whitespace_nowrap()
-                                            .overflow_hidden()
-                                            .text_ellipsis()
-                                            .child(title),
-                                    )
-                                    .child(kind_chip(kind_badge, is_video || is_stream, theme)),
-                            ),
-                    ),
-            )
-            .child(play_next)
-            .child(move_up)
-            .child(move_down)
-            .child(remove);
-        rows.push(row.into_any_element());
-    }
+            },
+        },
+        theme,
+    );
+    let play_next_enabled =
+        current_index.is_some_and(|current| index != current && index != current + 1);
+    let play_next = {
+        let on_play_next = edit.on_play_next.clone();
+        queue_action_button(
+            SharedString::from(format!("queue-play-next-{index}")),
+            IconName::ListPlus,
+            i18n::TIP_PLAY_NEXT(),
+            play_next_enabled,
+            theme,
+            move |event, window, cx| on_play_next(index, event, window, cx),
+        )
+    };
+    let move_up = {
+        let on_move = edit.on_move.clone();
+        queue_action_button(
+            SharedString::from(format!("queue-move-up-{index}")),
+            IconName::ArrowUp,
+            i18n::TIP_QUEUE_MOVE_UP(),
+            index > 0,
+            theme,
+            move |event, window, cx| on_move(index, index - 1, event, window, cx),
+        )
+    };
+    let move_down = {
+        let on_move = edit.on_move.clone();
+        queue_action_button(
+            SharedString::from(format!("queue-move-down-{index}")),
+            IconName::ArrowDown,
+            i18n::TIP_QUEUE_MOVE_DOWN(),
+            index + 1 < row_count,
+            theme,
+            move |event, window, cx| on_move(index, index + 1, event, window, cx),
+        )
+    };
+    let remove = {
+        let on_remove = edit.on_remove.clone();
+        queue_action_button(
+            SharedString::from(format!("queue-remove-{index}")),
+            IconName::Trash2,
+            i18n::TIP_QUEUE_REMOVE(),
+            true,
+            theme,
+            move |event, window, cx| on_remove(index, event, window, cx),
+        )
+    };
 
     div()
-        .id("queue-list-scroll")
+        .id(SharedString::from(format!("queue-row-{index}")))
         .flex()
-        .flex_col()
-        .flex_1()
-        .min_h(size_px(0.0))
-        .gap(space(SPACE_2))
-        .overflow_y_scroll()
-        .children(rows)
+        .items_center()
+        .gap(space(SPACE_1))
+        .mb(space(SPACE_2))
+        .rounded(radius(RADIUS_MD))
+        .border_1()
+        .border_color(if is_current {
+            theme.accent()
+        } else {
+            theme.border()
+        })
+        .bg(if is_current {
+            theme.bg_tertiary()
+        } else {
+            theme.bg_secondary()
+        })
+        .child(
+            div()
+                .id(SharedString::from(format!("queue-{index}")))
+                .aria_label(title.clone())
+                .flex()
+                .flex_1()
+                .items_center()
+                .gap(space(SPACE_3))
+                .min_w(size_px(0.0))
+                .px(space(SPACE_2))
+                .py(space(SPACE_2))
+                .rounded(radius(RADIUS_MD))
+                .hover(|style| style.bg(theme.bg_tertiary()))
+                .cursor_pointer()
+                .on_click(move |event, window, cx| on_select(index, event, window, cx))
+                .child(marker)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w(size_px(0.0))
+                        .gap(space(SPACE_1))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(space(SPACE_2))
+                                .min_w(size_px(0.0))
+                                .child(
+                                    div()
+                                        .text_size(font_size(FONT_BODY))
+                                        .text_color(if is_current {
+                                            theme.text_primary()
+                                        } else {
+                                            theme.text_secondary()
+                                        })
+                                        .whitespace_nowrap()
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .child(title),
+                                )
+                                .child(kind_chip(kind_badge, is_video || is_stream, theme)),
+                        ),
+                ),
+        )
+        .child(play_next)
+        .child(move_up)
+        .child(move_down)
+        .child(remove)
         .into_any_element()
 }
 
@@ -224,6 +238,7 @@ fn queue_action_button(
     let tooltip = tooltip.into();
     div()
         .id(id)
+        .aria_label(tooltip.clone())
         .flex_none()
         .flex()
         .items_center()
