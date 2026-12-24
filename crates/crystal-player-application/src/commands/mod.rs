@@ -56,6 +56,10 @@ pub enum PlaybackCommand {
     PlayQueueIndex(usize),
     /// Clear the in-memory queue (does not stop the engine).
     ClearQueue,
+    /// Enqueue local audio files and play the first one.
+    OpenPaths(Vec<PathBuf>),
+    /// Enqueue an http(s) URL and play it.
+    OpenUrl(String),
     /// Scan an audio folder in the background and upsert results into the library.
     ScanLibrary(LibraryScanScope),
     /// Load and play a media-library row by id.

@@ -37,6 +37,20 @@ pub struct ContentHandlers<Select, Clear, Fullscreen> {
     pub on_scan_demo: ClickHandler,
     /// Open a system folder picker and scan the chosen directory.
     pub on_choose_folder: ClickHandler,
+    /// Open a system file picker and enqueue selected audio files.
+    pub on_open_files: ClickHandler,
+    /// Paste clipboard text into the URL draft field.
+    pub on_paste_url: ClickHandler,
+    /// Play the current URL draft.
+    pub on_play_url: ClickHandler,
+    /// Focus the Open URL field.
+    pub on_focus_url: ClickHandler,
+    /// Current Open URL draft text.
+    pub url_draft: String,
+    /// Whether the Open URL field is focused.
+    pub url_focused: bool,
+    /// Focus handle for the Open URL field.
+    pub url_focus_handle: gpui::FocusHandle,
     /// Play a library row by id.
     pub on_play_library: IdClickHandler,
     /// Play/resume a history row by id.
@@ -61,9 +75,16 @@ where
         NavigationSection::Player => player_view(snapshot, handlers).into_any_element(),
         NavigationSection::Library => library_view(
             snapshot,
+            &handlers.url_draft,
+            handlers.url_focused,
+            &handlers.url_focus_handle,
             handlers.on_scan_music,
             handlers.on_scan_demo,
             handlers.on_choose_folder,
+            handlers.on_open_files,
+            handlers.on_paste_url,
+            handlers.on_play_url,
+            handlers.on_focus_url,
             handlers.on_play_library,
             handlers.on_toggle_favorite,
         )

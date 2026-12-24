@@ -62,7 +62,8 @@ GPUI View
 - Resume: `persist_current_progress()` (pause, stop, media switch, `AppState::drop`) writes `PlaybackProgress` for local files. `load_media()` consults `resume_position(path)` and seeks only when the position is older than 5 s and at least 5 s before the end (when duration is known).
 - Favorites: `MediaLibrary::set_favorite` / `list_favorites` back a `ToggleFavorite(id)` command; `AppState` caches favorite ids and `LibraryEntryView.is_favorite` drives the Favorites page filter. Library rows use sibling play and star buttons rather than nested click targets.
 - `AppState` carries `library_cache`, `history_cache`, `favorite_ids`, `library_message`, and the in-flight scan receiver; `PlaybackSnapshot` exposes view-ready `LibraryEntryView` / `HistoryEntryView` rows and `is_scanning`.
-- Known limits: only lofty-supported audio containers are scanned; small DB reads/writes outside scanning still run on the UI thread. Rescans under a root skip unchanged size/mtime fingerprints and prune missing files under that root, but only when the folder walk reports `inventory_complete` (partial `read_dir` failures skip prune to avoid deleting still-present files). Library paths are normalized (`/` separators; Windows ASCII-lowercase) for fingerprint/prune matching; drive roots are refused. Tag-only edits that preserve size/mtime are not re-probed. See [ADR-003](decisions/ADR-003-LOCAL-LIBRARY-PERSISTENCE.md).
+- Phase 5.1 audio loop: `OpenPaths` / `OpenUrl` enqueue+play; session queue tables restore on attach without autoplay; progress/session writes share a serial `crystal-library-io` worker (async enqueue; pause/stop/switch/`Drop` barrier-wait) so stale autosaves cannot overwrite a newer flush; covers resolve once per playing file path (negative-cached) on the GPUI background executor; scrub seek/volume skips cover scheduling; progress/volume tracks support drag scrub with seek throttling.
+- Known limits: only lofty-supported audio containers are scanned. Library/history/favorites **list reads**, resume lookups, and session restore share the serial `crystal-library-io` worker with progress/session writes (UI uses in-memory caches; point play/favorite prefers the cache). Rescans under a root skip unchanged size/mtime fingerprints and prune missing files under that root only when `inventory_complete`. Library paths are normalized (`/` separators; Windows ASCII-lowercase); drive roots are refused. Tag-only edits that preserve size/mtime are not re-probed. URL play is http(s) only via mpv networking with light Stream chrome (no dedicated HLS UI). See [ADR-003](decisions/ADR-003-LOCAL-LIBRARY-PERSISTENCE.md).
 
 ## State ownership
 
@@ -74,7 +75,8 @@ AppState
 ├── status_message (optional UI feedback)
 ├── auto_advanced_from / playing_item (sticky metadata overlay)
 ├── library: Option<Arc<dyn MediaLibrary>> + cached library/history/favorite state
-├── library_message / in-flight scan receiver
+├── library_io: Option<LibraryIoQueue> (serial progress/session/cache worker)
+├── library_message / in-flight scan + cache-reload receivers
 └── PlaybackSnapshot (derived via poll + getters + cover overlay)
 ```
 
@@ -110,7 +112,7 @@ AppState
   ```
 
   It drives the real `MpvEngine` through `AppState` with a generated 4-second WAV: playback position advance, natural EOF → `Ended`, replay after `Ended`, `Stopped` persistence, and queue auto-advance. Without `CRYSTAL_MPV_SMOKE=1` the test returns immediately.
-- Phase 4 / 4.1 tests use in-memory SQLite: migration idempotency (including fingerprint columns), library/history/favorite repository operations, scanner recursion/probing/unchanged skip, incomplete-walk prune guard, path-normalization matching, background scan + rescan/prune flow, drive-root refusal, metadata overlay and resume after restart. `AppState::new()` opens the per-user database; tests inject an in-memory library so they never touch real app data.
+- Phase 4 / 4.1 / 5.1 tests use in-memory SQLite: migration idempotency (fingerprints + session queue), library/history/favorite/session repository operations, scanner recursion/unchanged skip, incomplete-walk prune guard, path-normalization matching, background scan/rescan/prune, drive-root refusal, OpenPaths/OpenUrl validation, session restore without autoplay, metadata overlay and resume. `AppState::new()` opens the per-user database; tests inject an in-memory library so they never touch real app data.
 
 ## Related decisions
 

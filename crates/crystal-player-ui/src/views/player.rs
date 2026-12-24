@@ -5,8 +5,8 @@
 
 use crate::components::player::queue_list;
 use crate::theme::{
-    FONT_BODY, FONT_BRAND, FONT_CAPTION, RADIUS_LG, RADIUS_MD, SPACE_2, SPACE_3, SPACE_4, SPACE_6,
-    Theme, font_size, radius, size_px, space,
+    FONT_BODY, FONT_BRAND, FONT_CAPTION, RADIUS_LG, RADIUS_MD, SPACE_1, SPACE_2, SPACE_3, SPACE_4,
+    SPACE_6, Theme, font_size, radius, size_px, space,
 };
 use crystal_player_application::PlaybackSnapshot;
 use gpui::{App, ClickEvent, IntoElement, ObjectFit, SharedString, Window, div, img, prelude::*};
@@ -35,11 +35,19 @@ where
     .into();
     let speed: SharedString = format!("Speed {:.2}x", snapshot.speed).into();
     let has_media = snapshot.current_media.is_some();
+    let is_stream = snapshot.is_streaming();
+    let stream_url: Option<SharedString> = snapshot.stream_url().map(|url| url.to_owned().into());
     let cover_path = snapshot
         .current_media
         .as_ref()
         .and_then(|media| media.thumbnail.clone());
-    let artwork_label: SharedString = if has_media {
+    let artwork_label: SharedString = if is_stream {
+        if snapshot.is_playing() {
+            "◎ Streaming".into()
+        } else {
+            "◎ Stream".into()
+        }
+    } else if has_media {
         if snapshot.is_playing() {
             "♪ Playing".into()
         } else {
@@ -48,7 +56,10 @@ where
     } else {
         "No media".into()
     };
-    let hint: SharedString = if cover_path.is_some() {
+    let hint: SharedString = if is_stream {
+        "http(s) stream via mpv · scrub / resume / queue work like local audio · no HLS chrome yet"
+            .into()
+    } else if cover_path.is_some() {
         "Cover art from sidecar / embedded tags · video surface arrives after ADR-002 spike".into()
     } else if has_media {
         "No cover art found · video surface arrives after ADR-002 spike".into()
@@ -98,10 +109,34 @@ where
                         .max_w(size_px(420.0))
                         .child(
                             div()
-                                .text_size(font_size(FONT_BRAND))
-                                .text_color(theme.text_primary())
-                                .child(title),
+                                .flex()
+                                .items_center()
+                                .gap(space(SPACE_2))
+                                .child(
+                                    div()
+                                        .text_size(font_size(FONT_BRAND))
+                                        .text_color(theme.text_primary())
+                                        .child(title),
+                                )
+                                .when(is_stream, |row| {
+                                    row.child(
+                                        div()
+                                            .px(space(SPACE_2))
+                                            .py(space(SPACE_1))
+                                            .rounded(radius(RADIUS_MD))
+                                            .bg(theme.bg_tertiary())
+                                            .text_size(font_size(FONT_CAPTION))
+                                            .text_color(theme.accent())
+                                            .child("Stream"),
+                                    )
+                                }),
                         )
+                        .children(stream_url.map(|url| {
+                            div()
+                                .text_size(font_size(FONT_CAPTION))
+                                .text_color(theme.text_muted())
+                                .child(url)
+                        }))
                         .child(
                             div()
                                 .text_size(font_size(FONT_BODY))

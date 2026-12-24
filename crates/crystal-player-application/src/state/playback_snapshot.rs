@@ -1,6 +1,6 @@
 //! Read-only playback snapshot for UI consumption.
 
-use crystal_player_domain::{MediaItem, PlaybackState};
+use crystal_player_domain::{MediaItem, MediaSource, PlaybackState};
 use std::time::Duration;
 
 /// One row in the UI-facing playback queue.
@@ -38,6 +38,8 @@ pub struct HistoryEntryView {
     pub title: String,
     /// Preformatted `position / duration` label.
     pub progress_label: String,
+    /// Whether this row is an http(s) stream rather than a local file.
+    pub is_stream: bool,
 }
 
 /// Immutable view of playback state used by the presentation layer.
@@ -100,6 +102,22 @@ impl PlaybackSnapshot {
         self.state.is_playing()
     }
 
+    /// Returns whether the current media is an http(s) stream.
+    pub fn is_streaming(&self) -> bool {
+        matches!(
+            self.current_media.as_ref().map(|media| &media.source),
+            Some(MediaSource::Url(_))
+        )
+    }
+
+    /// Returns the raw stream URL when the current media is remote.
+    pub fn stream_url(&self) -> Option<&str> {
+        match self.current_media.as_ref().map(|media| &media.source) {
+            Some(MediaSource::Url(url)) => Some(url.as_str()),
+            _ => None,
+        }
+    }
+
     /// Returns a title suitable for the control bar.
     pub fn title(&self) -> &str {
         self.current_media
@@ -110,6 +128,9 @@ impl PlaybackSnapshot {
 
     /// Returns a human-readable playback lifecycle label.
     pub fn state_label(&self) -> &'static str {
+        if self.is_streaming() && matches!(self.state, PlaybackState::Loading) {
+            return "Opening stream";
+        }
         self.state.label()
     }
 

@@ -4,13 +4,16 @@ use crate::components::navigation::{build_nav_item, sidebar};
 use crate::components::player::{PlaybackControlHandlers, playback_controls};
 use crate::theme::Theme;
 use crate::views::{ContentHandlers, render_section};
-use crystal_player_application::{AppState, LibraryScanScope, NavigationSection, PlaybackCommand};
+use crystal_player_application::{
+    AppState, LibraryScanScope, NavigationSection, PlaybackCommand, resolve_cover_path,
+};
 use gpui::{
-    Bounds, ClickEvent, Context, FocusHandle, Focusable, IntoElement, KeyBinding, MouseDownEvent,
-    PathPromptOptions, Pixels, Render, SharedString, Task, Window, div, prelude::*,
+    Bounds, ClickEvent, Context, FocusHandle, Focusable, IntoElement, KeyBinding, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point, Render,
+    SharedString, Task, Window, div, prelude::*,
 };
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tracing::warn;
 
 use super::shortcuts::{
@@ -18,15 +21,29 @@ use super::shortcuts::{
     StopPlayback, ToggleFullscreen, ToggleMute, TogglePlayPause, VolumeDown, VolumeUp,
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TrackDrag {
+    Progress,
+    Volume,
+}
+
 /// Top-level Crystal Player shell.
 pub struct AppShell {
     state: AppState,
     focus_handle: FocusHandle,
+    url_focus_handle: FocusHandle,
+    url_draft: String,
     progress_pump_active: bool,
     _progress_task: Task<()>,
     _folder_pick_task: Task<()>,
+    _file_pick_task: Task<()>,
+    _cover_task: Task<()>,
     progress_bounds: Option<Bounds<Pixels>>,
     volume_bounds: Option<Bounds<Pixels>>,
+    track_drag: Option<TrackDrag>,
+    last_seek_at: Option<Instant>,
+    /// Local file path for which cover resolve was already attempted (incl. miss).
+    cover_attempted_for: Option<std::path::PathBuf>,
 }
 
 impl AppShell {
@@ -35,11 +52,18 @@ impl AppShell {
         Self {
             state: AppState::new(),
             focus_handle: cx.focus_handle(),
+            url_focus_handle: cx.focus_handle(),
+            url_draft: String::new(),
             progress_pump_active: false,
             _progress_task: Task::ready(()),
             _folder_pick_task: Task::ready(()),
+            _file_pick_task: Task::ready(()),
+            _cover_task: Task::ready(()),
             progress_bounds: None,
             volume_bounds: None,
+            track_drag: None,
+            last_seek_at: None,
+            cover_attempted_for: None,
         }
     }
 
@@ -80,13 +104,13 @@ impl AppShell {
                 let keep_going = this
                     .update(cx, |this, cx| {
                         let snapshot = this.state.playback_snapshot();
+                        // Auto-advance happens inside playback_snapshot; re-arm
+                        // cover resolve for the newly selected local file.
+                        this.schedule_cover_resolve(cx);
                         let keep_going = snapshot.is_playing() || snapshot.is_scanning;
                         if !keep_going {
                             this.progress_pump_active = false;
                         }
-                        // Notify on the final tick as well: leaving Playing (for
-                        // example at the end of the last queued track) or the
-                        // end of a library scan must repaint the snapshot.
                         cx.notify();
                         keep_going
                     })
@@ -100,17 +124,64 @@ impl AppShell {
     }
 
     fn dispatch(&mut self, command: PlaybackCommand, cx: &mut Context<Self>) {
+        self.dispatch_inner(command, true, cx);
+    }
+
+    /// Seek / volume scrub: skip cover scheduling and heavy side effects.
+    fn dispatch_scrub(&mut self, command: PlaybackCommand, cx: &mut Context<Self>) {
+        self.dispatch_inner(command, false, cx);
+    }
+
+    fn dispatch_inner(
+        &mut self,
+        command: PlaybackCommand,
+        resolve_cover: bool,
+        cx: &mut Context<Self>,
+    ) {
         if let Err(error) = self.state.dispatch_playback(command) {
             warn!(error = %error, "playback command failed");
         }
         self.ensure_progress_pump(cx);
+        if resolve_cover {
+            self.schedule_cover_resolve(cx);
+        }
         cx.notify();
     }
 
-    fn seek_from_track(
+    fn schedule_cover_resolve(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.state.playing_file_path() else {
+            self.cover_attempted_for = None;
+            return;
+        };
+        if self.cover_attempted_for.as_ref() == Some(&path) {
+            return;
+        }
+        if self.state.playing_has_thumbnail() {
+            self.cover_attempted_for = Some(path);
+            return;
+        }
+        // Mark before spawn so scrub/dispatch storms do not re-enter lofty.
+        self.cover_attempted_for = Some(path.clone());
+        self._cover_task = cx.spawn(async move |this, cx| {
+            let path_for_work = path.clone();
+            let thumbnail = cx
+                .background_executor()
+                .spawn(async move { resolve_cover_path(&path_for_work) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.state.playing_file_path().as_ref() == Some(&path) {
+                    this.state.set_playing_thumbnail(thumbnail);
+                    cx.notify();
+                }
+            });
+        });
+    }
+
+    fn seek_from_position(
         &mut self,
         bounds: Option<Bounds<Pixels>>,
-        event: &MouseDownEvent,
+        position: Point<Pixels>,
+        throttle: bool,
         cx: &mut Context<Self>,
     ) {
         let Some(bounds) = bounds else {
@@ -119,26 +190,97 @@ impl AppShell {
         let Some(duration) = self.state.engine_duration() else {
             return;
         };
-        let ratio = track_ratio(bounds, event.position);
-        let position = Duration::from_secs_f64(duration.as_secs_f64() * f64::from(ratio));
-        self.dispatch(PlaybackCommand::Seek(position), cx);
+        if throttle
+            && self
+                .last_seek_at
+                .is_some_and(|at| at.elapsed() < Duration::from_millis(80))
+        {
+            return;
+        }
+        let ratio = track_ratio(bounds, position);
+        let target = Duration::from_secs_f64(duration.as_secs_f64() * f64::from(ratio));
+        self.last_seek_at = Some(Instant::now());
+        self.dispatch_scrub(PlaybackCommand::Seek(target), cx);
     }
 
-    fn volume_from_track(
+    fn volume_from_position(
         &mut self,
         bounds: Option<Bounds<Pixels>>,
-        event: &MouseDownEvent,
+        position: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
         let Some(bounds) = bounds else {
             return;
         };
-        let volume = track_ratio(bounds, event.position);
-        self.dispatch(PlaybackCommand::SetVolume(volume), cx);
+        let volume = track_ratio(bounds, position);
+        self.dispatch_scrub(PlaybackCommand::SetVolume(volume), cx);
+    }
+
+    fn begin_open_files(&mut self, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some(SharedString::from("Open audio files")),
+        });
+        self._file_pick_task = cx.spawn(async move |this, cx| {
+            let outcome = receiver.await;
+            let _ = this.update(cx, |this, cx| match outcome {
+                Ok(Ok(Some(paths))) => {
+                    this.dispatch(PlaybackCommand::OpenPaths(paths), cx);
+                }
+                Ok(Ok(None)) => {}
+                Ok(Err(error)) => {
+                    this.state
+                        .set_library_message(format!("File picker failed: {error}"));
+                    cx.notify();
+                }
+                Err(_canceled) => {}
+            });
+        });
+    }
+
+    fn begin_choose_folder(&mut self, cx: &mut Context<Self>) {
+        if this_is_scanning(&mut self.state) {
+            self.state
+                .set_library_message("A library scan is already running.");
+            cx.notify();
+            return;
+        }
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(SharedString::from("Choose a folder to scan")),
+        });
+        self._folder_pick_task = cx.spawn(async move |this, cx| {
+            let outcome = receiver.await;
+            let _ = this.update(cx, |this, cx| match outcome {
+                Ok(Ok(Some(paths))) => {
+                    if let Some(path) = paths.into_iter().next() {
+                        this.dispatch(
+                            PlaybackCommand::ScanLibrary(LibraryScanScope::Folder(path)),
+                            cx,
+                        );
+                    }
+                }
+                Ok(Ok(None)) => {}
+                Ok(Err(error)) => {
+                    this.state
+                        .set_library_message(format!("Folder picker failed: {error}"));
+                    cx.notify();
+                }
+                Err(_canceled) => {}
+            });
+        });
     }
 }
 
-fn track_ratio(bounds: Bounds<Pixels>, position: gpui::Point<Pixels>) -> f32 {
+fn this_is_scanning(state: &mut AppState) -> bool {
+    state.playback_snapshot().is_scanning
+}
+
+fn track_ratio(bounds: Bounds<Pixels>, position: Point<Pixels>) -> f32 {
     let width: f32 = bounds.size.width.into();
     if width <= f32::EPSILON {
         return 0.0;
@@ -154,12 +296,14 @@ impl Focusable for AppShell {
 }
 
 impl Render for AppShell {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme;
         let current = self.state.current_section();
         let snapshot = self.state.playback_snapshot();
         let status_message = self.state.status_message().map(str::to_owned);
         let weak = cx.weak_entity();
+        let url_draft = self.url_draft.clone();
+        let url_focused = self.url_focus_handle.is_focused(window);
 
         self.ensure_progress_pump(cx);
 
@@ -196,6 +340,56 @@ impl Render for AppShell {
         div()
             .track_focus(&self.focus_handle)
             .size_full()
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
+                // Drag can end outside the window; clear sticky scrub when the
+                // primary button is no longer held.
+                if event.pressed_button != Some(MouseButton::Left) {
+                    if let Some(drag) = this.track_drag.take() {
+                        match drag {
+                            TrackDrag::Progress => {
+                                this.seek_from_position(
+                                    this.progress_bounds,
+                                    event.position,
+                                    false,
+                                    cx,
+                                );
+                            }
+                            TrackDrag::Volume => {
+                                this.volume_from_position(this.volume_bounds, event.position, cx);
+                            }
+                        }
+                    }
+                    return;
+                }
+                match this.track_drag {
+                    Some(TrackDrag::Progress) => {
+                        this.seek_from_position(this.progress_bounds, event.position, true, cx);
+                    }
+                    Some(TrackDrag::Volume) => {
+                        this.volume_from_position(this.volume_bounds, event.position, cx);
+                    }
+                    None => {}
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseUpEvent, _window, cx| {
+                    match this.track_drag.take() {
+                        Some(TrackDrag::Progress) => {
+                            this.seek_from_position(
+                                this.progress_bounds,
+                                event.position,
+                                false,
+                                cx,
+                            );
+                        }
+                        Some(TrackDrag::Volume) => {
+                            this.volume_from_position(this.volume_bounds, event.position, cx);
+                        }
+                        None => {}
+                    }
+                }),
+            )
             .on_action(cx.listener(|this, _: &TogglePlayPause, _window, cx| {
                 this.dispatch(PlaybackCommand::TogglePlayPause, cx);
             }))
@@ -284,144 +478,169 @@ impl Render for AppShell {
                                 on_scan_music: {
                                     let weak = weak.clone();
                                     Rc::new(
-                                        move |_event: &ClickEvent,
-                                              _window: &mut Window,
-                                              app: &mut gpui::App| {
-                                            let _ = weak.update(app, |this, cx| {
-                                                this.dispatch(
-                                                    PlaybackCommand::ScanLibrary(
-                                                        LibraryScanScope::MusicFolder,
-                                                    ),
-                                                    cx,
-                                                );
-                                            });
-                                        },
-                                    )
+                                            move |_event: &ClickEvent,
+                                                  _window: &mut Window,
+                                                  app: &mut gpui::App| {
+                                                let _ = weak.update(app, |this, cx| {
+                                                    this.dispatch(
+                                                        PlaybackCommand::ScanLibrary(
+                                                            LibraryScanScope::MusicFolder,
+                                                        ),
+                                                        cx,
+                                                    );
+                                                });
+                                            },
+                                        )
                                 },
                                 on_scan_demo: {
                                     let weak = weak.clone();
                                     Rc::new(
-                                        move |_event: &ClickEvent,
-                                              _window: &mut Window,
-                                              app: &mut gpui::App| {
-                                            let _ = weak.update(app, |this, cx| {
-                                                this.dispatch(
-                                                    PlaybackCommand::ScanLibrary(
-                                                        LibraryScanScope::DemoFolder,
-                                                    ),
-                                                    cx,
-                                                );
-                                            });
-                                        },
-                                    )
+                                            move |_event: &ClickEvent,
+                                                  _window: &mut Window,
+                                                  app: &mut gpui::App| {
+                                                let _ = weak.update(app, |this, cx| {
+                                                    this.dispatch(
+                                                        PlaybackCommand::ScanLibrary(
+                                                            LibraryScanScope::DemoFolder,
+                                                        ),
+                                                        cx,
+                                                    );
+                                                });
+                                            },
+                                        )
                                 },
                                 on_choose_folder: {
                                     let weak = weak.clone();
                                     Rc::new(
-                                        move |_event: &ClickEvent,
-                                              _window: &mut Window,
-                                              app: &mut gpui::App| {
-                                            let _ = weak.update(app, |this, cx| {
-                                                if this.state.playback_snapshot().is_scanning {
-                                                    this.state.set_library_message(
-                                                        "A library scan is already running.",
-                                                    );
-                                                    cx.notify();
-                                                    return;
-                                                }
-                                                let receiver = cx.prompt_for_paths(
-                                                    PathPromptOptions {
-                                                        files: false,
-                                                        directories: true,
-                                                        multiple: false,
-                                                        prompt: Some(SharedString::from(
-                                                            "Choose a folder to scan",
-                                                        )),
-                                                    },
-                                                );
-                                                this._folder_pick_task =
-                                                    cx.spawn(async move |this, cx| {
-                                                        let outcome = receiver.await;
-                                                        let _ = this.update(cx, |this, cx| {
-                                                            match outcome {
-                                                                Ok(Ok(Some(paths))) => {
-                                                                    if let Some(path) =
-                                                                        paths.into_iter().next()
-                                                                    {
-                                                                        this.dispatch(
-                                                                            PlaybackCommand::ScanLibrary(
-                                                                                LibraryScanScope::Folder(
-                                                                                    path,
-                                                                                ),
-                                                                            ),
-                                                                            cx,
-                                                                        );
-                                                                    }
-                                                                }
-                                                                Ok(Ok(None)) => {}
-                                                                Ok(Err(error)) => {
-                                                                    this.state.set_library_message(
-                                                                        format!(
-                                                                            "Folder picker failed: {error}"
-                                                                        ),
-                                                                    );
-                                                                    cx.notify();
-                                                                }
-                                                                Err(_canceled) => {}
-                                                            }
-                                                        });
-                                                    });
-                                            });
-                                        },
-                                    )
+                                            move |_event: &ClickEvent,
+                                                  _window: &mut Window,
+                                                  app: &mut gpui::App| {
+                                                let _ = weak.update(app, |this, cx| {
+                                                    this.begin_choose_folder(cx);
+                                                });
+                                            },
+                                        )
                                 },
+                                on_open_files: {
+                                    let weak = weak.clone();
+                                    Rc::new(
+                                            move |_event: &ClickEvent,
+                                                  _window: &mut Window,
+                                                  app: &mut gpui::App| {
+                                                let _ = weak.update(app, |this, cx| {
+                                                    this.begin_open_files(cx);
+                                                });
+                                            },
+                                        )
+                                },
+                                on_paste_url: {
+                                    let weak = weak.clone();
+                                    Rc::new(
+                                            move |_event: &ClickEvent,
+                                                  _window: &mut Window,
+                                                  app: &mut gpui::App| {
+                                                let text = app
+                                                    .read_from_clipboard()
+                                                    .and_then(|item| item.text())
+                                                    .unwrap_or_default();
+                                                let _ = weak.update(app, |this, cx| {
+                                                    let trimmed = text.trim();
+                                                    if trimmed.is_empty() {
+                                                        this.state.set_library_message(
+                                                            "Clipboard does not contain text."
+                                                                .to_owned(),
+                                                        );
+                                                    } else {
+                                                        this.url_draft = trimmed.to_owned();
+                                                        this.state.set_library_message(
+                                                            "URL pasted — click Play Stream."
+                                                                .to_owned(),
+                                                        );
+                                                    }
+                                                    cx.notify();
+                                                });
+                                            },
+                                        )
+                                },
+                                on_play_url: {
+                                    let weak = weak.clone();
+                                    Rc::new(
+                                            move |_event: &ClickEvent,
+                                                  _window: &mut Window,
+                                                  app: &mut gpui::App| {
+                                                let _ = weak.update(app, |this, cx| {
+                                                    let url = this.url_draft.clone();
+                                                    this.dispatch(
+                                                        PlaybackCommand::OpenUrl(url),
+                                                        cx,
+                                                    );
+                                                });
+                                            },
+                                        )
+                                },
+                                on_focus_url: {
+                                    let weak = weak.clone();
+                                    Rc::new(
+                                            move |_event: &ClickEvent,
+                                                  window: &mut Window,
+                                                  app: &mut gpui::App| {
+                                                let _ = weak.update(app, |this, cx| {
+                                                    this.url_focus_handle.focus(window, cx);
+                                                    cx.notify();
+                                                });
+                                            },
+                                        )
+                                },
+                                url_draft,
+                                url_focused,
+                                url_focus_handle: self.url_focus_handle.clone(),
                                 on_play_library: {
                                     let weak = weak.clone();
                                     Rc::new(
-                                        move |id: i64,
-                                              _event: &ClickEvent,
-                                              _window: &mut Window,
-                                              app: &mut gpui::App| {
-                                            let _ = weak.update(app, |this, cx| {
-                                                this.dispatch(
-                                                    PlaybackCommand::PlayLibraryItem(id),
-                                                    cx,
-                                                );
-                                            });
-                                        },
-                                    )
+                                            move |id: i64,
+                                                  _event: &ClickEvent,
+                                                  _window: &mut Window,
+                                                  app: &mut gpui::App| {
+                                                let _ = weak.update(app, |this, cx| {
+                                                    this.dispatch(
+                                                        PlaybackCommand::PlayLibraryItem(id),
+                                                        cx,
+                                                    );
+                                                });
+                                            },
+                                        )
                                 },
                                 on_play_history: {
                                     let weak = weak.clone();
                                     Rc::new(
-                                        move |id: i64,
-                                              _event: &ClickEvent,
-                                              _window: &mut Window,
-                                              app: &mut gpui::App| {
-                                            let _ = weak.update(app, |this, cx| {
-                                                this.dispatch(
-                                                    PlaybackCommand::PlayHistoryItem(id),
-                                                    cx,
-                                                );
-                                            });
-                                        },
-                                    )
+                                            move |id: i64,
+                                                  _event: &ClickEvent,
+                                                  _window: &mut Window,
+                                                  app: &mut gpui::App| {
+                                                let _ = weak.update(app, |this, cx| {
+                                                    this.dispatch(
+                                                        PlaybackCommand::PlayHistoryItem(id),
+                                                        cx,
+                                                    );
+                                                });
+                                            },
+                                        )
                                 },
                                 on_toggle_favorite: {
                                     let weak = weak.clone();
                                     Rc::new(
-                                        move |id: i64,
-                                              _event: &ClickEvent,
-                                              _window: &mut Window,
-                                              app: &mut gpui::App| {
-                                            let _ = weak.update(app, |this, cx| {
-                                                this.dispatch(
-                                                    PlaybackCommand::ToggleFavorite(id),
-                                                    cx,
-                                                );
-                                            });
-                                        },
-                                    )
+                                            move |id: i64,
+                                                  _event: &ClickEvent,
+                                                  _window: &mut Window,
+                                                  app: &mut gpui::App| {
+                                                let _ = weak.update(app, |this, cx| {
+                                                    this.dispatch(
+                                                        PlaybackCommand::ToggleFavorite(id),
+                                                        cx,
+                                                    );
+                                                });
+                                            },
+                                        )
                                 },
                             },
                         )),
@@ -465,16 +684,33 @@ impl Render for AppShell {
                         this.dispatch(PlaybackCommand::CycleSpeedForward, cx);
                     }),
                     on_progress_down: cx.listener(|this, event: &MouseDownEvent, _window, cx| {
-                        this.seek_from_track(this.progress_bounds, event, cx);
+                        this.track_drag = Some(TrackDrag::Progress);
+                        this.seek_from_position(this.progress_bounds, event.position, false, cx);
                     }),
                     on_volume_track_down: cx.listener(
                         |this, event: &MouseDownEvent, _window, cx| {
-                            this.volume_from_track(this.volume_bounds, event, cx);
+                            this.track_drag = Some(TrackDrag::Volume);
+                            this.volume_from_position(this.volume_bounds, event.position, cx);
                         },
                     ),
                     on_progress_bounds: progress_bounds_cb,
                     on_volume_bounds: volume_bounds_cb,
                 },
             ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::track_ratio;
+    use gpui::{bounds, point, px, size};
+
+    #[test]
+    fn should_compute_track_ratio_from_pointer() {
+        let track = bounds(point(px(10.0), px(0.0)), size(px(100.0), px(10.0)));
+        assert!((track_ratio(track, point(px(10.0), px(0.0))) - 0.0).abs() < 0.001);
+        assert!((track_ratio(track, point(px(60.0), px(0.0))) - 0.5).abs() < 0.001);
+        assert!((track_ratio(track, point(px(110.0), px(0.0))) - 1.0).abs() < 0.001);
+        assert!((track_ratio(track, point(px(0.0), px(0.0))) - 0.0).abs() < 0.001);
     }
 }

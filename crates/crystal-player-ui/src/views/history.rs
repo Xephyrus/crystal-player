@@ -23,6 +23,11 @@ pub fn history_view(
         let on_play = on_play_history.clone();
         let title: SharedString = entry.title.clone().into();
         let progress: SharedString = entry.progress_label.clone().into();
+        let subtitle: SharedString = if entry.is_stream {
+            "Stream · click to resume".into()
+        } else {
+            "Click to resume".into()
+        };
         rows.push(
             div()
                 .id(SharedString::from(format!("history-{id}")))
@@ -44,15 +49,29 @@ pub fn history_view(
                         .gap(space(SPACE_1))
                         .child(
                             div()
-                                .text_size(font_size(FONT_BODY))
-                                .text_color(theme.text_primary())
-                                .child(title),
+                                .flex()
+                                .items_center()
+                                .gap(space(SPACE_2))
+                                .child(
+                                    div()
+                                        .text_size(font_size(FONT_BODY))
+                                        .text_color(theme.text_primary())
+                                        .child(title),
+                                )
+                                .when(entry.is_stream, |row| {
+                                    row.child(
+                                        div()
+                                            .text_size(font_size(FONT_CAPTION))
+                                            .text_color(theme.accent())
+                                            .child("Stream"),
+                                    )
+                                }),
                         )
                         .child(
                             div()
                                 .text_size(font_size(FONT_CAPTION))
                                 .text_color(theme.text_muted())
-                                .child("Click to resume"),
+                                .child(subtitle),
                         ),
                 )
                 .child(
@@ -83,7 +102,9 @@ pub fn history_view(
                 div()
                     .text_size(font_size(FONT_CAPTION))
                     .text_color(theme.text_muted())
-                    .child("Paused or stopped local tracks will appear here for quick resume."),
+                    .child(
+                        "Paused or stopped local tracks and http(s) streams appear here for resume.",
+                    ),
             )
             .into_any_element()
     } else {

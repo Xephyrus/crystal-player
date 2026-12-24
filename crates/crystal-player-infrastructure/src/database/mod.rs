@@ -19,6 +19,10 @@ const MIGRATIONS: &[(i64, &str)] = &[
         2,
         include_str!("../../../../migrations/0002_media_item_fingerprints.sql"),
     ),
+    (
+        3,
+        include_str!("../../../../migrations/0003_session_queue.sql"),
+    ),
 ];
 
 /// Returns the default SQLite database path inside the per-user data directory.

@@ -3,23 +3,24 @@
 use crystal_player_common::{cycle_playback_speed, resolve_demo_media_path};
 use crystal_player_domain::{
     LibraryError, LibraryMedia, MediaItem, MediaLibrary, MediaSource, PlaybackHistoryEntry,
-    PlaybackProgress, PlaybackQueue, PlaybackState, QueueError,
+    PlaybackProgress, PlaybackQueue, PlaybackState, QueueError, SessionQueue, SessionQueueEntry,
 };
 use crystal_player_engine::{EngineError, MediaEngine, create_default_engine};
 use crystal_player_infrastructure::absolute_library_path;
+use crystal_player_infrastructure::has_audio_extension;
 use crystal_player_infrastructure::is_filesystem_root;
 use crystal_player_infrastructure::normalize_library_path;
 use crystal_player_infrastructure::platform::default_music_dir;
 use crystal_player_infrastructure::repositories::SqliteMediaLibrary;
-use crystal_player_infrastructure::resolve_cover_path;
 use crystal_player_infrastructure::scanner::scan_media_folder;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
+use super::library_io::{LibraryCacheSnapshot, LibraryIoQueue};
 use super::{
     HistoryEntryView, LibraryEntryView, NavigationSection, NavigationState, PlaybackSnapshot,
     QueueEntryView, format_clock,
@@ -48,6 +49,14 @@ pub struct AppState {
     library_message: Option<String>,
     /// In-flight background library scan receiver.
     scan_receiver: Option<Receiver<Result<ScanCompletion, LibraryError>>>,
+    /// Last time progress was auto-saved while playing.
+    last_progress_autosave: Option<Instant>,
+    /// Position recorded by the last auto-save (skip redundant writes).
+    last_autosaved_position: Option<Duration>,
+    /// Serial writer for progress / session persistence (avoids async/sync races).
+    library_io: Option<LibraryIoQueue>,
+    /// In-flight async library/history/favorites cache reload.
+    cache_reload_rx: Option<Receiver<LibraryCacheSnapshot>>,
 }
 
 struct ScanCompletion {
@@ -110,6 +119,10 @@ impl AppState {
             favorite_ids: HashSet::new(),
             library_message: None,
             scan_receiver: None,
+            last_progress_autosave: None,
+            last_autosaved_position: None,
+            library_io: None,
+            cache_reload_rx: None,
         }
     }
 
@@ -124,39 +137,72 @@ impl AppState {
     }
 
     fn attach_library(&mut self, library: Arc<dyn MediaLibrary>) {
+        self.library_io = Some(LibraryIoQueue::start(library.clone()));
         self.library = Some(library);
         self.reload_library_cache();
+        self.restore_session_queue();
+    }
+
+    /// Updates the sticky playing-item cover after a background resolve.
+    pub fn set_playing_thumbnail(&mut self, thumbnail: Option<PathBuf>) {
+        if let Some(item) = self.playing_item.as_mut() {
+            item.thumbnail = thumbnail;
+        }
+    }
+
+    /// Returns whether the sticky playing item already has a cover path.
+    pub fn playing_has_thumbnail(&self) -> bool {
+        self.playing_item
+            .as_ref()
+            .is_some_and(|item| item.thumbnail.is_some())
+    }
+
+    /// Returns the current playing source path when it is a local file.
+    pub fn playing_file_path(&self) -> Option<PathBuf> {
+        match self.playing_item.as_ref().map(|item| &item.source) {
+            Some(MediaSource::File(path)) => Some(path.clone()),
+            _ => None,
+        }
     }
 
     fn reload_library_cache(&mut self) {
-        let Some(library) = self.library.clone() else {
+        let Some(io) = self.library_io.as_ref() else {
             return;
         };
-        match library.list_library() {
-            Ok(items) => self.library_cache = items,
-            Err(error) => {
-                warn!(%error, "failed to load media library");
-                self.library_message = Some(format!("Library read failed: {error}"));
-            }
+        let snapshot = io.load_caches_and_wait();
+        self.apply_library_cache_snapshot(snapshot);
+    }
+
+    fn reload_library_cache_async(&mut self) {
+        let Some(io) = self.library_io.as_ref() else {
+            return;
+        };
+        let (tx, rx) = mpsc::channel();
+        io.enqueue_load_caches(tx);
+        self.cache_reload_rx = Some(rx);
+    }
+
+    fn apply_library_cache_snapshot(&mut self, snapshot: LibraryCacheSnapshot) {
+        self.library_cache = snapshot.library;
+        self.history_cache = snapshot.history;
+        self.favorite_ids = snapshot.favorite_ids;
+        if let Some(message) = snapshot.message {
+            self.library_message = Some(message);
         }
-        match library.list_history() {
-            Ok(entries) => self.history_cache = entries,
-            Err(error) => {
-                warn!(%error, "failed to load playback history");
-                if self.library_message.is_none() {
-                    self.library_message = Some(format!("History read failed: {error}"));
-                }
+    }
+
+    fn poll_library_cache_reload(&mut self) {
+        let Some(receiver) = self.cache_reload_rx.as_ref() else {
+            return;
+        };
+        match receiver.try_recv() {
+            Ok(snapshot) => {
+                self.cache_reload_rx = None;
+                self.apply_library_cache_snapshot(snapshot);
             }
-        }
-        match library.list_favorites() {
-            Ok(items) => {
-                self.favorite_ids = items.into_iter().map(|item| item.id).collect();
-            }
-            Err(error) => {
-                warn!(%error, "failed to load favorites");
-                if self.library_message.is_none() {
-                    self.library_message = Some(format!("Favorites read failed: {error}"));
-                }
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => {
+                self.cache_reload_rx = None;
             }
         }
     }
@@ -208,7 +254,10 @@ impl AppState {
     pub fn playback_snapshot(&mut self) -> PlaybackSnapshot {
         self.poll_engine();
         self.poll_library_scan();
+        self.poll_library_upsert();
+        self.poll_library_cache_reload();
         self.maybe_auto_advance();
+        self.maybe_autosave_progress();
         self.snapshot_from_engine()
     }
 
@@ -250,16 +299,17 @@ impl AppState {
             PlaybackCommand::Play => self.engine.play()?,
             PlaybackCommand::Pause => {
                 self.engine.pause()?;
-                self.persist_current_progress();
+                // User-driven pause must flush progress before the next action.
+                self.persist_current_progress_sync();
             }
             PlaybackCommand::Stop => {
-                self.persist_current_progress();
+                self.persist_current_progress_sync();
                 self.engine.stop()?;
             }
             PlaybackCommand::TogglePlayPause => {
                 if self.engine.get_state().is_playing() {
                     self.engine.pause()?;
-                    self.persist_current_progress();
+                    self.persist_current_progress_sync();
                 } else if self.engine.current_media().is_some() {
                     self.engine.play()?;
                 } else if let Some(item) = self.queue.current().cloned() {
@@ -310,12 +360,14 @@ impl AppState {
                             .into(),
                     )
                 })?;
-                let item = media_item_with_cover(path);
+                // Cover art is resolved off the UI thread by the shell after load.
+                let item = MediaItem::from_file_path(path);
                 // Load first so a failed load does not leave the queue pointing
                 // at an item that is not playing.
                 self.load_media(&item)?;
                 self.queue.push(item, true);
                 self.auto_advanced_from = None;
+                self.persist_session_queue_async();
                 self.navigate_to(NavigationSection::Player);
             }
             PlaybackCommand::PlayNext => {
@@ -344,11 +396,19 @@ impl AppState {
                     return Err(error.into());
                 }
                 self.engine.play()?;
+                self.persist_session_queue_async();
                 self.navigate_to(NavigationSection::Player);
             }
             PlaybackCommand::ClearQueue => {
                 self.queue.clear();
                 self.auto_advanced_from = None;
+                self.persist_session_queue_async();
+            }
+            PlaybackCommand::OpenPaths(paths) => {
+                self.open_paths(paths)?;
+            }
+            PlaybackCommand::OpenUrl(url) => {
+                self.open_url(url)?;
             }
             PlaybackCommand::ScanLibrary(scope) => {
                 self.start_library_scan(scope)?;
@@ -394,9 +454,14 @@ impl AppState {
     }
 
     fn load_media(&mut self, item: &MediaItem) -> Result<(), PlaybackCommandError> {
-        self.persist_current_progress();
+        // Flush prior item progress before replacing the engine media.
+        self.persist_current_progress_sync();
         self.engine.load(&item.source)?;
         self.playing_item = Some(item.clone());
+        // Autosave cooldown / position are per-source; reset so the new track
+        // is not gated by the previous item's wall-clock or Duration value.
+        self.last_progress_autosave = None;
+        self.last_autosaved_position = None;
         self.apply_saved_resume_position();
         Ok(())
     }
@@ -428,6 +493,7 @@ impl AppState {
             let _ = self.queue.select_previous();
         }
         self.engine.play()?;
+        self.persist_session_queue_async();
         Ok(())
     }
 
@@ -482,6 +548,7 @@ impl AppState {
                 if let Err(error) = self.engine.play() {
                     self.status_message = Some(error.to_string());
                 }
+                self.persist_session_queue_async();
             }
             Err(error) => {
                 self.status_message = Some(error.to_string());
@@ -527,6 +594,7 @@ impl AppState {
                         .map(format_clock)
                         .unwrap_or_else(|| "--:--".to_owned())
                 ),
+                is_stream: looks_like_url_key(&entry.source_path),
             })
             .collect()
     }
@@ -657,28 +725,26 @@ impl AppState {
     }
 
     fn reload_history_cache(&mut self) {
-        let Some(library) = self.library.clone() else {
-            return;
-        };
-        match library.list_history() {
-            Ok(entries) => self.history_cache = entries,
-            Err(error) => {
-                warn!(%error, "failed to reload playback history");
-                self.library_message = Some(format!("History read failed: {error}"));
-            }
-        }
+        // Keep list_* reads on the serial IO worker (async so scan completion
+        // does not block the UI thread on a second round-trip).
+        self.reload_library_cache_async();
     }
 
     fn play_library_item(&mut self, id: i64) -> Result<(), PlaybackCommandError> {
-        let library = self.require_library()?;
-        let row = library
-            .get_library_item(id)?
-            .ok_or(LibraryError::NotFound(id))?;
-        let item = row.to_media_item();
+        let item = if let Some(row) = self.library_cache.iter().find(|media| media.id == id) {
+            row.to_media_item()
+        } else {
+            let library = self.require_library()?;
+            library
+                .get_library_item(id)?
+                .ok_or(LibraryError::NotFound(id))?
+                .to_media_item()
+        };
         self.load_media(&item)?;
         self.queue.push(item, true);
         self.auto_advanced_from = None;
         self.engine.play()?;
+        self.persist_session_queue_async();
         self.navigate_to(NavigationSection::Player);
         Ok(())
     }
@@ -688,28 +754,90 @@ impl AppState {
         let entry = library
             .get_history_entry(id)?
             .ok_or(LibraryError::NotFound(id))?;
-        let item = match library.find_media_by_path(&entry.source_path)? {
-            Some(row) => row.to_media_item(),
-            None => {
-                let mut item = MediaItem::from_file_path(&entry.source_path);
-                item.title = entry.title.clone();
-                item.duration = entry.duration;
-                item
+        let item = if looks_like_url_key(&entry.source_path) {
+            let mut item = MediaItem::from_url(entry.source_path.to_string_lossy().into_owned());
+            item.title = entry.title.clone();
+            item.duration = entry.duration;
+            item
+        } else {
+            match library.find_media_by_path(&entry.source_path)? {
+                Some(row) => row.to_media_item(),
+                None => {
+                    let mut item = MediaItem::from_file_path(&entry.source_path);
+                    item.title = entry.title.clone();
+                    item.duration = entry.duration;
+                    item
+                }
             }
         };
         self.load_media(&item)?;
         self.queue.push(item, true);
         self.auto_advanced_from = None;
         self.engine.play()?;
+        self.persist_session_queue_async();
+        self.navigate_to(NavigationSection::Player);
+        Ok(())
+    }
+
+    fn open_paths(&mut self, paths: Vec<PathBuf>) -> Result<(), PlaybackCommandError> {
+        let audio_paths: Vec<PathBuf> = paths
+            .into_iter()
+            .map(|path| absolute_library_path(&path))
+            .filter(|path| path.is_file() && has_audio_extension(path))
+            .collect();
+        if audio_paths.is_empty() {
+            return Err(
+                LibraryError::Unavailable("no supported audio files were selected".into()).into(),
+            );
+        }
+
+        let mut first_index = None;
+        for path in &audio_paths {
+            let item = MediaItem::from_file_path(path.clone());
+            let index = self.queue.push(item, false);
+            if first_index.is_none() {
+                first_index = Some(index);
+            }
+        }
+        let index = first_index.expect("audio_paths non-empty");
+        let item = self.queue.items()[index].clone();
+        self.auto_advanced_from = None;
+        self.load_media(&item)?;
+        self.queue.select(index)?;
+        self.engine.play()?;
+        self.persist_session_queue_async();
+        if let Some(io) = self.library_io.as_ref() {
+            io.enqueue_upsert_paths(audio_paths);
+        }
+        self.navigate_to(NavigationSection::Player);
+        Ok(())
+    }
+
+    fn open_url(&mut self, url: String) -> Result<(), PlaybackCommandError> {
+        let url = validate_http_url(&url)?;
+        let item = MediaItem::from_url(url);
+        self.status_message = Some(format!("Opening stream: {}", item.title));
+        self.library_message = Some(format!("Opening stream: {}", item.title));
+        self.load_media(&item)?;
+        self.queue.push(item, true);
+        self.auto_advanced_from = None;
+        self.engine.play()?;
+        self.persist_session_queue_async();
+        self.library_message =
+            Some("Streaming http(s) via mpv — scrub and resume work like local files.".into());
         self.navigate_to(NavigationSection::Player);
         Ok(())
     }
 
     fn toggle_favorite(&mut self, id: i64) -> Result<(), PlaybackCommandError> {
-        let library = self.require_library()?;
-        if library.get_library_item(id)?.is_none() {
-            return Err(LibraryError::NotFound(id).into());
+        let in_cache = self.library_cache.iter().any(|media| media.id == id);
+        if !in_cache {
+            let library = self.require_library()?;
+            if library.get_library_item(id)?.is_none() {
+                return Err(LibraryError::NotFound(id).into());
+            }
         }
+        let library = self.require_library()?;
         let is_favorite = !self.favorite_ids.contains(&id);
         library.set_favorite(id, is_favorite)?;
         if is_favorite {
@@ -729,20 +857,21 @@ impl AppState {
     }
 
     fn apply_saved_resume_position(&mut self) {
-        let Some(library) = self.library.clone() else {
+        let Some(io) = self.library_io.as_ref() else {
             return;
         };
         let Some(media) = self.engine.current_media() else {
             return;
         };
-        let MediaSource::File(path) = &media.source else {
-            return;
+        let key = match &media.source {
+            MediaSource::File(path) => path.clone(),
+            MediaSource::Url(url) => PathBuf::from(url),
         };
-        match library.resume_position(path) {
+        match io.resume_position_and_wait(key.clone()) {
             Ok(Some(position)) => {
                 if should_resume(position, self.engine.get_duration()) {
                     if let Err(error) = self.engine.seek(position) {
-                        warn!(%error, path = %path.display(), "failed to seek to saved resume position");
+                        warn!(%error, key = %key.display(), "failed to seek to saved resume position");
                     }
                 }
             }
@@ -754,11 +883,26 @@ impl AppState {
         }
     }
 
-    /// Persists the current position for local-file playback (best effort).
+    /// Persists the current position for file/URL playback (best effort, async).
     fn persist_current_progress(&mut self) {
-        let Some(library) = self.library.clone() else {
+        let Some(progress) = self.current_progress_payload() else {
             return;
         };
+        if let Some(io) = self.library_io.as_ref() {
+            io.enqueue_progress(progress);
+        }
+    }
+
+    fn persist_current_progress_sync(&mut self) {
+        let Some(progress) = self.current_progress_payload() else {
+            return;
+        };
+        if let Some(io) = self.library_io.as_ref() {
+            io.write_progress_and_wait(progress);
+        }
+    }
+
+    fn current_progress_payload(&self) -> Option<PlaybackProgress> {
         let state = self.engine.get_state();
         if matches!(
             state,
@@ -767,34 +911,147 @@ impl AppState {
                 | PlaybackState::Error
                 | PlaybackState::Stopped
         ) {
-            return;
+            return None;
         }
-        let Some(media) = self.current_media_with_cover() else {
-            return;
-        };
-        let MediaSource::File(source_path) = &media.source else {
-            return;
+        let media = self.current_media_with_cover()?;
+        let source_path = match &media.source {
+            MediaSource::File(path) => path.clone(),
+            MediaSource::Url(url) => PathBuf::from(url),
         };
         let position = self.engine.get_position();
         if position.is_zero() && state != PlaybackState::Ended {
-            return;
+            return None;
         }
-        let progress = PlaybackProgress {
-            source_path: source_path.clone(),
+        Some(PlaybackProgress {
+            source_path,
             title: media.title,
             position,
             duration: self.engine.get_duration(),
+        })
+    }
+
+    fn maybe_autosave_progress(&mut self) {
+        if !self.engine.get_state().is_playing() {
+            return;
+        }
+        let position = self.engine.get_position();
+        if position < Duration::from_secs(5) {
+            return;
+        }
+        if self
+            .last_autosaved_position
+            .is_some_and(|saved| saved == position)
+        {
+            return;
+        }
+        let due = self
+            .last_progress_autosave
+            .is_none_or(|at| at.elapsed() >= Duration::from_secs(5));
+        if !due {
+            return;
+        }
+        self.persist_current_progress();
+        self.last_progress_autosave = Some(Instant::now());
+        self.last_autosaved_position = Some(position);
+    }
+
+    fn restore_session_queue(&mut self) {
+        let Some(io) = self.library_io.as_ref() else {
+            return;
         };
-        if let Err(error) = library.record_progress(&progress) {
-            warn!(%error, "failed to save playback progress");
-            self.library_message = Some(format!("Failed to save playback progress: {error}"));
+        let session = match io.load_session_and_wait() {
+            Ok(session) => session,
+            Err(error) => {
+                warn!(%error, "failed to restore session queue");
+                return;
+            }
+        };
+        if session.entries.is_empty() {
+            return;
+        }
+        let desired_current = session.current_index;
+        let original_len = session.entries.len();
+        let mut restored_current = None;
+        self.queue.clear();
+        for (original_index, entry) in session.entries.into_iter().enumerate() {
+            let mut item = match entry.source {
+                MediaSource::File(path) => {
+                    let path = absolute_library_path(&path);
+                    if !path.is_file() {
+                        warn!(
+                            path = %path.display(),
+                            "skipping missing local file from session queue"
+                        );
+                        continue;
+                    }
+                    MediaItem::from_file_path(path)
+                }
+                MediaSource::Url(url) => MediaItem::from_url(url),
+            };
+            item.title = entry.title;
+            let new_index = self.queue.push(item, false);
+            if desired_current == Some(original_index) {
+                restored_current = Some(new_index);
+            }
+        }
+        if let Some(index) = restored_current {
+            let _ = self.queue.select(index);
+        } else if !self.queue.items().is_empty() {
+            let _ = self.queue.select(0);
+        }
+        // Persist a cleaned queue when missing files were dropped.
+        if self.queue.items().len() != original_len {
+            self.persist_session_queue_async();
+        }
+        // Do not auto-play on launch.
+    }
+
+    fn poll_library_upsert(&mut self) {
+        let dirty = self
+            .library_io
+            .as_ref()
+            .is_some_and(LibraryIoQueue::take_library_dirty);
+        if dirty {
+            // Upsert already finished on the worker; a short barrier read keeps
+            // the Library page current without an extra async hop.
+            self.reload_library_cache();
+        }
+    }
+
+    fn persist_session_queue_async(&self) {
+        let Some(io) = self.library_io.as_ref() else {
+            return;
+        };
+        io.enqueue_session(self.session_queue_snapshot());
+    }
+
+    fn persist_session_queue_sync(&self) {
+        let Some(io) = self.library_io.as_ref() else {
+            return;
+        };
+        io.write_session_and_wait(self.session_queue_snapshot());
+    }
+
+    fn session_queue_snapshot(&self) -> SessionQueue {
+        SessionQueue {
+            entries: self
+                .queue
+                .items()
+                .iter()
+                .map(|item| SessionQueueEntry {
+                    source: item.source.clone(),
+                    title: item.title.clone(),
+                })
+                .collect(),
+            current_index: self.queue.current_index(),
         }
     }
 }
 
 impl Drop for AppState {
     fn drop(&mut self) {
-        self.persist_current_progress();
+        self.persist_current_progress_sync();
+        self.persist_session_queue_sync();
     }
 }
 
@@ -825,11 +1082,31 @@ fn resolve_prune_count(
     if inventory_complete { prune() } else { Ok(0) }
 }
 
-fn media_item_with_cover(path: impl AsRef<Path>) -> MediaItem {
-    let path = path.as_ref();
-    let mut item = MediaItem::from_file_path(path);
-    item.thumbnail = resolve_cover_path(path);
-    item
+fn validate_http_url(raw: &str) -> Result<String, LibraryError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(LibraryError::Unavailable("URL is empty".into()));
+    }
+    // Reject control / exotic whitespace; encode ordinary spaces for paste UX.
+    if trimmed.chars().any(|ch| ch.is_whitespace() && ch != ' ') {
+        return Err(LibraryError::Unavailable(
+            "URL must not contain whitespace".into(),
+        ));
+    }
+    let normalized = trimmed.replace(' ', "%20");
+    let lower = normalized.to_ascii_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+        return Err(LibraryError::Unavailable(
+            "only http:// and https:// URLs are supported".into(),
+        ));
+    }
+    Ok(normalized)
+}
+
+fn looks_like_url_key(path: &Path) -> bool {
+    let raw = path.to_string_lossy();
+    let lower = raw.to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
 }
 
 fn sources_match(left: &MediaSource, right: &MediaSource) -> bool {
@@ -970,8 +1247,8 @@ mod tests {
                 .current_media
                 .as_ref()
                 .and_then(|media| media.thumbnail.as_ref())
-                .is_some(),
-            "demo sidecar cover.png should resolve as thumbnail"
+                .is_none(),
+            "LoadDemo leaves cover to the shell background resolver"
         );
     }
 
@@ -1082,6 +1359,8 @@ mod tests {
             .execute_playback(PlaybackCommand::TogglePlayPause)
             .expect("play");
         assert!(state.playback_snapshot().is_playing());
+        // Simulate shell finishing background cover resolve before ClearQueue.
+        state.set_playing_thumbnail(Some(PathBuf::from("F:/covers/demo.png")));
 
         state
             .execute_playback(PlaybackCommand::ClearQueue)
@@ -1091,13 +1370,13 @@ mod tests {
         assert!(snapshot.queue.is_empty());
         assert!(snapshot.current_media.is_some());
         assert!(snapshot.is_playing());
-        assert!(
+        assert_eq!(
             snapshot
                 .current_media
                 .as_ref()
-                .and_then(|media| media.thumbnail.as_ref())
-                .is_some(),
-            "clearing the queue should keep the playing cover"
+                .and_then(|media| media.thumbnail.as_ref()),
+            Some(&PathBuf::from("F:/covers/demo.png")),
+            "clearing the queue should keep the sticky playing cover"
         );
     }
 
@@ -1166,8 +1445,8 @@ mod tests {
     fn should_keep_queue_index_when_adjacent_load_fails() {
         let mut state = AppState::with_engine(Box::new(FailingLoadEngine::always_fail()));
         let path = resolve_demo_media_path().expect("demo path");
-        state.queue.push(media_item_with_cover(&path), true);
-        state.queue.push(media_item_with_cover(&path), false);
+        state.queue.push(MediaItem::from_file_path(&path), true);
+        state.queue.push(MediaItem::from_file_path(&path), false);
         assert_eq!(state.queue.current_index(), Some(0));
 
         let error = state
@@ -1582,6 +1861,124 @@ mod tests {
         assert_eq!(from_history_snapshot.state, PlaybackState::Playing);
         assert_eq!(from_history_snapshot.title(), "Song Title");
         assert!(from_history_snapshot.position >= Duration::from_secs(42));
+    }
+
+    #[test]
+    fn should_validate_http_urls_for_open_url() {
+        assert!(validate_http_url("https://example.com/a.mp3").is_ok());
+        assert!(validate_http_url("http://example.com/a.mp3").is_ok());
+        assert!(validate_http_url("ftp://example.com/a.mp3").is_err());
+        assert!(validate_http_url("").is_err());
+        assert!(validate_http_url("https://example.com/a\tb.mp3").is_err());
+        assert_eq!(
+            validate_http_url("https://example.com/a b.mp3").expect("space ok"),
+            "https://example.com/a%20b.mp3"
+        );
+    }
+
+    #[test]
+    fn should_open_paths_and_play_first_audio_file() {
+        let path = resolve_demo_media_path().expect("demo path");
+        let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
+        let mut state =
+            AppState::with_engine_and_library(Box::new(MockEngine::new()), library.clone());
+        state
+            .execute_playback(PlaybackCommand::OpenPaths(vec![
+                path.clone(),
+                PathBuf::from("F:/not-audio.txt"),
+            ]))
+            .expect("open paths");
+        let snapshot = state.playback_snapshot();
+        assert_eq!(snapshot.queue.len(), 1);
+        assert_eq!(snapshot.state, PlaybackState::Playing);
+        assert!(snapshot.queue[0].is_current);
+
+        // Open Files upserts into the library on the serial IO worker.
+        state.persist_session_queue_sync();
+        let snapshot = state.playback_snapshot();
+        assert!(
+            !snapshot.library.is_empty(),
+            "opened audio should appear in library after upsert"
+        );
+        assert_eq!(library.list_library().expect("list").len(), 1);
+    }
+
+    #[test]
+    fn should_skip_missing_local_files_when_restoring_session() {
+        let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
+        library
+            .save_session_queue(&SessionQueue {
+                entries: vec![
+                    SessionQueueEntry {
+                        source: MediaSource::File(PathBuf::from(
+                            "F:/crystal-player/missing-session-track.mp3",
+                        )),
+                        title: "Missing".into(),
+                    },
+                    SessionQueueEntry {
+                        source: MediaSource::Url("https://example.com/keep.mp3".into()),
+                        title: "Keep".into(),
+                    },
+                ],
+                current_index: Some(0),
+            })
+            .expect("save session");
+
+        let mut restored =
+            AppState::with_engine_and_library(Box::new(MockEngine::new()), library.clone());
+        let snapshot = restored.playback_snapshot();
+        assert_eq!(snapshot.queue.len(), 1);
+        assert_eq!(snapshot.queue[0].title, "Keep");
+        assert!(snapshot.queue[0].is_current);
+        assert!(!snapshot.is_playing());
+
+        restored.persist_session_queue_sync();
+        let cleaned = library.load_session_queue().expect("load cleaned");
+        assert_eq!(cleaned.entries.len(), 1);
+        assert_eq!(cleaned.current_index, Some(0));
+    }
+
+    #[test]
+    fn should_open_https_url_into_queue() {
+        let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
+        let mut state = AppState::with_engine_and_library(Box::new(MockEngine::new()), library);
+        state
+            .execute_playback(PlaybackCommand::OpenUrl(
+                "https://example.com/stream.mp3".into(),
+            ))
+            .expect("open url");
+        let snapshot = state.playback_snapshot();
+        assert_eq!(snapshot.queue.len(), 1);
+        assert_eq!(snapshot.state, PlaybackState::Playing);
+        assert!(snapshot.is_streaming());
+        assert!(snapshot.title().contains("example.com"));
+    }
+
+    #[test]
+    fn should_restore_session_queue_without_autoplay() {
+        let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
+        {
+            let mut state =
+                AppState::with_engine_and_library(Box::new(MockEngine::new()), library.clone());
+            state
+                .execute_playback(PlaybackCommand::OpenUrl(
+                    "https://example.com/one.mp3".into(),
+                ))
+                .expect("open first");
+            state
+                .execute_playback(PlaybackCommand::OpenUrl(
+                    "https://example.com/two.mp3".into(),
+                ))
+                .expect("open second");
+            state.persist_session_queue_sync();
+        }
+        let mut restored =
+            AppState::with_engine_and_library(Box::new(MockEngine::new()), library.clone());
+        let snapshot = restored.playback_snapshot();
+        assert_eq!(snapshot.queue.len(), 2);
+        assert!(!snapshot.is_playing());
+        assert_eq!(snapshot.state, PlaybackState::Idle);
+        assert!(snapshot.queue[1].is_current);
     }
 
     #[test]

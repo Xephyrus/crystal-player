@@ -2,8 +2,9 @@
 
 ## Status
 
-Accepted — Phase 4 / 4.1 implementation (media library, playback history, resume,
-favorites, incremental rescan, prune, and folder picker).
+Accepted — Phase 4 / 4.1 / 5.1 implementation (media library, playback history,
+resume, favorites, incremental rescan, prune, folder picker, session queue, and
+serial `crystal-library-io` worker).
 
 ## Context
 
@@ -67,9 +68,10 @@ must not touch SQLite directly and that scanning must not block the UI thread.
 ### Negative / known limits
 
 - The bundled SQLite dependency increases compile time and binary size.
-- Apart from scanning, small repository reads/writes (library/history caches,
-  progress saves) still run synchronously in `AppState` on the UI thread and
-  should move to a database worker in a later increment.
+- Scanning remains on its own `crystal-library-scan` thread. Progress, session,
+  open-file upserts, library/history/favorites list reads, resume lookups, and
+  session restore share a serial `crystal-library-io` worker; the UI keeps
+  in-memory caches polled from that worker.
 - `lofty` covers common audio containers; FFmpeg-based probing and video-frame
   covers are still pending.
 - Phase 4.1 stores `file_size_bytes` / `mtime_ms` on `media_items` so rescans
@@ -80,6 +82,11 @@ must not touch SQLite directly and that scanning must not block the UI thread.
 - Library path keys are normalized (`\` → `/`, Windows ASCII-lowercase) so
   fingerprints and prune stay stable across picker/shell path variants. Drive
   roots are rejected; Choose Folder is blocked while a scan is already running.
+- Phase 5.1 adds `session_queue_entries` / `session_state` (migration 0003) so
+  the in-memory queue restores across restarts without autoplay; progress and
+  session writes are asynchronous through `crystal-library-io`; http(s) URLs
+  share the history key space and surface light Stream chrome in Player /
+  History (not a full streaming console).
 
 ## Related
 
@@ -87,4 +94,5 @@ must not touch SQLite directly and that scanning must not block the UI thread.
 - [MAIN.md](../MAIN.md) — Phase 4
 - [MEDIA_ENGINE.md](../MEDIA_ENGINE.md)
 - Migrations: [0001_phase4_media_library.sql](../../migrations/0001_phase4_media_library.sql),
-  [0002_media_item_fingerprints.sql](../../migrations/0002_media_item_fingerprints.sql)
+  [0002_media_item_fingerprints.sql](../../migrations/0002_media_item_fingerprints.sql),
+  [0003_session_queue.sql](../../migrations/0003_session_queue.sql)

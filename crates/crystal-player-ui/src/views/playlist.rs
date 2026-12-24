@@ -1,4 +1,4 @@
-//! Playlist page: in-memory playback queue (Phase 3.2).
+//! Playlist page: in-memory playback queue (Phase 3.2 / 5.1 session restore).
 
 use crate::components::player::queue_list;
 use crate::theme::{
@@ -8,7 +8,7 @@ use crate::theme::{
 use crystal_player_application::PlaybackSnapshot;
 use gpui::{App, ClickEvent, IntoElement, SharedString, Window, div, prelude::*};
 
-use super::ContentHandlers;
+use super::{ClickHandler, ContentHandlers};
 
 /// Renders the Playlist section backed by the in-memory playback queue.
 pub fn playlist_view<Select, Clear, Fullscreen>(
@@ -24,7 +24,8 @@ where
     let queue_count = snapshot.queue.len();
     let heading: SharedString = format!("Playlist · Queue ({queue_count})").into();
     let hint: SharedString =
-        "In-memory queue for Phase 3.2. Persistent playlists arrive in a later phase.".into();
+        "Session queue is restored on launch (no autoplay). Use Open Files on Library to add tracks."
+            .into();
 
     div()
         .flex()
@@ -43,7 +44,19 @@ where
                         .text_color(theme.text_primary())
                         .child(heading),
                 )
-                .child(clear_button(theme, handlers.on_clear_queue)),
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(space(SPACE_2))
+                        .child(action_button(
+                            "playlist-open-files",
+                            "Open Files",
+                            theme,
+                            handlers.on_open_files.clone(),
+                        ))
+                        .child(clear_button(theme, handlers.on_clear_queue)),
+                ),
         )
         .child(
             div()
@@ -65,8 +78,22 @@ fn clear_button(
     theme: Theme,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    action_button(
+        "playlist-clear-queue",
+        "Clear Queue",
+        theme,
+        std::rc::Rc::new(on_click),
+    )
+}
+
+fn action_button(
+    id: &'static str,
+    label: &'static str,
+    theme: Theme,
+    on_click: ClickHandler,
+) -> impl IntoElement {
     div()
-        .id("playlist-clear-queue")
+        .id(id)
         .px(space(SPACE_3))
         .py(space(SPACE_2))
         .rounded(radius(RADIUS_MD))
@@ -75,6 +102,6 @@ fn clear_button(
         .text_color(theme.text_primary())
         .hover(|style| style.opacity(0.9))
         .cursor_pointer()
-        .child("Clear Queue")
-        .on_click(on_click)
+        .child(label)
+        .on_click(move |event, window, cx| on_click(event, window, cx))
 }

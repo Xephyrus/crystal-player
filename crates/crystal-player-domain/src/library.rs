@@ -116,7 +116,7 @@ pub struct PlaybackHistoryEntry {
 /// Progress payload written by the application when playback pauses/stops/switches.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlaybackProgress {
-    /// Source path on disk.
+    /// Source path on disk, or URL string stored as a path-like key.
     pub source_path: PathBuf,
     /// Display title at save time.
     pub title: String,
@@ -124,6 +124,24 @@ pub struct PlaybackProgress {
     pub position: Duration,
     /// Known duration when saved.
     pub duration: Option<Duration>,
+}
+
+/// One entry in the persisted session playback queue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionQueueEntry {
+    /// File or URL source.
+    pub source: crate::media::MediaSource,
+    /// Display title.
+    pub title: String,
+}
+
+/// Persisted in-memory queue snapshot for restart restore.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SessionQueue {
+    /// Ordered queue entries.
+    pub entries: Vec<SessionQueueEntry>,
+    /// Selected index when the session was saved.
+    pub current_index: Option<usize>,
 }
 
 /// Errors produced by library persistence and scanning.
@@ -178,6 +196,10 @@ pub trait MediaLibrary: Send + Sync {
     fn record_progress(&self, progress: &PlaybackProgress) -> Result<(), LibraryError>;
     /// Returns the saved position for a source path, if any.
     fn resume_position(&self, source_path: &Path) -> Result<Option<Duration>, LibraryError>;
+    /// Replaces the persisted session queue snapshot.
+    fn save_session_queue(&self, queue: &SessionQueue) -> Result<(), LibraryError>;
+    /// Loads the last persisted session queue (empty when none).
+    fn load_session_queue(&self) -> Result<SessionQueue, LibraryError>;
 }
 
 #[cfg(test)]

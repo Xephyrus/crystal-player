@@ -39,4 +39,55 @@ impl MediaItem {
             thumbnail: None,
         }
     }
+
+    /// Creates a media item from a remote URL.
+    pub fn from_url(url: impl Into<String>) -> Self {
+        let url = url.into();
+        let title = display_title_for_url(&url);
+        let id = MediaId::new(url.clone());
+        Self {
+            id,
+            source: MediaSource::Url(url),
+            title,
+            duration: None,
+            thumbnail: None,
+        }
+    }
+}
+
+/// Builds a short stream title from an http(s) URL (file · host).
+pub fn display_title_for_url(url: &str) -> String {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .unwrap_or(url);
+    let (host_path, _) = rest.split_once(['?', '#']).unwrap_or((rest, ""));
+    let parts: Vec<&str> = host_path
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .collect();
+    let Some(host) = parts.first().copied() else {
+        return url.to_owned();
+    };
+    if parts.len() >= 2 {
+        let file = parts[parts.len() - 1].replace("%20", " ");
+        if !file.is_empty() {
+            return format!("{file} · {host}");
+        }
+    }
+    host.to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn should_derive_stream_title_from_url() {
+        assert_eq!(
+            display_title_for_url("https://cdn.example.com/audio/track%20one.mp3?x=1"),
+            "track one.mp3 · cdn.example.com"
+        );
+        assert_eq!(display_title_for_url("http://example.com/"), "example.com");
+    }
 }

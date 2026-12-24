@@ -7,8 +7,8 @@ use crate::filesystem::{
     is_under_library_root, normalize_library_path, normalize_library_path_str,
 };
 use crystal_player_domain::{
-    LibraryError, LibraryMedia, MediaFingerprint, MediaLibrary, PlaybackHistoryEntry,
-    PlaybackProgress, ScannedMedia,
+    LibraryError, LibraryMedia, MediaFingerprint, MediaLibrary, MediaSource, PlaybackHistoryEntry,
+    PlaybackProgress, ScannedMedia, SessionQueue, SessionQueueEntry,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::{Path, PathBuf};
@@ -317,6 +317,91 @@ impl MediaLibrary for SqliteMediaLibrary {
             .map_err(storage_error)?;
         Ok(ms_to_duration(position_ms))
     }
+
+    fn save_session_queue(&self, queue: &SessionQueue) -> Result<(), LibraryError> {
+        let mut connection = self.lock()?;
+        let transaction = connection.transaction().map_err(storage_error)?;
+        transaction
+            .execute("DELETE FROM session_queue_entries", [])
+            .map_err(storage_error)?;
+        {
+            let mut statement = transaction
+                .prepare(
+                    "INSERT INTO session_queue_entries \
+                     (position, source_kind, source_path, title) VALUES (?1, ?2, ?3, ?4)",
+                )
+                .map_err(storage_error)?;
+            for (position, entry) in queue.entries.iter().enumerate() {
+                let (kind, path) = match &entry.source {
+                    MediaSource::File(path) => ("file", path_to_db_string(path)),
+                    MediaSource::Url(url) => ("url", url.clone()),
+                };
+                statement
+                    .execute(params![position as i64, kind, path, entry.title])
+                    .map_err(storage_error)?;
+            }
+        }
+        let current_index = queue
+            .current_index
+            .map(|index| i64::try_from(index).unwrap_or(i64::MAX));
+        transaction
+            .execute(
+                "INSERT INTO session_state (id, current_index, updated_at_ms) \
+                 VALUES (1, ?1, ?2) \
+                 ON CONFLICT(id) DO UPDATE SET \
+                  current_index = excluded.current_index, \
+                  updated_at_ms = excluded.updated_at_ms",
+                params![current_index, now_ms()],
+            )
+            .map_err(storage_error)?;
+        transaction.commit().map_err(storage_error)?;
+        Ok(())
+    }
+
+    fn load_session_queue(&self) -> Result<SessionQueue, LibraryError> {
+        let connection = self.lock()?;
+        let mut statement = connection
+            .prepare(
+                "SELECT position, source_kind, source_path, title FROM session_queue_entries \
+                 ORDER BY position ASC",
+            )
+            .map_err(storage_error)?;
+        let rows = statement
+            .query_map([], |row| {
+                let position: i64 = row.get(0)?;
+                let kind: String = row.get(1)?;
+                let path: String = row.get(2)?;
+                let title: String = row.get(3)?;
+                Ok((position, kind, path, title))
+            })
+            .map_err(storage_error)?;
+        let mut entries = Vec::new();
+        for row in rows {
+            let (_position, kind, path, title) = row.map_err(storage_error)?;
+            let source = match kind.as_str() {
+                "url" => MediaSource::Url(path),
+                _ => MediaSource::File(PathBuf::from(path)),
+            };
+            entries.push(SessionQueueEntry { source, title });
+        }
+        let current_index: Option<i64> = connection
+            .query_row(
+                "SELECT current_index FROM session_state WHERE id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(storage_error)?
+            .flatten();
+        let current_index = current_index.and_then(|index| {
+            let index = usize::try_from(index).ok()?;
+            (index < entries.len()).then_some(index)
+        });
+        Ok(SessionQueue {
+            entries,
+            current_index,
+        })
+    }
 }
 
 fn row_to_library_media(row: &rusqlite::Row<'_>) -> rusqlite::Result<LibraryMedia> {
@@ -346,7 +431,17 @@ fn row_to_history_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<PlaybackHis
 }
 
 fn path_to_db_string(path: &Path) -> String {
-    normalize_library_path(path)
+    let raw = path.to_string_lossy();
+    if looks_like_url(&raw) {
+        raw.into_owned()
+    } else {
+        normalize_library_path(path)
+    }
+}
+
+fn looks_like_url(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
 }
 
 fn duration_to_ms(duration: Option<Duration>) -> Option<i64> {
@@ -633,6 +728,36 @@ mod tests {
                 .expect("favorites after cascade")
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn should_save_and_load_session_queue_with_file_and_url() {
+        use crystal_player_domain::{MediaSource, SessionQueue, SessionQueueEntry};
+
+        let library = SqliteMediaLibrary::open_in_memory().expect("in-memory library");
+        library
+            .save_session_queue(&SessionQueue {
+                entries: vec![
+                    SessionQueueEntry {
+                        source: MediaSource::File(PathBuf::from("F:/music/a.wav")),
+                        title: "Alpha".into(),
+                    },
+                    SessionQueueEntry {
+                        source: MediaSource::Url("https://example.com/b.mp3".into()),
+                        title: "Beta".into(),
+                    },
+                ],
+                current_index: Some(1),
+            })
+            .expect("save session");
+        let loaded = library.load_session_queue().expect("load session");
+        assert_eq!(loaded.entries.len(), 2);
+        assert_eq!(loaded.current_index, Some(1));
+        assert_eq!(loaded.entries[0].title, "Alpha");
+        assert!(matches!(
+            loaded.entries[1].source,
+            MediaSource::Url(ref url) if url == "https://example.com/b.mp3"
+        ));
     }
 
     #[test]

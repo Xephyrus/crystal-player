@@ -1,6 +1,7 @@
 //! Application-level state aggregates.
 
 mod app_state;
+mod library_io;
 mod navigation;
 mod playback_snapshot;
 

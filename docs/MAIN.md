@@ -45,7 +45,8 @@ crystal-player/
 │   └── decisions/
 ├── migrations/
 │   ├── 0001_phase4_media_library.sql
-│   └── 0002_media_item_fingerprints.sql
+│   ├── 0002_media_item_fingerprints.sql
+│   └── 0003_session_queue.sql
 ├── resources/
 │   └── demo/
 │       ├── sample.wav
@@ -116,8 +117,8 @@ crystal-player-app
 - 倍速：预设循环（0.5–2.0x），命令 `SetSpeed` / `CycleSpeed*`，快捷键 `[` / `]`
 - 封面：`infrastructure::resolve_cover_path`（sidecar + lofty 嵌入图缓存）；demo 含 `cover.png`
 - 快捷键：Space / ← → / ↑ ↓ / M / S / N / P / F / [ ]
-- 已知限制：`engine.load` / lofty 封面提取仍在 UI 线程同步等待（后台化留待后续）；加载 15s 超时后不会取消 mpv 中仍在进行的加载；字母快捷键暂无输入框上下文隔离；进度/音量轨仅按下点击、无拖动；按钮 Tooltip 与完整 Active/Focus 视觉未补齐
-- 待办：视频嵌入（ADR-002 spike 尚未开始）；完整 FFmpeg 探测 / 视频帧封面留待 Phase 4 剩余或后续阶段
+- 已知限制（部分已由 Phase 5.1 收口）：`engine.load` 仍在 UI 线程同步等待；加载 15s 超时后不会取消 mpv 中仍在进行的加载；字母快捷键暂无输入框上下文隔离；按钮 Tooltip 与完整 Active/Focus 视觉未补齐。进度/音量轨拖动与本地封面后台解析已在 5.1 完成。
+- 待办：视频嵌入（ADR-002 spike 尚未开始）；完整 FFmpeg 探测 / 视频帧封面留待后续阶段
 
 ### Phase 3 复检与加固（已完成）
 
@@ -149,16 +150,27 @@ crystal-player-app
 - 断点续播：暂停/停止/切歌/替换加载与 `AppState` 析构时保存；重新加载时仅当进度 > 5 秒且距结尾 > 5 秒（duration 已知时）才自动 seek
 - 扫描进行时扩展 UI 进度泵（playing 或 scanning）并轮询扫描结果
 - 架构记录：`docs/decisions/ADR-003-LOCAL-LIBRARY-PERSISTENCE.md`
-- 已知限制：扫描仅覆盖 lofty 支持的音频容器，无 FFmpeg/视频帧封面；仅改标签且 size/mtime 不变时不重探测；除扫描外的小型 DB 读写仍在 UI 线程同步执行；`LoadDemo` 的封面解析与 `MpvEngine::load` 仍同步
+- 已知限制：扫描仅覆盖 lofty 支持的音频容器，无 FFmpeg/视频帧封面；仅改标签且 size/mtime 不变时不重探测；`MpvEngine::load` 仍同步等待（库列表/续播/会话 IO 已在 5.1 串行化）
 
 #### Phase 4 后续增强（待做）
 
-- 可能的数据库 worker 线程（将库/历史小型读写移出 UI 线程）
 - FFmpeg 元数据探测 / 视频帧封面
+
+### Phase 5.1 — 音频播放闭环（已完成）
+
+- `OpenPaths` / Library·Playlist「Open Files」：多选本地音频入队并播放；后台 probe + upsert 入库
+- 会话队列：`0003_session_queue.sql` + `save_session_queue` / `load_session_queue`；重启恢复队列与索引（跳过缺失本地文件），不自动播放
+- 进度/音量轨拖动 scrub（seek 约 80ms 节流；移出窗口松开结束拖动）
+- Playing 期间约每 5 秒入队自动保存进度；暂停/停止/切歌/`Drop` 经同一 `crystal-library-io` 串行队列 barrier 等待落库（避免异步覆盖）
+- 列表缓存 / 续播查询 / 会话恢复与进度、会话、Open Files upsert 共用该串行 worker；UI 持有内存缓存，点播/收藏优先命中缓存
+- 本地封面：每首本地曲目只解析一次（含无封面负缓存）；scrub 与自动下一曲分别处理封面调度
+- `OpenUrl`：Library Paste URL / Play Stream，仅 http(s)（空格 `%20`）；主机标题 + Player / History 轻量 Stream 标识
+- 已知限制：无字幕/多音轨/均衡器；URL 非完整 HLS 控制台；`load` 含网络源仍可能阻塞 UI；视频面仍见 ADR-002
 
 ### Phase 5 — 高级功能（规划）
 
-- 字幕 / 多音轨、均衡器、截图、流媒体、可视化等
+- 字幕 / 多音轨、均衡器、截图、可视化等（视频相关继续延后）
+- URL / 流媒体：`load` 异步化、缓冲状态与更完整的流媒体 UI
 
 ### Phase 6 — 发布与优化
 

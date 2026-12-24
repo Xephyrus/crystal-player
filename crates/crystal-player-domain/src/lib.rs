@@ -10,7 +10,7 @@ pub mod playback;
 pub use error::DomainError;
 pub use library::{
     LibraryError, LibraryMedia, MediaFingerprint, MediaLibrary, PlaybackHistoryEntry,
-    PlaybackProgress, ScanReport, ScannedMedia,
+    PlaybackProgress, ScanReport, ScannedMedia, SessionQueue, SessionQueueEntry,
 };
 pub use media::{MediaId, MediaItem, MediaSource};
 pub use playback::{PlaybackQueue, PlaybackState, QueueError};

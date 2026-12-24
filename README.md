@@ -9,7 +9,7 @@
 
 基于 **Rust + GPUI + libmpv** 的跨平台桌面音视频播放器（模块化单体架构）。
 
-当前已完成 **Phase 3（播放控制、内存队列、倍速、真实封面）**、**Phase 4（SQLite 媒体库、扫描、历史/续播、收藏）** 与 **Phase 4.1（增量重扫、删除清理、任意目录导入）**；Phase 5 高级功能待做。默认构建使用 `MockEngine`（CI 无需 DLL）；启用 `--features mpv` 且本机有 libmpv 时，走工作线程中的 `MpvEngine`（`vo=null`，Windows x64 已通过真实 mpv 运行冒烟验证；视频内嵌仍见 ADR-002）。
+当前已完成 **Phase 3（播放控制、内存队列、倍速、真实封面）**、**Phase 4 / 4.1（媒体库、扫描、历史/续播、收藏、增量 prune）** 与 **Phase 5.1（音频闭环：打开文件、会话队列、拖动 seek、进度自动保存、简易 URL）**；视频嵌入、字幕/多音轨、均衡器等仍待后续。默认构建使用 `MockEngine`（CI 无需 DLL）；启用 `--features mpv` 且本机有 libmpv 时，走工作线程中的 `MpvEngine`（`vo=null`，Windows x64 已通过真实 mpv 运行冒烟验证；视频内嵌仍见 ADR-002）。
 
 ## 目标
 
@@ -47,7 +47,8 @@ crystal-player/
 │   └── crystal-player-common/            # 常量、demo 路径解析
 ├── migrations/                           # SQLite schema migrations（user_version）
 │   ├── 0001_phase4_media_library.sql
-│   └── 0002_media_item_fingerprints.sql  # size/mtime 增量扫描指纹
+│   ├── 0002_media_item_fingerprints.sql  # size/mtime 增量扫描指纹
+│   └── 0003_session_queue.sql            # 会话播放队列持久化
 ├── docs/                                 # 规划与 ADR
 ├── resources/
 │   └── demo/
@@ -98,16 +99,21 @@ cargo test -p crystal-player-application --features crystal-player-engine/mpv --
 
 > 真实 mpv 冒烟测试需要 DLL + import library，**不在 CI 中运行**；CI 只对 `mpv` feature 做不链接的 clippy 检查。
 
-**Load Demo** 会通过 `resolve_demo_media_path()` 定位 `resources/demo/sample.wav`，解析 sidecar `cover.png` 后加入内存队列并跳转 Player。控制栏支持进度条 seek、音量轨、静音、±10s、上一曲 / 下一曲、倍速循环；Player / Playlist 可点选队列项或 Clear Queue。快捷键：`Space` 播放/暂停，`←`/`→` seek，`↑`/`↓` 音量，`M` 静音，`S` 停止，`N`/`P` 下一曲/上一曲，`[`/`]` 倍速，`F` 全屏。无媒体 / 加载失败时控制栏显示错误文案。
+**Load Demo** 会通过 `resolve_demo_media_path()` 定位 `resources/demo/sample.wav`，加入内存队列并跳转 Player；封面在后台解析后更新。控制栏支持进度/音量轨点击与拖动、静音、±10s、上一曲 / 下一曲、倍速循环；Player / Playlist 可点选队列项、Clear Queue 或 Open Files。快捷键：`Space` 播放/暂停，`←`/`→` seek，`↑`/`↓` 音量，`M` 静音，`S` 停止，`N`/`P` 下一曲/上一曲，`[`/`]` 倍速，`F` 全屏。无媒体 / 加载失败时控制栏显示错误文案。
 
 ## 媒体库与播放历史（Phase 4 / 4.1）
 
-- **Library 页**：`Scan Music Folder`（用户 Music 目录）、`Scan Demo`（`resources/demo`）、`Choose Folder`（系统目录选择器，拒绝盘符根目录；扫描进行中不可再开 picker）。后台线程递归扫描常见音频容器，`lofty` 读标题/歌手/专辑/时长并解析封面；按规范化源路径 upsert。状态文案含 imported / unchanged / skipped / pruned；扫描期间进度泵轮询结果。
-- **增量与清理（4.1）**：`media_items.file_size_bytes` / `mtime_ms` 指纹跳过未变更文件；仅在文件夹 walk 完整（`inventory_complete`）时 prune 扫描根下已删除条目（收藏 FK 级联）。路径统一为 `/` 分隔（Windows 另做 ASCII 小写），避免 picker/shell 大小写与分隔符导致重复行或指纹失效。
-- **点击播放**：Library 行加入内存队列并播放（库内标题/时长/封面覆盖引擎基础元数据）；History 行按保存位置续播。
-- **收藏**：行右侧 ☆/★ 切换（`favorite_media`，删媒体时级联）；Favorites 页可播放或取消收藏。
-- **SQLite**：`crystal_player.db` 位于应用数据目录（Windows：`%APPDATA%\crystal-player\`）。Schema 由 `migrations/` + `PRAGMA user_version` 管理；时间戳 UTC 毫秒，进度毫秒。见 [ADR-003](docs/decisions/ADR-003-LOCAL-LIBRARY-PERSISTENCE.md)。
-- **历史与断点续播**：暂停/停止/切歌/替换加载与 `AppState` 析构时保存本地文件进度；再次加载仅在进度大于 5 秒且距结尾超过 5 秒（duration 已知时）自动 seek。History 最多 100 条，按最近播放倒序。
+- **Library 页**：`Open Files`、`Scan Music Folder`、`Scan Demo`、`Choose Folder`（拒绝盘符根；扫描进行中不可再开 folder picker）。后台扫描 + lofty 元数据；状态含 imported / unchanged / skipped / pruned。
+- **增量与清理（4.1）**：size/mtime 指纹跳过未变更文件；仅 `inventory_complete` 时 prune；路径规范化（`/`，Windows 小写）。
+- **点击播放 / 收藏 / SQLite / 断点续播**：同 Phase 4（见 [ADR-003](docs/decisions/ADR-003-LOCAL-LIBRARY-PERSISTENCE.md)）。播放中约每 5 秒异步自动保存进度；暂停/停止/切歌时同步落库。
+
+## 音频闭环（Phase 5.1）
+
+- **Open Files**：多选本地音频，过滤扩展名后入队并播放第一首；后台 probe + upsert 入库；会话队列异步持久化。
+- **会话队列**：迁移 `0003_session_queue.sql`；重启恢复队列与当前索引（跳过已缺失的本地文件），**不自动播放**。
+- **Open URL**：Library 页 Paste URL / Play Stream（仅 `http://` / `https://`，空格编码为 `%20`）；入队播放，历史与会话以 URL 为 key；Player / History 显示轻量 Stream 标识与主机标题。
+- **拖动 scrub**：进度条与音量轨支持按住拖动；进度 seek 约 80ms 节流；指针移出窗口松开后结束拖动。
+- **串行库 IO**：进度 / 会话 / Open Files upsert / 列表缓存 / 续播查询 / 会话恢复共用 `crystal-library-io` 工作线程（异步入队；暂停/停止/切歌/`Drop` barrier 等待，避免旧快照覆盖）；本地封面每曲解析一次（含负缓存），scrub 不触发封面任务。
 
 质量检查（与 CI 一致；测试与 clippy 默认不链接 libmpv，另对 `mpv` feature 做一次不链接的 clippy check）：
 
@@ -148,8 +154,8 @@ pwsh -File .\scripts\clean.ps1
 - Phase 3 复检与加固：真实 mpv EOF/重播/状态机/队列/刷新修复与冒烟验证 — **已完成**
 - Phase 4：SQLite 媒体库、音频扫描/元数据、播放历史与断点续播、收藏 — **已完成**
 - Phase 4.1：增量重扫（size/mtime）、扫描根 prune、Choose Folder、路径规范化与盘符根拒绝 — **已完成**
-- Phase 4 后续：数据库 worker、FFmpeg 探测 / 视频帧封面 — **待做**
-- Phase 5：字幕 / 多音轨、均衡器、截图、流媒体等 — **规划中**
+- Phase 5.1：Open Files / 会话队列 / 拖动 scrub / 进度自动保存 / 简易 http(s) Stream / 串行库 IO 与 Stream 轻量 UI — **已完成**
+- Phase 5 后续：字幕 / 多音轨、均衡器、截图、可视化；FFmpeg 探测 / 视频帧封面；URL `load` 异步化与完整 HLS 控制台 — **待做**
 - Phase 6：安装包、Release 产物与下载页 — **规划中**（见 MAIN）
 
 ## 已知限制
@@ -157,10 +163,9 @@ pwsh -File .\scripts\clean.ps1
 - 视频嵌入尚未实现：当前为音频优先（`vo=null`），Player 页只有封面与占位信息，详见 [ADR-002](docs/decisions/ADR-002-VIDEO-RENDERING-STRATEGY.md)。
 - 媒体库扫描只覆盖 `lofty` 能探测的本地音频容器；FFmpeg 探测、视频帧封面尚未接入。
 - 仅改标签且 size/mtime 不变时，增量扫描不会重新探测元数据；文件夹 walk 不完整时跳过 prune（避免误删）。
-- 除后台扫描外，较小的数据库读取/写入（Library/History 缓存、保存进度）仍在 UI 线程同步执行，后续应迁入数据库 worker。
-- `MpvEngine::load` 与 `LoadDemo` 路径的 lofty 封面解析仍在 UI 线程同步执行，慢文件或网络源可能阻塞界面（扫描线程内的封面解析已在后台）。
-- 加载超时 15 秒后不会主动取消 mpv 中仍在进行的加载；字母快捷键暂无文本输入上下文隔离。
-- 进度/音量轨当前只支持按下点击定位，未实现拖动；按钮 Tooltip 与完整 Active/Focus 状态尚未补齐。
+- 库列表/续播/会话恢复已走 `crystal-library-io`；个别点查（如按 id 点播未命中缓存时）仍可能同步访问 SQLite。
+- `MpvEngine::load`（含 Open URL）仍在 UI 线程等待 `FileLoaded`；URL 仅有轻量 Stream 标识，无专用 HLS 控制台。
+- 加载超时 15 秒后不会主动取消 mpv 中仍在进行的加载；字母快捷键暂无文本输入上下文隔离；按钮 Tooltip 与完整 Active/Focus 状态尚未补齐。
 
 ## 许可证
 

@@ -10,7 +10,8 @@ Playback is owned by **libmpv**. FFmpeg is auxiliary (probe / covers), not a sec
 | Engine port for app/UI | `MediaEngine` trait |
 | Offline probe / video-frame covers | FFmpeg helpers in infrastructure (later) |
 | Cover art | sidecar lookup + lofty embedded-picture extraction/cache (`infrastructure::resolve_cover_path`, Phase 3.3) |
-| Persistence of history / library | `infrastructure::SqliteMediaLibrary` + migrations (Phase 4 / 4.1 fingerprints); not an engine concern |
+| Persistence of history / library / session queue | `infrastructure::SqliteMediaLibrary` + migrations (Phase 4 / 4.1 / 5.1); not an engine concern |
+| URL / stream load | `MediaSource::Url` via mpv `loadfile` (http/https from UI); light Stream badge / host title (no HLS chrome) |
 
 Do **not** introduce GStreamer or Symphonia as parallel playback engines.
 

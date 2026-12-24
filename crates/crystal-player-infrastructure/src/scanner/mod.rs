@@ -116,11 +116,25 @@ fn collect_audio_candidates(dir: &Path, out: &mut Vec<PathBuf>, report: &mut Sca
     }
 }
 
-fn has_audio_extension(path: &Path) -> bool {
+/// Returns whether `path` has a known audio-container extension.
+pub fn has_audio_extension(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
         .map(str::to_ascii_lowercase)
         .is_some_and(|extension| AUDIO_EXTENSIONS.contains(&extension.as_str()))
+}
+
+/// Probes a single local audio file into a [`ScannedMedia`] row.
+///
+/// Returns `None` when the path is missing, unreadable, or not a supported
+/// audio container. Intended for Open Files upserts off the UI thread.
+pub fn probe_local_audio(path: &Path) -> Option<ScannedMedia> {
+    if !path.is_file() || !has_audio_extension(path) {
+        return None;
+    }
+    let path_key = normalize_library_path(path);
+    let (size, mtime_ms) = read_file_fingerprint(path)?;
+    probe_audio_file(path, &path_key, size, mtime_ms)
 }
 
 fn read_file_fingerprint(path: &Path) -> Option<(u64, i64)> {

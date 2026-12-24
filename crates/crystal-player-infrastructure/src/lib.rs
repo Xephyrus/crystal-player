@@ -18,3 +18,4 @@ pub use filesystem::{
 };
 pub use metadata::resolve_cover_path;
 pub use repositories::SqliteMediaLibrary;
+pub use scanner::{has_audio_extension, probe_local_audio};
