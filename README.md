@@ -144,7 +144,7 @@ pwsh -File .\scripts\check.ps1 -MpvSmoke
 - **设置保存反馈**：语言 / 外观 / 连播模式在内存中先应用；若写入 `settings.toml` 失败，控制栏状态区会显示当前语言的本地化错误并提示重启后可能丢失，而不是只写日志。
 - **标题栏**：自绘透明标题栏含品牌「水晶播放器」与最小化 / 最大化·还原 / 关闭图标按钮；图标采用 16px 字幕字形盒（46px 命中区），Windows 系统提示不会与深色 Tooltip 叠加。
 - **图标与操作**：播放、队列、收藏、窗口控制均使用内嵌 Lucide SVG；收藏为 star / star-filled / star-off；操作按钮有 Tooltip / Hover / Active 状态。
-- **长列表**：Library / Favorites / Player·Playlist 队列已切换为 GPUI `uniform_list` 虚拟化，只渲染可视范围并根据固定行高滚动；History / 首页最近播放（上限 100 条）与 Settings 仍使用 `flex_1 + min_h(0) + overflow_y_scroll`。整体避免窗口缩小时内容被裁掉；大库滚动不再每帧构建全部行。
+- **长列表**：Library / Favorites / History / Player·Playlist 队列已切换为 GPUI `uniform_list` 虚拟化，只渲染可视范围并根据固定行高滚动；History 行含底部间距。Home 最近播放（最多 8 条）与 Settings 仍使用 `flex_1 + min_h(0) + overflow_y_scroll`。整体避免窗口缩小时内容被裁掉；大库滚动不再每帧构建全部行。
 - **无障碍标签与键盘激活**：统一 `icon_button` 使用 Tooltip 文本作为 `aria_label`；队列行操作、Library/Favorites 行可选择区域也带 aria_label（标题）。Settings 外观图标按钮同样带 aria_label。主要按钮（icon_button、Settings 选项 / 外观 / 诊断按钮、Player 轨道按钮、Library 筛选 / 扫描 / 行播放、队列行与操作按钮、Home / Playlist 按钮）已加 `.focusable().tab_stop(true).focus_visible(accent border)`；GPUI 对聚焦点击元素自动合成键盘 Enter / Space 点击。仍有个别次要控件未逐一审查。
 - **缩略图**：列表、队列、历史和首页最近播放共用 `media_thumb`；优先 sidecar / 嵌入封面 / ffmpeg 视频帧，Windows 无 ffmpeg 时回退 Shell 缩略图（BMP 缓存）。启动时只在后台补缺视频缩略图，不重写音频元数据或时长；队列行会从库缓存补齐缩略图。缺失时显示音频默认 `sound.png` 或视频 / 流媒体类型图标。
 - **加载态**：媒体加载与扫描状态使用旋转的 `LoaderCircle`；音频 / 视频加载期间控制栏显示「加载中…」与取消按钮，视频 stage 隐藏 HWND 并显示遮罩 spinner，避免被 libmpv 画面盖住。

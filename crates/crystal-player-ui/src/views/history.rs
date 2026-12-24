@@ -9,9 +9,10 @@ use crate::theme::{
     Theme, font_size, radius, size_px, space,
 };
 use crystal_player_application::PlaybackSnapshot;
-use gpui::{IntoElement, SharedString, div, prelude::*};
+use gpui::{AnyElement, IntoElement, SharedString, div, prelude::*, uniform_list};
 
 /// Actions wired by the shell into the History page.
+#[derive(Clone)]
 pub struct HistoryHandlers {
     pub on_play_history: IdClickHandler,
     pub on_delete_history: IdClickHandler,
@@ -27,131 +28,8 @@ pub fn history_view(snapshot: &PlaybackSnapshot, handlers: HistoryHandlers) -> i
     let heading: SharedString = format!("{} ({count})", i18n::PAGE_HISTORY()).into();
     let can_clear = count > 0;
 
-    let mut rows = Vec::with_capacity(count);
-    for entry in snapshot.history.iter() {
-        let id = entry.id;
-        let on_play = handlers.on_play_history.clone();
-        let on_delete = handlers.on_delete_history.clone();
-        let on_add_to_queue = handlers.on_add_history_to_queue.clone();
-        let on_play_next = handlers.on_play_next_history.clone();
-        let title: SharedString = entry.title.clone().into();
-        let progress: SharedString = entry.progress_label.clone().into();
-        let subtitle: SharedString = if entry.is_stream {
-            i18n::HISTORY_RESUME_STREAM().into()
-        } else {
-            i18n::HISTORY_RESUME().into()
-        };
-        let is_video = entry.is_video;
-        let is_stream = entry.is_stream;
-        let thumb_el = media_thumb(
-            ThumbSpec {
-                thumbnail: entry.thumbnail.as_deref(),
-                size: 44.0,
-                is_video,
-                is_stream,
-                border: theme.border(),
-                ..Default::default()
-            },
-            theme,
-        );
-
-        rows.push(
-            div()
-                .id(SharedString::from(format!("history-{id}")))
-                .flex()
-                .items_center()
-                .gap(space(SPACE_2))
-                .w_full()
-                .child(
-                    div()
-                        .id(SharedString::from(format!("history-play-{id}")))
-                        .flex()
-                        .flex_1()
-                        .items_center()
-                        .gap(space(SPACE_3))
-                        .min_w(size_px(0.0))
-                        .px(space(SPACE_3))
-                        .py(space(SPACE_2))
-                        .rounded(radius(RADIUS_MD))
-                        .bg(theme.bg_card())
-                        .hover(|style| style.bg(theme.bg_tertiary()))
-                        .cursor_pointer()
-                        .on_click(move |event, window, cx| on_play(id, event, window, cx))
-                        .child(thumb_el)
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .flex_1()
-                                .gap(space(SPACE_1))
-                                .min_w(size_px(0.0))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(space(SPACE_2))
-                                        .min_w(size_px(0.0))
-                                        .child(
-                                            div()
-                                                .text_size(font_size(FONT_BODY))
-                                                .text_color(theme.text_primary())
-                                                .whitespace_nowrap()
-                                                .overflow_hidden()
-                                                .text_ellipsis()
-                                                .child(title),
-                                        )
-                                        .when(is_stream, |row| {
-                                            row.child(kind_badge(i18n::BADGE_STREAM(), true, theme))
-                                        })
-                                        .when(is_video && !is_stream, |row| {
-                                            row.child(kind_badge(i18n::BADGE_VIDEO(), true, theme))
-                                        })
-                                        .when(!is_video && !is_stream, |row| {
-                                            row.child(kind_badge(i18n::BADGE_AUDIO(), false, theme))
-                                        }),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(font_size(FONT_CAPTION))
-                                        .text_color(theme.text_muted())
-                                        .child(subtitle),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_size(font_size(FONT_CAPTION))
-                                .text_color(theme.accent())
-                                .child(progress),
-                        ),
-                )
-                .child(icon_button(
-                    SharedString::from(format!("history-queue-{id}")),
-                    IconName::ListPlus,
-                    i18n::TIP_ADD_TO_QUEUE(),
-                    theme.bg_tertiary(),
-                    true,
-                    move |event, window, cx| on_add_to_queue(id, event, window, cx),
-                ))
-                .child(icon_button(
-                    SharedString::from(format!("history-play-next-{id}")),
-                    IconName::SkipForward,
-                    i18n::TIP_PLAY_NEXT(),
-                    theme.bg_tertiary(),
-                    true,
-                    move |event, window, cx| on_play_next(id, event, window, cx),
-                ))
-                .child(icon_button(
-                    SharedString::from(format!("history-delete-{id}")),
-                    IconName::X,
-                    i18n::TIP_DELETE_HISTORY(),
-                    theme.bg_tertiary(),
-                    true,
-                    move |event, window, cx| on_delete(id, event, window, cx),
-                ))
-                .into_any_element(),
-        );
-    }
+    let entries: Vec<_> = snapshot.history.iter().cloned().collect();
+    let row_handlers = handlers.clone();
 
     let body = if count == 0 {
         div()
@@ -175,16 +53,18 @@ pub fn history_view(snapshot: &PlaybackSnapshot, handlers: HistoryHandlers) -> i
             )
             .into_any_element()
     } else {
-        div()
-            .id("history-scroll")
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h(size_px(0.0))
-            .gap(space(SPACE_1))
-            .overflow_y_scroll()
-            .children(rows)
-            .into_any_element()
+        uniform_list("history-list", entries.len(), move |range, _window, _cx| {
+            range
+                .filter_map(|index| {
+                    entries
+                        .get(index)
+                        .map(|entry| history_row(entry, &row_handlers, theme))
+                })
+                .collect::<Vec<AnyElement>>()
+        })
+        .flex_1()
+        .min_h(size_px(0.0))
+        .into_any_element()
     };
 
     div()
@@ -231,6 +111,140 @@ pub fn history_view(snapshot: &PlaybackSnapshot, handlers: HistoryHandlers) -> i
                 .child(i18n::HISTORY_HINT()),
         )
         .child(body)
+}
+
+fn history_row(
+    entry: &crystal_player_application::HistoryEntryView,
+    handlers: &HistoryHandlers,
+    theme: Theme,
+) -> AnyElement {
+    let id = entry.id;
+    let on_play = handlers.on_play_history.clone();
+    let on_delete = handlers.on_delete_history.clone();
+    let on_add_to_queue = handlers.on_add_history_to_queue.clone();
+    let on_play_next = handlers.on_play_next_history.clone();
+    let title: SharedString = entry.title.clone().into();
+    let progress: SharedString = entry.progress_label.clone().into();
+    let subtitle: SharedString = if entry.is_stream {
+        i18n::HISTORY_RESUME_STREAM().into()
+    } else {
+        i18n::HISTORY_RESUME().into()
+    };
+    let is_video = entry.is_video;
+    let is_stream = entry.is_stream;
+    let thumb_el = media_thumb(
+        ThumbSpec {
+            thumbnail: entry.thumbnail.as_deref(),
+            size: 44.0,
+            is_video,
+            is_stream,
+            border: theme.border(),
+            ..Default::default()
+        },
+        theme,
+    );
+
+    div()
+        .id(SharedString::from(format!("history-{id}")))
+        .flex()
+        .items_center()
+        .gap(space(SPACE_2))
+        .w_full()
+        .mb(space(SPACE_1))
+        .child(
+            div()
+                .id(SharedString::from(format!("history-play-{id}")))
+                .aria_label(title.clone())
+                .focusable()
+                .tab_stop(true)
+                .focus_visible(|style| style.border_1().border_color(theme.accent()))
+                .flex()
+                .flex_1()
+                .items_center()
+                .gap(space(SPACE_3))
+                .min_w(size_px(0.0))
+                .px(space(SPACE_3))
+                .py(space(SPACE_2))
+                .rounded(radius(RADIUS_MD))
+                .bg(theme.bg_card())
+                .border_1()
+                .border_color(theme.bg_card())
+                .hover(|style| style.bg(theme.bg_tertiary()))
+                .cursor_pointer()
+                .on_click(move |event, window, cx| on_play(id, event, window, cx))
+                .child(thumb_el)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .gap(space(SPACE_1))
+                        .min_w(size_px(0.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(space(SPACE_2))
+                                .min_w(size_px(0.0))
+                                .child(
+                                    div()
+                                        .text_size(font_size(FONT_BODY))
+                                        .text_color(theme.text_primary())
+                                        .whitespace_nowrap()
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .child(title),
+                                )
+                                .when(is_stream, |row| {
+                                    row.child(kind_badge(i18n::BADGE_STREAM(), true, theme))
+                                })
+                                .when(is_video && !is_stream, |row| {
+                                    row.child(kind_badge(i18n::BADGE_VIDEO(), true, theme))
+                                })
+                                .when(!is_video && !is_stream, |row| {
+                                    row.child(kind_badge(i18n::BADGE_AUDIO(), false, theme))
+                                }),
+                        )
+                        .child(
+                            div()
+                                .text_size(font_size(FONT_CAPTION))
+                                .text_color(theme.text_muted())
+                                .child(subtitle),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(font_size(FONT_CAPTION))
+                        .text_color(theme.accent())
+                        .child(progress),
+                ),
+        )
+        .child(icon_button(
+            SharedString::from(format!("history-queue-{id}")),
+            IconName::ListPlus,
+            i18n::TIP_ADD_TO_QUEUE(),
+            theme.bg_tertiary(),
+            true,
+            move |event, window, cx| on_add_to_queue(id, event, window, cx),
+        ))
+        .child(icon_button(
+            SharedString::from(format!("history-play-next-{id}")),
+            IconName::SkipForward,
+            i18n::TIP_PLAY_NEXT(),
+            theme.bg_tertiary(),
+            true,
+            move |event, window, cx| on_play_next(id, event, window, cx),
+        ))
+        .child(icon_button(
+            SharedString::from(format!("history-delete-{id}")),
+            IconName::X,
+            i18n::TIP_DELETE_HISTORY(),
+            theme.bg_tertiary(),
+            true,
+            move |event, window, cx| on_delete(id, event, window, cx),
+        ))
+        .into_any_element()
 }
 
 fn kind_badge(label: &'static str, emphasize: bool, theme: Theme) -> impl IntoElement {

@@ -245,6 +245,7 @@ crystal-player-app
 - 长列表虚拟化与无障碍（第 9 项）：Library / Favorites / Queue 从全量 `children` 迁移到 `uniform_list`（固定行高、可视窗口范围渲染，行高由首项测量；Library 字幕单行截断，Queue 行含 bottom margin）；History / Home 保留有界滚动。`icon_button`、Settings 外观图标、队列操作按钮、Library/Favorites/Queue 行区域新增 aria_label（tooltip 或标题）。后续补充主要按钮 Focus ring / Tab / Enter·Space 键盘激活；仍非全量手工 Tab 审计。
 - 安装打包 / 诊断 / 数据管理（第 10 项）：新增受控 `scripts/package-windows.ps1`（release 构建、staging exe / resources / libmpv DLL、version.json / VERSION.txt / README.txt / SHA256SUMS.txt / zip，`-SkipBuild` / `-NoZip` / `-OutputDir` / `-MpvLibraryDir`）；新增 `docs/PACKAGING.md` 说明手动升级与当前边界。新增 application `diagnostics` 模块（版本 / 平台 / 数据目录 / 数据库 / 设置路径 + as_text），`APP_VERSION` 常量，Settings「数据与诊断」卡片（复制诊断信息到剪贴板、打开数据目录）。表单编译 / 打包脚本 smoke 已验证；正式安装器 / 签名 / 自动更新仍待后续。
 - 后续优化：主要 UI 按钮补齐 Focus ring 与 Tab 聚焦（`.focusable().tab_stop(true).focus_visible(accent)`，GPUI 自动处理 Enter/Space 键盘点击）；诊断复制成功提示从 library_message 改为 status_message（Settings 页底部可见）。
+- 后续优化：History 列表迁移到 `uniform_list`（`history-list`，行含底部间距、可选择区域 focusable 与 aria_label）；Home 最近播放仅展示 8 条无需虚拟化，文档已更正上限说明。
 
 ### Phase 5 — 高级功能（规划）
 
