@@ -12,7 +12,7 @@ use crystal_player_application::diagnostics::{AppDiagnostics, app_diagnostics};
 use crystal_player_application::{
     AppSettings, PlaybackAdvanceMode, PlaybackCommand, UiAppearance, UiLocale,
 };
-use gpui::{IntoElement, SharedString, div, prelude::*};
+use gpui::{IntoElement, SharedString, StatefulInteractiveElement, div, prelude::*};
 
 /// Settings actions dispatched by the shell.
 pub struct SettingsHandlers {
@@ -203,6 +203,11 @@ fn settings_button(
         .py(space(SPACE_2))
         .rounded(radius(RADIUS_MD))
         .bg(theme.bg_tertiary())
+        .border_1()
+        .border_color(theme.bg_tertiary())
+        .focusable()
+        .tab_stop(true)
+        .focus_visible(|style| style.border_1().border_color(theme.accent()))
         .text_size(font_size(FONT_CAPTION))
         .text_color(theme.text_primary())
         .cursor_pointer()
@@ -304,6 +309,11 @@ fn text_choice(
         .py(space(SPACE_2))
         .rounded(radius(RADIUS_MD))
         .bg(background)
+        .border_1()
+        .border_color(background)
+        .focusable()
+        .tab_stop(true)
+        .focus_visible(|style| style.border_1().border_color(theme.accent()))
         .text_size(font_size(FONT_CAPTION))
         .text_color(theme.text_primary())
         .min_w(size_px(120.0))
@@ -342,6 +352,11 @@ fn appearance_icon(
         .h(size_px(44.0))
         .rounded(radius(RADIUS_MD))
         .bg(background)
+        .border_1()
+        .border_color(background)
+        .focusable()
+        .tab_stop(true)
+        .focus_visible(|style| style.border_1().border_color(theme.accent()))
         .tooltip(move |_, cx| TextTooltip::view(tooltip.clone(), cx))
         .cursor_pointer()
         .hover(|style| style.opacity(0.9))

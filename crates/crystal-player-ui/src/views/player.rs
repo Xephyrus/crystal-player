@@ -359,6 +359,8 @@ fn track_button(
         .py(space(SPACE_2))
         .rounded(radius(RADIUS_MD))
         .bg(theme.bg_tertiary())
+        .border_1()
+        .border_color(theme.bg_tertiary())
         .text_size(font_size(FONT_CAPTION))
         .text_color(if enabled {
             theme.text_secondary()
@@ -368,7 +370,10 @@ fn track_button(
         .opacity(if enabled { 1.0 } else { 0.55 })
         .tooltip(move |_, cx| TextTooltip::view(tooltip.clone(), cx))
         .when(enabled, |this| {
-            this.hover(|style| style.opacity(0.9))
+            this.focusable()
+                .tab_stop(true)
+                .focus_visible(|style| style.border_1().border_color(theme.accent()))
+                .hover(|style| style.opacity(0.9))
                 .active(|style| style.opacity(0.75))
                 .cursor_pointer()
                 .on_click(on_click)

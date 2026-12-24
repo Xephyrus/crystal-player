@@ -163,6 +163,15 @@ fn lane_tab(
         } else {
             theme.bg_tertiary()
         })
+        .border_1()
+        .border_color(if selected {
+            theme.accent()
+        } else {
+            theme.bg_tertiary()
+        })
+        .focusable()
+        .tab_stop(true)
+        .focus_visible(|style| style.border_1().border_color(theme.accent()))
         .text_size(font_size(FONT_CAPTION))
         .text_color(if selected {
             theme.text_primary()
@@ -188,6 +197,11 @@ fn action_button(
         .py(space(SPACE_2))
         .rounded(radius(RADIUS_MD))
         .bg(theme.bg_tertiary())
+        .border_1()
+        .border_color(theme.bg_tertiary())
+        .focusable()
+        .tab_stop(true)
+        .focus_visible(|style| style.border_1().border_color(theme.accent()))
         .text_size(font_size(FONT_BODY))
         .text_color(theme.text_primary())
         .hover(|style| style.opacity(0.9))

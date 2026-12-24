@@ -145,7 +145,7 @@ pwsh -File .\scripts\check.ps1 -MpvSmoke
 - **标题栏**：自绘透明标题栏含品牌「水晶播放器」与最小化 / 最大化·还原 / 关闭图标按钮；图标采用 16px 字幕字形盒（46px 命中区），Windows 系统提示不会与深色 Tooltip 叠加。
 - **图标与操作**：播放、队列、收藏、窗口控制均使用内嵌 Lucide SVG；收藏为 star / star-filled / star-off；操作按钮有 Tooltip / Hover / Active 状态。
 - **长列表**：Library / Favorites / Player·Playlist 队列已切换为 GPUI `uniform_list` 虚拟化，只渲染可视范围并根据固定行高滚动；History / 首页最近播放（上限 100 条）与 Settings 仍使用 `flex_1 + min_h(0) + overflow_y_scroll`。整体避免窗口缩小时内容被裁掉；大库滚动不再每帧构建全部行。
-- **无障碍标签**：统一 `icon_button` 使用 Tooltip 文本作为 `aria_label`；队列行操作、Library/Favorites 行可选择区域也带 aria_label（标题）。Settings 外观图标按钮同样带 aria_label。Focus ring 与完整的键盘激活仍待补。
+- **无障碍标签与键盘激活**：统一 `icon_button` 使用 Tooltip 文本作为 `aria_label`；队列行操作、Library/Favorites 行可选择区域也带 aria_label（标题）。Settings 外观图标按钮同样带 aria_label。主要按钮（icon_button、Settings 选项 / 外观 / 诊断按钮、Player 轨道按钮、Library 筛选 / 扫描 / 行播放、队列行与操作按钮、Home / Playlist 按钮）已加 `.focusable().tab_stop(true).focus_visible(accent border)`；GPUI 对聚焦点击元素自动合成键盘 Enter / Space 点击。仍有个别次要控件未逐一审查。
 - **缩略图**：列表、队列、历史和首页最近播放共用 `media_thumb`；优先 sidecar / 嵌入封面 / ffmpeg 视频帧，Windows 无 ffmpeg 时回退 Shell 缩略图（BMP 缓存）。启动时只在后台补缺视频缩略图，不重写音频元数据或时长；队列行会从库缓存补齐缩略图。缺失时显示音频默认 `sound.png` 或视频 / 流媒体类型图标。
 - **加载态**：媒体加载与扫描状态使用旋转的 `LoaderCircle`；音频 / 视频加载期间控制栏显示「加载中…」与取消按钮，视频 stage 隐藏 HWND 并显示遮罩 spinner，避免被 libmpv 画面盖住。
 
@@ -219,7 +219,7 @@ pwsh -File .\scripts\clean.ps1
 - 仅改标签且 size/mtime 不变时，增量扫描不会重新探测元数据；文件夹 walk 不完整时跳过 prune（避免误删）。
 - 库列表、点播、历史行、收藏切换、续播位置都命中内存缓存；快速车道的同步边界只剩启动时的缓存/会话加载与 `Drop` 的最终 flush（仍在 UI 线程等待短 RPC，但不会等待 probe/upsert，且等待有 10 秒超时与 error 日志；缓存读超时会写 library_message）；切歌与暂停/停止同用约 500ms brief barrier。
 - `MpvEngine` 的加载已改为非阻塞 `begin_load` / `poll_load`：`AppState` 保存 pending load 动作并在 UI pump 中完成入队/播放/续播，不再阻塞 UI 线程；加载期间除 `CancelLoad` / `SetVideoTarget` 外的引擎命令（播放/暂停/切歌等）会被拒绝，直到加载结束或超时。控制栏在加载显示 `Loading…` 与 `Cancel Load` 按钮（`PlaybackCommand::CancelLoad`）：取消会中止 worker 等待、丢弃 pending 动作（包括 OpenPaths 后续候选）并恢复先前播放状态。超时仍为本地约 15s / URL 约 8s（`network-timeout` 对齐），超时或退出时 `cancel_load` / `stop` 会中止 in-flight 加载。URL 仅有轻量 Stream 标识，无专用 HLS 控制台。
-- 字母快捷键暂无文本输入上下文隔离；控制栏按钮已有 Tooltip 与 Active 按压缩放，Focus 环仍未补齐。
+- 字母快捷键已有 Library 搜索态 `CrystalPlayerSearch` key context 隔离；控制栏与主要按钮已有 Tooltip / Active / Focus ring，Tab 顺序仍由 GPUI 自动管理、未做完整手工遍历。
 
 ## 许可证
 

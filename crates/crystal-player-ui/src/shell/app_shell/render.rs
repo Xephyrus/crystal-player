@@ -684,7 +684,7 @@ impl Render for AppShell {
                                                     gpui::ClipboardItem::new_string(text),
                                                 );
                                                 let _ = weak.update(app, |this, cx| {
-                                                    this.state.set_library_message(
+                                                    this.state.set_status_message(
                                                         crate::i18n::DIAGNOSTICS_COPIED(),
                                                     );
                                                     cx.notify();
