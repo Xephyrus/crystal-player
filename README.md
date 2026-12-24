@@ -105,7 +105,7 @@ cargo test -p crystal-player-application --features crystal-player-engine/mpv --
 
 - **Library 页**：`Open Files`、`Scan Music Folder`、`Scan Demo`、`Choose Folder`（拒绝盘符根；扫描进行中不可再开 folder picker）。后台扫描 + lofty 元数据；状态含 imported / unchanged / skipped / pruned。
 - **增量与清理（4.1）**：size/mtime 指纹跳过未变更文件；仅 `inventory_complete` 时 prune；路径规范化（`/`，Windows 小写）。
-- **点击播放 / 收藏 / SQLite / 断点续播**：同 Phase 4（见 [ADR-003](docs/decisions/ADR-003-LOCAL-LIBRARY-PERSISTENCE.md)）。播放中约每 5 秒异步自动保存进度；暂停/停止/切歌时同步落库。
+- **点击播放 / 收藏 / SQLite / 断点续播**：同 Phase 4（见 [ADR-003](docs/decisions/ADR-003-LOCAL-LIBRARY-PERSISTENCE.md)）。播放中约每 5 秒异步自动保存进度；暂停/停止/切歌入队后 brief 等待约 500ms 落库（非全量同步 barrier）。
 
 ## 音频闭环（Phase 5.1）
 
