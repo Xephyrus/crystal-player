@@ -233,6 +233,11 @@ impl Render for AppShell {
                     this.handle_library_search_key(event, cx);
                 },
             ))
+            .on_drop(cx.listener(
+                |this, paths: &ExternalPaths, _window, cx| {
+                    this.open_dropped_files(paths, cx);
+                },
+            ))
             .size_full()
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
                 // Drag can end outside the window (no mouse-up). Finish at the

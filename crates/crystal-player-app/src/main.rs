@@ -1,4 +1,4 @@
-﻿//! Crystal Player application entry point.
+//! Crystal Player application entry point.
 
 mod startup;
 
@@ -7,9 +7,10 @@ use tracing_subscriber::EnvFilter;
 fn main() {
     init_tracing();
     tracing::info!("starting Crystal Player");
+    let startup_paths = startup::startup_paths_from_args(std::env::args_os().skip(1));
 
     gpui_platform::application().run(|cx| {
-        startup::open_main_window(cx);
+        startup::open_main_window(cx, startup_paths);
     });
 }
 

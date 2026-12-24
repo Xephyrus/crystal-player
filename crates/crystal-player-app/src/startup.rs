@@ -8,10 +8,12 @@ use gpui::{
     App, AppContext, Bounds, Focusable, Pixels, WindowBounds, WindowOptions, point, prelude::*, px,
     size,
 };
+use std::ffi::OsString;
+use std::path::PathBuf;
 use tracing::info;
 
 /// Opens the main Crystal Player window.
-pub fn open_main_window(cx: &mut App) {
+pub fn open_main_window(cx: &mut App, startup_paths: Vec<PathBuf>) {
     info!(app = APP_NAME, "opening main window");
 
     AppShell::bind_keys(cx);
@@ -45,6 +47,11 @@ pub fn open_main_window(cx: &mut App) {
                 shell
             });
             let weak = shell.downgrade();
+            if !startup_paths.is_empty() {
+                shell.update(cx, |shell, cx| {
+                    shell.open_startup_paths(startup_paths, cx);
+                });
+            }
             window.on_window_should_close(cx, move |window, cx| {
                 let _ = weak.update(cx, |shell, _| {
                     shell.record_window_for_persistence(window);
@@ -114,4 +121,37 @@ fn display_for_geometry(geometry: &WindowGeometry, cx: &mut App) -> Option<Bound
     cx.primary_display()
         .map(|display| display.visible_bounds())
         .or_else(|| displays.first().copied())
+}
+
+/// Collects positional file arguments for CLI / file-association launches.
+/// Option-looking flags and the `--` separator itself are ignored; a following
+/// path (for example `--open C:\Media\clip.mp4`) is still collected.
+pub fn startup_paths_from_args(args: impl IntoIterator<Item = OsString>) -> Vec<PathBuf> {
+    args.into_iter()
+        .filter(|argument| !argument.to_string_lossy().starts_with('-'))
+        .map(PathBuf::from)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn should_extract_positional_startup_paths_and_ignore_flags() {
+        let args = vec![
+            OsString::from("--open"),
+            OsString::from(r"F:\Media\clip.mp4"),
+            OsString::from("-v"),
+            OsString::from("F:/Media/song.flac"),
+        ];
+        assert_eq!(
+            startup_paths_from_args(args),
+            vec![
+                PathBuf::from(r"F:\Media\clip.mp4"),
+                PathBuf::from("F:/Media/song.flac"),
+            ]
+        );
+        assert!(startup_paths_from_args(Vec::<OsString>::new()).is_empty());
+    }
 }

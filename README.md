@@ -91,6 +91,14 @@ crystal-player/
 cargo run -p crystal-player-app
 ```
 
+拖放文件到任意窗口区域，或把文件作为启动参数传入（也是系统文件关联 / “打开方式”的入口）：
+
+```powershell
+cargo run -p crystal-player-app -- --open "F:\Media\clip.mp4" "F:\Music\song.flac"
+```
+
+位置参数中的文件会走与 `Open Files` 相同的 `OpenPaths` 校验 / 入队流程；以 `-` 开头的参数会被忽略，`--open` 后面的路径仍会被收集。文件类型关联注册留给安装包阶段（Phase 6）。
+
 真实 libmpv（含 Windows 视频嵌入）：
 
 ```powershell
@@ -129,6 +137,7 @@ pwsh -File .\scripts\check.ps1 -MpvSmoke
 - **队列编辑**：Player / Playlist 的每个队列行提供「下一首播放 / 上移 / 下移 / 移除」图标按钮（`PlayQueueIndexNext` / `MoveQueueIndex` / `RemoveQueueIndex`），当前行或边界按钮自动禁用；Library / Favorites / History 行提供「添加到队列」与「下一首播放」（`QueueLibraryItem` / `QueueHistoryItem`），操作后状态栏显示本地化反馈，队列修改立即写入会话快照。
 - **Library 工具栏**：点击搜索框后进入搜索模式（输入标题 / 艺术家 / 专辑，Enter 确认，Esc 清除）；「全部 / 收藏」筛选与「默认 / 标题 A→Z / 标题 Z→A / 时长短→长 / 时长长→短」循环排序按钮。筛选后标题显示 `(可见/总数)`，无匹配时显示专用空状态；搜索模式通过 `CrystalPlayerSearch` key context 隔离播放快捷键，避免输入字母触发静音 / 切歌等全局动作。
 - **错误文案本地化**：`status_messages::user_error` 把 `PlaybackCommandError`（无媒体、队列越界、引擎初始化 / 加载 / 播放 / 状态 / 音量 / 速度、媒体库不可用 / 存储 / NotFound、URL 校验、扫描前置校验与设置保存错误）映射为当前语言的主提示；已知校验详情完整翻译，非常规底层诊断作为原文后缀保留用于排障。目录选择失败、引擎启动提示、运行时引擎错误、流媒体失败与 Open Files 跳过详情也走同一映射。
+- **拖放 / 命令行**：窗口根元素接受操作系统文件拖放（`ExternalPaths` → `open_dropped_files` → `OpenPaths`）；启动时收集位置参数并经 `open_startup_paths` 走同一校验入队流程，为文件关联 / “打开方式”提供入口。单实例转发与安装包注册的文件关联仍在后续阶段。
 - **容器分类以引擎为准**：未列出的容器扩展名在入队时先按音频处理；一旦引擎实际识别出视频轨，加载成功后该行从音频 lane 移到视频 lane 并选中（不重复），列表 Badge 也更新为视频。会话快照显式保存 lane，避免重启后被扩展名重新误分类。
 - **设置保存反馈**：语言 / 外观 / 连播模式在内存中先应用；若写入 `settings.toml` 失败，控制栏状态区会显示当前语言的本地化错误并提示重启后可能丢失，而不是只写日志。
 - **标题栏**：自绘透明标题栏含品牌「水晶播放器」与最小化 / 最大化·还原 / 关闭图标按钮；图标采用 16px 字幕字形盒（46px 命中区），Windows 系统提示不会与深色 Tooltip 叠加。

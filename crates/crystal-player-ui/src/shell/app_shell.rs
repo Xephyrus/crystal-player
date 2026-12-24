@@ -11,9 +11,9 @@ use crystal_player_application::{
 };
 use crystal_player_common::resolve_demo_cover_path;
 use gpui::{
-    Bounds, ClickEvent, Context, FocusHandle, Focusable, IntoElement, KeyBinding, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point,
-    Render, SharedString, Task, Window, div, point, prelude::*, px, size,
+    Bounds, ClickEvent, Context, ExternalPaths, FocusHandle, Focusable, IntoElement, KeyBinding,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions,
+    Pixels, Point, Render, SharedString, Task, Window, div, point, prelude::*, px, size,
 };
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -464,6 +464,23 @@ impl AppShell {
                 Err(_canceled) => {}
             });
         });
+    }
+
+    /// Accepts files dragged from Explorer / another application and opens
+    /// them through the same validated `OpenPaths` pipeline as the file picker.
+    pub fn open_dropped_files(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
+        let paths = paths.paths().to_vec();
+        if !paths.is_empty() {
+            self.dispatch(PlaybackCommand::OpenPaths(paths), cx);
+        }
+    }
+
+    /// Opens files passed on the command line (also the OS file-association
+    /// entry point) through the normal validated OpenPaths pipeline.
+    pub fn open_startup_paths(&mut self, paths: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
+        if !paths.is_empty() {
+            self.dispatch(PlaybackCommand::OpenPaths(paths), cx);
+        }
     }
 
     fn begin_choose_folder(&mut self, cx: &mut Context<Self>) {

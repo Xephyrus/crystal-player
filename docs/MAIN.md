@@ -239,6 +239,7 @@ crystal-player-app
 - 播放偏好与窗口持久化（第 3 项）：`AppSettings` 新增 `volume` / `is_muted` / `playback_speed` / `last_section` / `window_geometry` / `window_maximized`，旧配置缺省字段使用默认值；新增 `WindowGeometry` 与数值归一化。音量 / 静音 / 倍速命令同步内存设置；导航更新 last_section。`AppShell` 跟踪非最大化 bounds 并在窗口关闭 / Drop 时写盘；`startup.rs` 在打开窗口前按可用显示器 visible bounds clamp 恢复位置、大小与最大化状态。
 - 扫描取消与进度（第 4 项）：scanner 新增 `ScanPhase` / `ScanProgress` / `scan_media_folder_with_progress`；枚举与 probe 循环检查 cooperative cancel，取消时 `inventory_complete=false`。`AppState` 共享 mutex 聚合最新进度、`CancelLibraryScan` 命令与 `scan_cancelling/scan_cancelled` 消息；`PlaybackSnapshot.scan_progress` 驱动 Library 阶段文字、processed/total 计数、进度条和取消按钮。新增 scanner 取消/progress 与 app 状态进度/取消完成测试。
 - 剩余错误本地化（第 5 项）：`status_messages` 新增 `user_error` / `library_error_message` / `engine_runtime_error` / `engine_startup_notice` 与已知校验详情映射；`dispatch_playback`、pending load 完成/失败、AutoAdvance play 失败、扫描失败、启动库不可用、运行引擎错误、流媒体失败、Open Files 跳过详情统一使用本地化文案。UI 文件夹选择错误不再硬编码 `Folder picker failed`。新增中英文结构化错误映射测试；原始诊断仍进入 tracing 日志。
+- 拖放 / 命令行 / 文件关联入口（第 6 项）：窗口根元素 `.on_drop(ExternalPaths)` → `AppShell::open_dropped_files` → `OpenPaths`；`main` 收集位置参数（忽略 `-` 开头 flag），`startup::startup_paths_from_args` 提供可测试纯函数，`AppShell::open_startup_paths` 在窗口创建后入队。OS 文件关联 / Open With 可使用命令行参数；真正的注册表关联注册、单实例转发留待 Phase 6 安装包处理。新增 CLI 参数解析测试与 README 用法。
 
 ### Phase 5 — 高级功能（规划）
 

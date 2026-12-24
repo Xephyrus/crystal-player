@@ -87,6 +87,8 @@ Library scan feedback: while `is_scanning`, the status row shows a localized pha
 
 Error copy: every user-visible status assignment goes through `crystal_player_application::status_messages::user_error` (or the engine startup/runtime helpers), never `error.to_string()` directly. Structured `PlaybackCommandError` categories have localized Chinese / English headlines; known validation details (URL checks, scan roots, empty selection, already-running scan, pending media load, demo missing) are fully translated, and unusual raw diagnostics remain only as a suffix for troubleshooting. Logs keep the original English error via `warn!`.
 
+Input entry points: the root `div` has `.on_drop(...)` receiving GPUI `ExternalPaths`; `AppShell::open_dropped_files` forwards the paths to `OpenPaths` (the same filtering / async validation as Open Files). `startup::startup_paths_from_args` ignores option-like arguments, and `AppShell::open_startup_paths` dispatches positional files after the window is created. A drag-over visual overlay is not implemented yet; the normal loading spinner / status copy appears once the drop starts loading.
+
 ## State
 
 - Shared playback/navigation: `AppState` in application layer (`Box<dyn MediaEngine>` + optional status message).
