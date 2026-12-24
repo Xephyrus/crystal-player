@@ -15,9 +15,10 @@ impl AppState {
         match self.execute_playback(command) {
             Ok(()) => Ok(()),
             Err(error) => {
-                self.status_message = Some(error.to_string());
+                let message = crate::status_messages::user_error(self.settings.locale, &error);
+                self.status_message = Some(message.clone());
                 if matches!(error, PlaybackCommandError::Library(_)) {
-                    self.library_message = Some(error.to_string());
+                    self.library_message = Some(message);
                 }
                 Err(error)
             }

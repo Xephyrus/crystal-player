@@ -146,7 +146,7 @@ fn should_refuse_filesystem_root_scans() {
             .playback_snapshot()
             .library_message
             .as_deref()
-            .is_some_and(|message| message.contains("drive root")),
+            .is_some_and(|message| message.contains("根目录")),
         "expected library_message for rejected root"
     );
 }

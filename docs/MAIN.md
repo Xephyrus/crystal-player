@@ -238,6 +238,7 @@ crystal-player-app
 - 媒体库搜索 / 排序 / 筛选（第 2 项）：`LibraryEntryView` 增加 `duration_secs`；Library 工具栏新增点击聚焦搜索框（`CrystalPlayerSearch` 键盘上下文隔离全局播放快捷键）、全部/收藏筛选、默认/标题 A→Z/Z→A/时长升序/降序循环排序；标题显示可见/总数，无匹配有专属空状态。`LibrarySort` / `LibraryFilter` 与过滤/排序纯函数带单元测试；`AppShell` 保存查询、搜索模式、排序与筛选状态。
 - 播放偏好与窗口持久化（第 3 项）：`AppSettings` 新增 `volume` / `is_muted` / `playback_speed` / `last_section` / `window_geometry` / `window_maximized`，旧配置缺省字段使用默认值；新增 `WindowGeometry` 与数值归一化。音量 / 静音 / 倍速命令同步内存设置；导航更新 last_section。`AppShell` 跟踪非最大化 bounds 并在窗口关闭 / Drop 时写盘；`startup.rs` 在打开窗口前按可用显示器 visible bounds clamp 恢复位置、大小与最大化状态。
 - 扫描取消与进度（第 4 项）：scanner 新增 `ScanPhase` / `ScanProgress` / `scan_media_folder_with_progress`；枚举与 probe 循环检查 cooperative cancel，取消时 `inventory_complete=false`。`AppState` 共享 mutex 聚合最新进度、`CancelLibraryScan` 命令与 `scan_cancelling/scan_cancelled` 消息；`PlaybackSnapshot.scan_progress` 驱动 Library 阶段文字、processed/total 计数、进度条和取消按钮。新增 scanner 取消/progress 与 app 状态进度/取消完成测试。
+- 剩余错误本地化（第 5 项）：`status_messages` 新增 `user_error` / `library_error_message` / `engine_runtime_error` / `engine_startup_notice` 与已知校验详情映射；`dispatch_playback`、pending load 完成/失败、AutoAdvance play 失败、扫描失败、启动库不可用、运行引擎错误、流媒体失败、Open Files 跳过详情统一使用本地化文案。UI 文件夹选择错误不再硬编码 `Folder picker failed`。新增中英文结构化错误映射测试；原始诊断仍进入 tracing 日志。
 
 ### Phase 5 — 高级功能（规划）
 

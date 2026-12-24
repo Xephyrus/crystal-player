@@ -128,6 +128,7 @@ pwsh -File .\scripts\check.ps1 -MpvSmoke
 - **双队列页签**：Playlist 标题旁提供「音频队列 (n) / 视频队列 (n)」页签，点击只切换当前查看的队列（`SelectQueueLane`），不加载媒体、不丢失另一队列；Next / Previous / Clear 与 Player 队列跟随活动页签。若当前查看的 lane 与正在播放媒体类型不同，EOF 自动连播会暂不跨 lane 触发，切回播放 lane 后再继续。
 - **队列编辑**：Player / Playlist 的每个队列行提供「下一首播放 / 上移 / 下移 / 移除」图标按钮（`PlayQueueIndexNext` / `MoveQueueIndex` / `RemoveQueueIndex`），当前行或边界按钮自动禁用；Library / Favorites / History 行提供「添加到队列」与「下一首播放」（`QueueLibraryItem` / `QueueHistoryItem`），操作后状态栏显示本地化反馈，队列修改立即写入会话快照。
 - **Library 工具栏**：点击搜索框后进入搜索模式（输入标题 / 艺术家 / 专辑，Enter 确认，Esc 清除）；「全部 / 收藏」筛选与「默认 / 标题 A→Z / 标题 Z→A / 时长短→长 / 时长长→短」循环排序按钮。筛选后标题显示 `(可见/总数)`，无匹配时显示专用空状态；搜索模式通过 `CrystalPlayerSearch` key context 隔离播放快捷键，避免输入字母触发静音 / 切歌等全局动作。
+- **错误文案本地化**：`status_messages::user_error` 把 `PlaybackCommandError`（无媒体、队列越界、引擎初始化 / 加载 / 播放 / 状态 / 音量 / 速度、媒体库不可用 / 存储 / NotFound、URL 校验、扫描前置校验与设置保存错误）映射为当前语言的主提示；已知校验详情完整翻译，非常规底层诊断作为原文后缀保留用于排障。目录选择失败、引擎启动提示、运行时引擎错误、流媒体失败与 Open Files 跳过详情也走同一映射。
 - **容器分类以引擎为准**：未列出的容器扩展名在入队时先按音频处理；一旦引擎实际识别出视频轨，加载成功后该行从音频 lane 移到视频 lane 并选中（不重复），列表 Badge 也更新为视频。会话快照显式保存 lane，避免重启后被扩展名重新误分类。
 - **设置保存反馈**：语言 / 外观 / 连播模式在内存中先应用；若写入 `settings.toml` 失败，控制栏状态区会显示当前语言的本地化错误并提示重启后可能丢失，而不是只写日志。
 - **标题栏**：自绘透明标题栏含品牌「水晶播放器」与最小化 / 最大化·还原 / 关闭图标按钮；图标采用 16px 字幕字形盒（46px 命中区），Windows 系统提示不会与深色 Tooltip 叠加。
@@ -201,7 +202,7 @@ pwsh -File .\scripts\clean.ps1
 
 - 视频嵌入仅 **Windows + `--features mpv`**：Player 区域用子 HWND + libmpv `wid` 显示画面；纯音频仍用封面；详见 [ADR-002](docs/decisions/ADR-002-VIDEO-RENDERING-STRATEGY.md)。macOS/Linux / 字幕尚未实现。可用 `pwsh -File .\scripts\gen-demo-video.ps1` 生成测试 MP4。
 - 媒体库文件夹扫描只覆盖 `lofty` 能探测的本地音频容器；Open Files 可打开并 upsert 常见视频容器。视频缩略图依赖 ffmpeg（若 PATH / `FFMPEG_PATH` 可用）或 Windows Shell 缩略图提供器；无提供器时显示 clapperboard 占位。FFmpeg 元数据探测仍未接入。
-- 界面语言目前仅简体中文 / English 两种；系统关键错误与引擎错误仍可能是英文诊断文本。
+- 界面语言目前仅简体中文 / English 两种；错误类别与已知校验文案已本地化，非常规引擎 / 存储底层诊断可能仍作为英文原文后缀保留，用于排障。
 - 仅改标签且 size/mtime 不变时，增量扫描不会重新探测元数据；文件夹 walk 不完整时跳过 prune（避免误删）。
 - 库列表、点播、历史行、收藏切换、续播位置都命中内存缓存；快速车道的同步边界只剩启动时的缓存/会话加载与 `Drop` 的最终 flush（仍在 UI 线程等待短 RPC，但不会等待 probe/upsert，且等待有 10 秒超时与 error 日志；缓存读超时会写 library_message）；切歌与暂停/停止同用约 500ms brief barrier。
 - `MpvEngine` 的加载已改为非阻塞 `begin_load` / `poll_load`：`AppState` 保存 pending load 动作并在 UI pump 中完成入队/播放/续播，不再阻塞 UI 线程；加载期间除 `CancelLoad` / `SetVideoTarget` 外的引擎命令（播放/暂停/切歌等）会被拒绝，直到加载结束或超时。控制栏在加载显示 `Loading…` 与 `Cancel Load` 按钮（`PlaybackCommand::CancelLoad`）：取消会中止 worker 等待、丢弃 pending 动作（包括 OpenPaths 后续候选）并恢复先前播放状态。超时仍为本地约 15s / URL 约 8s（`network-timeout` 对齐），超时或退出时 `cancel_load` / `stop` 会中止 in-flight 加载。URL 仅有轻量 Stream 标识，无专用 HLS 控制台。

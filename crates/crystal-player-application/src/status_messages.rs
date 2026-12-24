@@ -5,7 +5,8 @@
 
 use crate::commands::PlaybackCommandError;
 use crate::settings::UiLocale;
-use crystal_player_domain::ScanReport;
+use crystal_player_domain::{LibraryError, QueueError, ScanReport};
+use crystal_player_engine::EngineError;
 
 /// "Scanning …" while a folder walk is in flight.
 pub fn scanning(locale: UiLocale, root: impl std::fmt::Display) -> String {
@@ -146,7 +147,7 @@ pub fn open_paths_skipped(
     last_error: Option<&PlaybackCommandError>,
 ) -> String {
     let detail = last_error
-        .map(|error| format!(" ({error})"))
+        .map(|error| format!(" ({})", user_error(locale, error)))
         .unwrap_or_default();
     match locale {
         UiLocale::Zh => format!("已打开所选文件；跳过 {skipped} 个无法播放或非媒体文件。{detail}"),
@@ -212,6 +213,202 @@ pub fn queue_item_added(locale: UiLocale, title: &str, play_next: bool) -> Strin
     }
 }
 
+fn known_error_detail(locale: UiLocale, detail: &str) -> Option<String> {
+    if let Some(rest) = detail.strip_prefix("scan folder not found: ") {
+        return Some(match locale {
+            UiLocale::Zh => format!("扫描文件夹不存在：{rest}"),
+            UiLocale::En => format!("Scan folder not found: {rest}"),
+        });
+    }
+    if let Some(rest) = detail.strip_prefix("failed to start library scan thread: ") {
+        return Some(match locale {
+            UiLocale::Zh => format!("无法启动媒体库扫描线程：{rest}"),
+            UiLocale::En => format!("Failed to start library scan thread: {rest}"),
+        });
+    }
+    let (zh, en) = match detail {
+        "a library scan is already running" => (
+            "媒体库正在扫描，请等待完成或先取消。",
+            "A library scan is already running.",
+        ),
+        "refusing to scan a drive root; choose a specific folder instead" => (
+            "不能直接扫描磁盘根目录，请选择具体文件夹。",
+            "Refusing to scan a drive root; choose a specific folder instead.",
+        ),
+        "music folder is not available on this system" => (
+            "当前系统无法找到音乐文件夹。",
+            "The music folder is not available on this system.",
+        ),
+        "demo media folder was not found" => (
+            "未找到演示媒体文件夹。",
+            "The demo media folder was not found.",
+        ),
+        "library scan thread ended unexpectedly" => (
+            "媒体库扫描线程意外结束。",
+            "The library scan thread ended unexpectedly.",
+        ),
+        "no existing files were selected" => {
+            ("所选文件已不存在。", "No existing files were selected.")
+        }
+        "no playable files were selected" => (
+            "所选文件都不是可播放的媒体。",
+            "No playable files were selected.",
+        ),
+        "media library is not configured" => {
+            ("媒体库尚未配置。", "The media library is not configured.")
+        }
+        "a media load is still in progress" | "a media load is already in progress" => (
+            "媒体加载仍在进行，请稍候。",
+            "A media load is still in progress.",
+        ),
+        "URL is empty" => ("URL 为空。", "URL is empty."),
+        "URL must not contain control characters" => (
+            "URL 不能包含控制字符。",
+            "URL must not contain control characters.",
+        ),
+        "URL must not contain whitespace" => {
+            ("URL 不能包含空白字符。", "URL must not contain whitespace.")
+        }
+        "only http:// and https:// URLs are supported" => (
+            "仅支持 http:// 和 https:// 链接。",
+            "Only http:// and https:// URLs are supported.",
+        ),
+        "URL must include a host" => ("URL 必须包含主机名。", "URL must include a host."),
+        _ => return None,
+    };
+    Some(match locale {
+        UiLocale::Zh => zh.to_owned(),
+        UiLocale::En => en.to_owned(),
+    })
+}
+
+fn with_error_detail(locale: UiLocale, zh: &str, en: &str, detail: &str) -> String {
+    if let Some(known) = known_error_detail(locale, detail) {
+        return known;
+    }
+    match locale {
+        UiLocale::Zh => format!("{zh}{detail}"),
+        UiLocale::En => format!("{en}{detail}"),
+    }
+}
+
+/// Localizes a domain library error for user-facing status copy.
+pub fn library_error_message(locale: UiLocale, error: &LibraryError) -> String {
+    match error {
+        LibraryError::Unavailable(detail) => with_error_detail(
+            locale,
+            "媒体库不可用：",
+            "Media library unavailable: ",
+            detail,
+        ),
+        LibraryError::Storage(detail) => with_error_detail(
+            locale,
+            "媒体库读写失败：",
+            "Media library storage error: ",
+            detail,
+        ),
+        LibraryError::NotFound(id) => match locale {
+            UiLocale::Zh => format!("未找到媒体库条目（#{id}）。"),
+            UiLocale::En => format!("Media library item not found (#{id})."),
+        },
+    }
+}
+
+fn queue_error_message(locale: UiLocale, error: &QueueError) -> String {
+    match error {
+        QueueError::OutOfBounds { index, len } => match locale {
+            UiLocale::Zh => format!("队列索引 {index} 超出范围（共 {len} 项）。"),
+            UiLocale::En => format!("Queue index {index} is out of bounds (len {len})."),
+        },
+        QueueError::NoNext => match locale {
+            UiLocale::Zh => "没有下一首可播放项。".into(),
+            UiLocale::En => "No next item in the queue.".into(),
+        },
+        QueueError::NoPrevious => match locale {
+            UiLocale::Zh => "没有上一首可播放项。".into(),
+            UiLocale::En => "No previous item in the queue.".into(),
+        },
+    }
+}
+
+fn engine_error_message(locale: UiLocale, error: &EngineError) -> String {
+    match error {
+        EngineError::Initialization(detail) => with_error_detail(
+            locale,
+            "媒体引擎初始化失败：",
+            "Media engine initialization failed: ",
+            detail,
+        ),
+        EngineError::LoadFailed(detail) if detail.starts_with("demo media not found") => {
+            match locale {
+                UiLocale::Zh => "未找到演示媒体：请确认 resources/audio/Sia-Unstoppable.mp3 或 resources/demo/sample.wav。".into(),
+                UiLocale::En => "Demo media not found: expected resources/audio/Sia-Unstoppable.mp3 or resources/demo/sample.wav.".into(),
+            }
+        }
+        EngineError::LoadFailed(detail) => with_error_detail(
+            locale,
+            "媒体加载失败：",
+            "Failed to load media: ",
+            detail,
+        ),
+        EngineError::PlaybackFailed(detail) => with_error_detail(
+            locale,
+            "播放操作失败：",
+            "Playback operation failed: ",
+            detail,
+        ),
+        EngineError::InvalidState(detail) => with_error_detail(
+            locale,
+            "当前状态下无法执行该操作：",
+            "Invalid engine state: ",
+            detail,
+        ),
+        EngineError::InvalidVolume(detail) => with_error_detail(
+            locale,
+            "音量值无效：",
+            "Invalid volume: ",
+            detail,
+        ),
+        EngineError::InvalidSpeed(detail) => with_error_detail(
+            locale,
+            "播放速度无效：",
+            "Invalid speed: ",
+            detail,
+        ),
+    }
+}
+
+/// Formats any [`PlaybackCommandError`] for the current user locale while
+/// retaining the underlying diagnostic detail for unusual failures.
+pub fn user_error(locale: UiLocale, error: &PlaybackCommandError) -> String {
+    match error {
+        PlaybackCommandError::NoMedia => match locale {
+            UiLocale::Zh => "当前没有已加载的媒体。".into(),
+            UiLocale::En => "No media is loaded.".into(),
+        },
+        PlaybackCommandError::Queue(error) => queue_error_message(locale, error),
+        PlaybackCommandError::Engine(error) => engine_error_message(locale, error),
+        PlaybackCommandError::Library(error) => library_error_message(locale, error),
+        PlaybackCommandError::Settings(message) => message.clone(),
+    }
+}
+
+/// Wraps a runtime engine diagnostic string shown in the control bar.
+pub fn engine_runtime_error(locale: UiLocale, detail: impl std::fmt::Display) -> String {
+    match locale {
+        UiLocale::Zh => format!("播放引擎错误：{detail}"),
+        UiLocale::En => format!("Playback engine error: {detail}"),
+    }
+}
+
+/// Wraps a non-fatal engine startup notice shown in the control bar.
+pub fn engine_startup_notice(locale: UiLocale, detail: impl std::fmt::Display) -> String {
+    match locale {
+        UiLocale::Zh => format!("媒体引擎启动提示：{detail}"),
+        UiLocale::En => format!("Media engine startup notice: {detail}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -253,6 +450,72 @@ mod tests {
         assert_eq!(
             queue_item_added(UiLocale::En, "Song", false),
             "Added to queue: Song"
+        );
+    }
+
+    #[test]
+    fn should_localize_structured_command_errors() {
+        use crystal_player_domain::{LibraryError, QueueError};
+        use crystal_player_engine::EngineError;
+
+        assert_eq!(
+            user_error(UiLocale::Zh, &PlaybackCommandError::NoMedia),
+            "当前没有已加载的媒体。"
+        );
+        assert_eq!(
+            user_error(
+                UiLocale::En,
+                &PlaybackCommandError::Engine(EngineError::InvalidState(
+                    "a media load is still in progress".into()
+                ))
+            ),
+            "A media load is still in progress."
+        );
+        assert_eq!(
+            user_error(
+                UiLocale::Zh,
+                &PlaybackCommandError::Engine(EngineError::LoadFailed("timeout".into()))
+            ),
+            "媒体加载失败：timeout"
+        );
+        assert_eq!(
+            user_error(
+                UiLocale::En,
+                &PlaybackCommandError::Library(LibraryError::Unavailable(
+                    "a library scan is already running".into()
+                ))
+            ),
+            "A library scan is already running."
+        );
+        assert_eq!(
+            user_error(
+                UiLocale::Zh,
+                &PlaybackCommandError::Library(LibraryError::NotFound(7))
+            ),
+            "未找到媒体库条目（#7）。"
+        );
+        assert_eq!(
+            user_error(
+                UiLocale::En,
+                &PlaybackCommandError::Queue(QueueError::OutOfBounds { index: 3, len: 2 })
+            ),
+            "Queue index 3 is out of bounds (len 2)."
+        );
+        assert!(
+            user_error(
+                UiLocale::Zh,
+                &PlaybackCommandError::Engine(EngineError::LoadFailed(
+                    "demo media not found (expected resources/audio/Sia-Unstoppable.mp3 or resources/demo/sample.wav)".into()
+                ))
+            )
+            .contains("未找到演示媒体")
+        );
+        assert_eq!(
+            user_error(
+                UiLocale::Zh,
+                &PlaybackCommandError::Settings("已本地化".into())
+            ),
+            "已本地化"
         );
     }
 }

@@ -70,7 +70,10 @@ impl AppState {
         // Remember the attempt so a failing next track does not spin forever.
         self.auto_advanced_from = Some(index);
         if let Err(error) = self.begin_media_load(item, PendingLoadAction::AutoAdvance) {
-            self.status_message = Some(error.to_string());
+            self.status_message = Some(crate::status_messages::user_error(
+                self.settings.locale,
+                &error,
+            ));
         }
     }
 

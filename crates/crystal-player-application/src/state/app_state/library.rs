@@ -253,7 +253,9 @@ impl AppState {
             }
             Err(error) => {
                 warn!(%error, "library scan failed");
-                let message = crate::status_messages::scan_failed(self.settings.locale, &error);
+                let detail =
+                    crate::status_messages::library_error_message(self.settings.locale, &error);
+                let message = crate::status_messages::scan_failed(self.settings.locale, detail);
                 self.library_message = Some(message.clone());
                 self.status_message = Some(message);
             }

@@ -72,7 +72,7 @@ fn should_reject_toggle_without_media_and_record_status() {
         .expect_err("toggle without media");
 
     assert_eq!(error, PlaybackCommandError::NoMedia);
-    assert_eq!(state.status_message(), Some("no media is loaded"));
+    assert_eq!(state.status_message(), Some("当前没有已加载的媒体。"));
 }
 
 #[test]

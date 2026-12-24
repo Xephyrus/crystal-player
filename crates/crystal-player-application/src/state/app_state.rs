@@ -142,7 +142,10 @@ impl AppState {
         let _ = state.engine.set_muted(state.settings.is_muted);
         let _ = state.engine.set_speed(state.settings.playback_speed);
         if let Some(notice) = created.startup_notice {
-            state.status_message = Some(notice);
+            state.status_message = Some(crate::status_messages::engine_startup_notice(
+                state.settings.locale,
+                notice,
+            ));
         }
         // Two file connections (WAL) so the slow upsert lane does not hold the
         // same mutex as progress / session / favorite writes on the fast lane.
@@ -157,9 +160,9 @@ impl AppState {
             (Err(error), _) | (_, Err(error)) => {
                 warn!(%error, "media library unavailable at startup");
                 if state.status_message.is_none() {
-                    state.status_message = Some(crate::status_messages::library_unavailable(
+                    state.status_message = Some(crate::status_messages::user_error(
                         state.settings.locale,
-                        error,
+                        &PlaybackCommandError::Library(error),
                     ));
                 }
             }
@@ -518,7 +521,10 @@ impl AppState {
             }
         }
         if let Some(error) = self.engine.take_runtime_error() {
-            self.status_message = Some(error);
+            self.status_message = Some(crate::status_messages::engine_runtime_error(
+                self.settings.locale,
+                error,
+            ));
         }
     }
 

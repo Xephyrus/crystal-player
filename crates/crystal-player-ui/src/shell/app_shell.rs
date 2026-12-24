@@ -493,7 +493,7 @@ impl AppShell {
                 Ok(Ok(None)) => {}
                 Ok(Err(error)) => {
                     this.state
-                        .set_library_message(format!("Folder picker failed: {error}"));
+                        .set_library_message(crate::i18n::file_picker_failed(error));
                     cx.notify();
                 }
                 Err(_canceled) => {}

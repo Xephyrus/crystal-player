@@ -63,9 +63,10 @@ impl AppState {
         if pending.cancelled && result.is_err() {
             self.status_message = Some(crate::status_messages::load_canceled(self.settings.locale));
         } else if let Err(error) = self.finish_pending_load(pending, result) {
-            self.status_message = Some(error.to_string());
+            let message = crate::status_messages::user_error(self.settings.locale, &error);
+            self.status_message = Some(message.clone());
             if matches!(error, PlaybackCommandError::Library(_)) {
-                self.library_message = Some(error.to_string());
+                self.library_message = Some(message);
             }
         }
     }
@@ -243,7 +244,10 @@ impl AppState {
             PendingLoadAction::AutoAdvance => {
                 let _ = self.queue.select_next();
                 if let Err(error) = self.engine.play() {
-                    self.status_message = Some(error.to_string());
+                    self.status_message = Some(crate::status_messages::user_error(
+                        self.settings.locale,
+                        &PlaybackCommandError::Engine(error),
+                    ));
                 }
                 self.persist_session_queue_async();
             }
@@ -310,9 +314,10 @@ impl AppState {
                 Err(error)
             }
             PendingLoadAction::OpenUrl => {
+                let detail = crate::status_messages::user_error(self.settings.locale, &error);
                 self.library_message = Some(crate::status_messages::stream_failed(
                     self.settings.locale,
-                    &error,
+                    detail,
                 ));
                 Err(error)
             }

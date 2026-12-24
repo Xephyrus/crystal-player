@@ -85,6 +85,8 @@ Library toolbar: a click-to-focus search field (`library-search-field`) captures
 
 Library scan feedback: while `is_scanning`, the status row shows a localized phase label (`scan_progress_enumerating` / `scan_progress_probing`) plus a 160×4 progress bar during probing, and the header exposes `library-cancel-scan` (`PlaybackCommand::CancelLibraryScan`). The scanner callback is coalesced through a shared mutex snapshot, so no per-file event backlog accumulates; cancellation marks `inventory_complete = false` and callers must skip upsert/prune on a cancelled result.
 
+Error copy: every user-visible status assignment goes through `crystal_player_application::status_messages::user_error` (or the engine startup/runtime helpers), never `error.to_string()` directly. Structured `PlaybackCommandError` categories have localized Chinese / English headlines; known validation details (URL checks, scan roots, empty selection, already-running scan, pending media load, demo missing) are fully translated, and unusual raw diagnostics remain only as a suffix for troubleshooting. Logs keep the original English error via `warn!`.
+
 ## State
 
 - Shared playback/navigation: `AppState` in application layer (`Box<dyn MediaEngine>` + optional status message).
