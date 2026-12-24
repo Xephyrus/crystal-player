@@ -208,15 +208,15 @@ impl AppState {
                     // language that produced it; drop it instead of mixing locales.
                     self.library_message = None;
                 }
-                self.persist_settings();
+                self.persist_settings()?;
             }
             PlaybackCommand::SetAppearance(appearance) => {
                 self.settings.appearance = appearance;
-                self.persist_settings();
+                self.persist_settings()?;
             }
             PlaybackCommand::SetAdvanceMode(mode) => {
                 self.settings.advance_mode = mode;
-                self.persist_settings();
+                self.persist_settings()?;
             }
         }
 

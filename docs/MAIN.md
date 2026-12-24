@@ -46,7 +46,8 @@ crystal-player/
 ├── migrations/
 │   ├── 0001_phase4_media_library.sql
 │   ├── 0002_media_item_fingerprints.sql
-│   └── 0003_session_queue.sql
+│   ├── 0003_session_queue.sql
+│   └── 0004_session_queue_lane.sql
 ├── resources/
 │   └── demo/
 │       ├── sample.wav
@@ -159,7 +160,7 @@ crystal-player-app
 ### Phase 5.1 — 音频播放闭环（已完成）
 
 - `OpenPaths` / Library·Playlist「Open Files」：只跳过明显非媒体的文档/图片/压缩包/源码扩展名；其余候选（含未列出的容器扩展名）逐个 `load`，跳过失败直到首个成功入队；其余候选同伴随队（由引擎校验）；后台仅对 lofty 能探测的音频路径 probe + upsert
-- 会话队列：`0003_session_queue.sql` + `save_session_queue` / `load_session_queue`；重启恢复队列与索引（跳过缺失本地文件），不自动播放
+- 会话队列：`0003_session_queue.sql` + `0004_session_queue_lane.sql` + `save_session_queue` / `load_session_queue`；重启恢复队列与索引（跳过缺失本地文件），不自动播放；新快照显式保存音频 / 视频 lane，旧行 `lane` 为 NULL 时回退扩展名分类
 - 进度/音量轨拖动 scrub（seek 约 80ms 节流；移出窗口松开结束拖动）
 - Playing 期间约每 5 秒入队自动保存进度；暂停/停止/切歌短等（约 500ms）落库以降低强杀丢点；只有 `Drop` 的最终 flush 走快速 `crystal-library-io` 全超时 barrier（同队列 FIFO 保证旧 autosave 不会覆盖新值）
 - 双车道：快速 `crystal-library-io` 与慢速 `crystal-library-upsert` 使用两个 WAL 连接，upsert 不占用进度写入的 mutex；dirty 标志驱动合并的异步缓存刷新（History 同会话更新，pump 增加 `is_refreshing` 条件）
@@ -224,13 +225,15 @@ crystal-player-app
 
 ### 可靠性与维护性再整理（2026-12-25）
 
-- 双 lane 会话：`session_queue_snapshot` 同时保存活跃与非活跃队列（活跃在前），恢复时按来源分类拆回并重新选中当前项，避免切换音频 / 视频后重启丢失另一队列；新增双 lane 往返测试。
+- 双 lane 会话：`session_queue_snapshot` 同时保存活跃与非活跃队列（活跃在前），恢复时按显式 lane 拆回（旧库 NULL 行回退扩展名分类）并重新选中当前项，避免切换音频 / 视频后重启丢失另一队列；新增双 lane 往返测试。
 - `LoadDemo` 不再在加载前交换队列 lane：先在目标 lane 查找已有行，加载成功才切 lane；失败 / 取消不改变当前 lane 与选择，新增失败回滚与跨 lane 复用测试。
 - `AppState` 新增 `queue.rs`（lane / queue views / 连播 / 重名标题）与 `session.rs`（队列持久化与恢复），`app_state.rs` 保持核心协调；`AppShell` 新增 `chrome.rs` 承载标题栏 / 外观解析，`render.rs` 只保留渲染主体。
 - 本地化收敛：视频嵌入 / 宿主错误改由 `status_messages` 统一输出并用于 `poll_engine`，移除 UI 与 application 的重复实现；新增 `AppSettings` TOML 往返与旧配置缺省 `advance_mode` 测试。
 - 体验优化：Library / History / Favorites / 首页最近播放 / Player·Playlist 队列 / Settings 增加纵向滚动与有界 `min_h(0)` flex 容器，长列表和窗口缩小时不再被裁切；Home / Settings / Playlist / Player / Library 主要文本按钮补 Active 按压反馈。
 - 键盘导航：新增 `Alt+1`…`Alt+7` 页面跳转（首页 / 播放器 / 媒体库 / 播放列表 / 历史 / 收藏 / 设置）；从沉浸式全屏跳转到非 Player 页面时自动退出全屏。
 - 双队列页签：Playlist 标题旁显示「音频队列 (n) / 视频队列 (n)」页签，`PlaybackCommand::SelectQueueLane` 只切换活动队列视图并持久化活动 lane；不加载媒体、不丢失另一队列。Next / Previous / Clear 跟随活动页签；当活动页签与正在播放媒体 lane 不同，EOF 自动连播暂不触发，避免在浏览另一队列时自动启动无关条目。
+- 引擎确认 lane：未列扩展名的容器可能先进入音频队列；加载成功后若引擎报告视频轨，则把该行从音频 lane 移到视频 lane（移除重复、不丢其他队列项）并选中，队列 Badge 按 lane 显示视频；`PlaybackQueue::remove_by_source` 保持移除后的选择索引正确。会话快照显式记录 lane（`SessionQueueLane` + 0004 migration），旧库 NULL 行回退扩展名分类，重启不再误分。
+- 设置保存失败反馈：`persist_settings` 现在返回 `PlaybackCommandError::Settings`，三类设置命令在内存中应用后若写盘失败，控制栏显示本地化的「设置已应用，但保存失败…重启后可能丢失」状态；`AppSettings::save_to` 可测试错误路径，日志仍保留。
 
 ### Phase 5 — 高级功能（规划）
 

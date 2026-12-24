@@ -143,15 +143,36 @@ impl AppState {
                 | PendingLoadAction::AutoAdvance
                 | PendingLoadAction::PlayCurrent { .. }
         );
+        let engine_lane = self.lane_for_engine();
+        let loaded_lane = match &action {
+            // Demo is defined as audio media (its queue row is looked up on
+            // that lane before loading), so it must not depend on a transient
+            // engine video flag.
+            PendingLoadAction::LoadDemo { .. } => Self::lane_for_source(&item.source),
+            _ => engine_lane,
+        };
         if !stays_on_lane {
-            let loaded_lane = match &action {
-                // Demo is defined as audio media (its queue row is looked up on
-                // that lane before loading), so it must not depend on a transient
-                // engine video flag.
-                PendingLoadAction::LoadDemo { .. } => Self::lane_for_source(&item.source),
-                _ => self.lane_for_engine(),
-            };
             self.activate_lane(loaded_lane);
+        } else if engine_lane != self.active_lane {
+            // Unusual containers may be queued on the audio lane by extension
+            // classification and only discovered as video by the engine. Make
+            // the engine-confirmed lane win: move (not duplicate) the loaded row
+            // and select it there before running the continuation.
+            let should_play = match &action {
+                PendingLoadAction::PlayCurrent { autoplay } => *autoplay,
+                _ => true,
+            };
+            let should_open_player = matches!(&action, PendingLoadAction::PlayQueueIndex { .. });
+            self.place_loaded_item_on_lane(item, engine_lane);
+            self.auto_advanced_from = None;
+            if should_play {
+                self.engine.play()?;
+            }
+            self.persist_session_queue_async();
+            if should_open_player {
+                self.navigate_to(NavigationSection::Player);
+            }
+            return Ok(());
         }
 
         match action {
@@ -168,7 +189,7 @@ impl AppState {
                     }
                     self.engine.play()?;
                 } else {
-                    self.queue.upsert(item, true);
+                    self.place_loaded_item_on_lane(item, loaded_lane);
                 }
                 self.auto_advanced_from = None;
                 self.persist_session_queue_async();
@@ -204,14 +225,14 @@ impl AppState {
                 }
             }
             PendingLoadAction::PlayLibraryItem | PendingLoadAction::PlayHistoryItem => {
-                self.queue.upsert(item, true);
+                self.place_loaded_item_on_lane(item, loaded_lane);
                 self.auto_advanced_from = None;
                 self.engine.play()?;
                 self.persist_session_queue_async();
                 self.navigate_to(NavigationSection::Player);
             }
             PendingLoadAction::OpenUrl => {
-                self.queue.upsert(item, true);
+                self.place_loaded_item_on_lane(item, loaded_lane);
                 self.auto_advanced_from = None;
                 self.engine.play()?;
                 self.persist_session_queue_async();
@@ -233,7 +254,7 @@ impl AppState {
                 skipped,
                 last_error,
             } => {
-                self.queue.upsert(item, true);
+                self.place_loaded_item_on_lane(item, loaded_lane);
                 self.auto_advanced_from = None;
                 accepted.push(current_path);
                 for path in remaining {

@@ -172,6 +172,20 @@ pub fn video_embed_unavailable(locale: UiLocale) -> String {
     }
 }
 
+/// A settings change was applied in memory but could not be persisted.
+pub fn settings_save_failed(locale: UiLocale, error: impl std::fmt::Display) -> String {
+    match locale {
+        UiLocale::Zh => {
+            format!("设置已应用，但保存失败：{error}。重启后设置可能丢失。")
+        }
+        UiLocale::En => {
+            format!(
+                "Settings applied, but saving failed: {error}. Changes may be lost after restart."
+            )
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -204,5 +218,7 @@ mod tests {
         assert!(stream_failed(UiLocale::Zh, "timeout").starts_with("打开流媒体失败"));
         assert!(video_embed_failed(UiLocale::En, "timeout").starts_with("Video embed failed"));
         assert!(video_embed_unavailable(UiLocale::Zh).contains("未找到窗口句柄"));
+        assert!(settings_save_failed(UiLocale::Zh, "denied").starts_with("设置已应用，但保存失败"));
+        assert!(settings_save_failed(UiLocale::En, "denied").starts_with("Settings applied"));
     }
 }

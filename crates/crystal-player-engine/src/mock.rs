@@ -27,6 +27,8 @@ pub struct MockEngine {
     volume: f32,
     speed: f64,
     is_muted: bool,
+    /// Simulated engine-confirmed video track (for lane-migration tests).
+    has_video_track: bool,
     /// Wall-clock anchor used to compute live position while playing.
     playing_since: Option<Instant>,
 }
@@ -48,8 +50,16 @@ impl MockEngine {
             volume: DEFAULT_VOLUME,
             speed: DEFAULT_PLAYBACK_SPEED,
             is_muted: false,
+            has_video_track: false,
             playing_since: None,
         }
+    }
+
+    /// Simulates an engine-confirmed video track without changing load/play
+    /// behavior. Used by lane-classification tests.
+    pub fn with_video_track(mut self, has_video_track: bool) -> Self {
+        self.has_video_track = has_video_track;
+        self
     }
 
     fn freeze_position(&mut self) {
@@ -89,6 +99,14 @@ impl MockEngine {
 }
 
 impl MediaEngine for MockEngine {
+    fn video_size(&self) -> Option<(u32, u32)> {
+        self.has_video_track.then_some((320, 180))
+    }
+
+    fn has_video_track(&self) -> bool {
+        self.has_video_track
+    }
+
     fn load(&mut self, source: &MediaSource) -> Result<(), EngineError> {
         self.freeze_position();
         self.state = PlaybackState::Loading;

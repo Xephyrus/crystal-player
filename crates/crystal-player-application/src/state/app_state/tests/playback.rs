@@ -250,6 +250,45 @@ fn should_switch_viewed_queue_lane_without_losing_either_lane() {
 }
 
 #[test]
+fn should_move_engine_detected_video_from_audio_lane_to_video_lane() {
+    let mut state = AppState::with_engine(Box::new(MockEngine::new().with_video_track(true)));
+    state.push_on_lane(
+        QueueLane::Audio,
+        MediaItem::from_file_path(PathBuf::from("F:/clips/unusual.3gp")),
+        true,
+    );
+    let before = state.playback_snapshot();
+    assert_eq!(before.queue_lane, QueueLane::Audio);
+    assert_eq!(before.queue.len(), 1);
+    assert!(
+        !before.queue[0].is_video,
+        "unknown suffix starts optimistically as audio before the engine confirms"
+    );
+
+    state
+        .execute_playback(PlaybackCommand::PlayQueueIndex(0))
+        .expect("load unusual video container");
+    let after = state.playback_snapshot();
+    assert_eq!(after.queue_lane, QueueLane::Video);
+    assert_eq!(after.queue.len(), 1);
+    assert!(after.queue[0].is_video);
+    assert!(after.queue[0].is_current);
+    assert_eq!(after.state, PlaybackState::Playing);
+    assert_eq!(after.audio_queue_len, 0);
+    assert_eq!(after.video_queue_len, 1);
+
+    state
+        .execute_playback(PlaybackCommand::SelectQueueLane(QueueLane::Audio))
+        .expect("switch to audio lane");
+    let audio = state.playback_snapshot();
+    assert!(
+        audio.queue.is_empty(),
+        "loaded row must be moved, not duplicated across lanes"
+    );
+    assert_eq!(audio.video_queue_len, 1);
+}
+
+#[test]
 fn should_clear_queue_without_stopping_engine() {
     let mut state = test_state();
     state

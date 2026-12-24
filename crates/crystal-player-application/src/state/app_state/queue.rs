@@ -9,6 +9,7 @@ impl AppState {
         let items = self.queue.items();
         let name_counts = count_file_names(items.iter().map(|item| &item.source));
         let thumbnails = self.library_thumbnail_lookup();
+        let is_video_lane = self.active_lane == QueueLane::Video;
         items
             .iter()
             .enumerate()
@@ -16,10 +17,11 @@ impl AppState {
                 index,
                 title: display_title_for_source(&item.source, &item.title, &name_counts),
                 is_current: current == Some(index),
-                is_video: matches!(
-                    &item.source,
-                    MediaSource::File(path) if has_video_extension(path)
-                ),
+                // The lane is authoritative: a file row reaches the video lane
+                // only through an extension match or an engine-confirmed video
+                // track, including unusual containers not in the suffix list.
+                // Streams keep their dedicated stream badge/icon instead.
+                is_video: is_video_lane && matches!(&item.source, MediaSource::File(_)),
                 is_stream: matches!(item.source, MediaSource::Url(_)),
                 thumbnail: item.thumbnail.clone().or_else(|| match &item.source {
                     MediaSource::File(path) => thumbnails
@@ -116,16 +118,29 @@ impl AppState {
     /// Upserts onto the matching lane; switches lane when `select` is true.
     ///
     /// Same [`MediaSource`] replaces the prior row so replaying a file does not
-    /// grow duplicate queue entries.
+    /// grow duplicate queue entries. A copy on the other lane is removed first
+    /// so a source never remains duplicated across audio and video lanes.
     pub(super) fn push_on_lane(&mut self, lane: QueueLane, item: MediaItem, select: bool) -> usize {
         if select {
             self.activate_lane(lane);
+            self.stashed_queue.remove_by_source(&item.source);
             self.queue.upsert(item, true)
         } else if self.active_lane == lane {
+            self.stashed_queue.remove_by_source(&item.source);
             self.queue.upsert(item, false)
         } else {
+            self.queue.remove_by_source(&item.source);
             self.stashed_queue.upsert(item, false)
         }
+    }
+
+    /// Places a successfully loaded item on its engine-confirmed lane.
+    ///
+    /// This handles unusual containers whose suffix classification put a row on
+    /// the audio lane even though the engine found a video track: the loaded row
+    /// is moved (not duplicated) to the video lane and selected.
+    pub(super) fn place_loaded_item_on_lane(&mut self, item: MediaItem, lane: QueueLane) -> usize {
+        self.push_on_lane(lane, item, true)
     }
 }
 

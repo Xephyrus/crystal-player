@@ -6,6 +6,7 @@ use crystal_player_common::{
 use crystal_player_domain::{
     LibraryError, LibraryMedia, MediaItem, MediaLibrary, MediaSource, PlaybackHistoryEntry,
     PlaybackProgress, PlaybackQueue, PlaybackState, QueueError, SessionQueue, SessionQueueEntry,
+    SessionQueueLane,
 };
 use crystal_player_engine::{EngineError, MediaEngine, VideoTarget, create_default_engine};
 use crystal_player_infrastructure::absolute_library_path;
@@ -189,9 +190,15 @@ impl AppState {
         &self.settings
     }
 
-    fn persist_settings(&self) {
-        if let Err(error) = self.settings.save() {
-            warn!(%error, "failed to persist settings");
+    fn persist_settings(&mut self) -> Result<(), PlaybackCommandError> {
+        match self.settings.save() {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                warn!(%error, "failed to persist settings");
+                Err(PlaybackCommandError::Settings(
+                    crate::status_messages::settings_save_failed(self.settings.locale, &error),
+                ))
+            }
         }
     }
 

@@ -11,10 +11,12 @@ fn should_skip_missing_local_files_when_restoring_session() {
                         "F:/crystal-player/missing-session-track.mp3",
                     )),
                     title: "Missing".into(),
+                    lane: None,
                 },
                 SessionQueueEntry {
                     source: MediaSource::Url("https://example.com/keep.mp3".into()),
                     title: "Keep".into(),
+                    lane: None,
                 },
             ],
             current_index: Some(0),
@@ -119,6 +121,7 @@ fn should_hydrate_restored_queue_thumbnail_from_library() {
             entries: vec![SessionQueueEntry {
                 source: MediaSource::File(path),
                 title: "Clip".into(),
+                lane: None,
             }],
             current_index: Some(0),
         })
@@ -178,6 +181,45 @@ fn should_persist_and_restore_both_queue_lanes() {
     assert_eq!(audio_view.queue.len(), 1);
     assert!(audio_view.queue[0].is_current);
     assert!(!audio_view.queue[0].is_video);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn should_restore_explicit_video_lane_for_unusual_container() {
+    let dir = temp_test_dir("unusual-video-session");
+    let audio = dir.join("song.wav");
+    let video = dir.join("clip.3gp");
+    fs::write(&audio, b"audio").expect("write audio");
+    fs::write(&video, b"video").expect("write video");
+    let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
+
+    let mut first = AppState::with_engine_and_library(Box::new(MockEngine::new()), library.clone());
+    first.push_on_lane(
+        QueueLane::Audio,
+        MediaItem::from_file_path(audio.clone()),
+        true,
+    );
+    first.push_on_lane(
+        QueueLane::Video,
+        MediaItem::from_file_path(video.clone()),
+        true,
+    );
+    let session = first.session_queue_snapshot();
+    assert_eq!(session.entries[0].lane, Some(SessionQueueLane::Video));
+    assert_eq!(session.entries[1].lane, Some(SessionQueueLane::Audio));
+    library.save_session_queue(&session).expect("save session");
+
+    let mut restored = AppState::with_engine_and_library(Box::new(MockEngine::new()), library);
+    let snapshot = restored.playback_snapshot();
+    assert_eq!(snapshot.queue_lane, QueueLane::Video);
+    assert_eq!(snapshot.queue.len(), 1);
+    assert_eq!(snapshot.queue[0].title, "clip.3gp");
+    assert!(
+        snapshot.queue[0].is_video,
+        "engine-confirmed video lane must mark unknown-suffix rows as video"
+    );
+    assert_eq!(snapshot.audio_queue_len, 1);
 
     let _ = fs::remove_dir_all(&dir);
 }

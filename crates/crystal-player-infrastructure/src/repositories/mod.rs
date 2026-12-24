@@ -8,7 +8,7 @@ use crate::filesystem::{
 };
 use crystal_player_domain::{
     LibraryError, LibraryMedia, MediaFingerprint, MediaLibrary, MediaSource, PlaybackHistoryEntry,
-    PlaybackProgress, ScannedMedia, SessionQueue, SessionQueueEntry,
+    PlaybackProgress, ScannedMedia, SessionQueue, SessionQueueEntry, SessionQueueLane,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::{Path, PathBuf};
@@ -390,7 +390,8 @@ impl MediaLibrary for SqliteMediaLibrary {
             let mut statement = transaction
                 .prepare(
                     "INSERT INTO session_queue_entries \
-                     (position, source_kind, source_path, title) VALUES (?1, ?2, ?3, ?4)",
+                     (position, source_kind, source_path, title, lane) \
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
                 )
                 .map_err(storage_error)?;
             for (position, entry) in queue.entries.iter().enumerate() {
@@ -398,8 +399,13 @@ impl MediaLibrary for SqliteMediaLibrary {
                     MediaSource::File(path) => ("file", path_to_db_string(path)),
                     MediaSource::Url(url) => ("url", url.clone()),
                 };
+                let lane = match entry.lane {
+                    Some(SessionQueueLane::Audio) => Some("audio"),
+                    Some(SessionQueueLane::Video) => Some("video"),
+                    None => None,
+                };
                 statement
-                    .execute(params![position as i64, kind, path, entry.title])
+                    .execute(params![position as i64, kind, path, entry.title, lane])
                     .map_err(storage_error)?;
             }
         }
@@ -424,8 +430,8 @@ impl MediaLibrary for SqliteMediaLibrary {
         let connection = self.lock()?;
         let mut statement = connection
             .prepare(
-                "SELECT position, source_kind, source_path, title FROM session_queue_entries \
-                 ORDER BY position ASC",
+                "SELECT position, source_kind, source_path, title, lane \
+                 FROM session_queue_entries ORDER BY position ASC",
             )
             .map_err(storage_error)?;
         let rows = statement
@@ -434,17 +440,27 @@ impl MediaLibrary for SqliteMediaLibrary {
                 let kind: String = row.get(1)?;
                 let path: String = row.get(2)?;
                 let title: String = row.get(3)?;
-                Ok((position, kind, path, title))
+                let lane: Option<String> = row.get(4)?;
+                Ok((position, kind, path, title, lane))
             })
             .map_err(storage_error)?;
         let mut entries = Vec::new();
         for row in rows {
-            let (_position, kind, path, title) = row.map_err(storage_error)?;
+            let (_position, kind, path, title, lane) = row.map_err(storage_error)?;
             let source = match kind.as_str() {
                 "url" => MediaSource::Url(path),
                 _ => MediaSource::File(PathBuf::from(path)),
             };
-            entries.push(SessionQueueEntry { source, title });
+            let lane = match lane.as_deref() {
+                Some("audio") => Some(SessionQueueLane::Audio),
+                Some("video") => Some(SessionQueueLane::Video),
+                _ => None,
+            };
+            entries.push(SessionQueueEntry {
+                source,
+                title,
+                lane,
+            });
         }
         let current_index: Option<i64> = connection
             .query_row(

@@ -14,6 +14,7 @@ fn should_flush_async_session_before_sync_barrier_returns() {
         entries: vec![SessionQueueEntry {
             source: MediaSource::Url("https://example.com/a.mp3".into()),
             title: "A".into(),
+            lane: None,
         }],
         current_index: Some(0),
     });
@@ -22,10 +23,12 @@ fn should_flush_async_session_before_sync_barrier_returns() {
             SessionQueueEntry {
                 source: MediaSource::File(PathBuf::from("F:/music/b.wav")),
                 title: "B".into(),
+                lane: None,
             },
             SessionQueueEntry {
                 source: MediaSource::Url("https://example.com/c.mp3".into()),
                 title: "C".into(),
+                lane: None,
             },
         ],
         current_index: Some(1),

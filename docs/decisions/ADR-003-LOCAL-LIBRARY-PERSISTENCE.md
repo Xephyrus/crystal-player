@@ -97,10 +97,13 @@ must not touch SQLite directly and that scanning must not block the UI thread.
   the in-memory queue restores across restarts without autoplay; progress and
   session writes are asynchronous through `crystal-library-io`. Since the audio
   and video queue lanes are separate, `session_queue_snapshot` flattens the
-  active lane first and the inactive lane second in the existing entry list;
-  restore re-splits entries by source classification and uses
-  `session_state.current_index` to re-select the saved active item (no schema
-  change needed). http(s) URLs
+  active lane first and the inactive lane second in the entry list and stores
+  an explicit lane per entry (migration 0004 adds
+  `session_queue_entries.lane`; legacy rows are `NULL` and fall back to source
+  extension classification). Restore uses that lane and
+  `session_state.current_index` to re-select the saved active item, so an
+  engine-confirmed video in an unusual container is not reclassified as audio.
+  http(s) URLs
   share the history key space and surface light Stream chrome in Player /
   History (not a full streaming console). Schemes are normalized lowercase,
   hosts are required, control characters are rejected, unknown-duration

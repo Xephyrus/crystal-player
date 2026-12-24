@@ -308,7 +308,7 @@ fn should_prune_missing_paths_only_under_scanned_root() {
 
 #[test]
 fn should_save_and_load_session_queue_with_file_and_url() {
-    use crystal_player_domain::{MediaSource, SessionQueue, SessionQueueEntry};
+    use crystal_player_domain::{MediaSource, SessionQueue, SessionQueueEntry, SessionQueueLane};
 
     let library = SqliteMediaLibrary::open_in_memory().expect("in-memory library");
     library
@@ -317,10 +317,12 @@ fn should_save_and_load_session_queue_with_file_and_url() {
                 SessionQueueEntry {
                     source: MediaSource::File(PathBuf::from("F:/music/a.wav")),
                     title: "Alpha".into(),
+                    lane: Some(SessionQueueLane::Audio),
                 },
                 SessionQueueEntry {
                     source: MediaSource::Url("https://example.com/b.mp3".into()),
                     title: "Beta".into(),
+                    lane: Some(SessionQueueLane::Video),
                 },
             ],
             current_index: Some(1),
@@ -330,6 +332,8 @@ fn should_save_and_load_session_queue_with_file_and_url() {
     assert_eq!(loaded.entries.len(), 2);
     assert_eq!(loaded.current_index, Some(1));
     assert_eq!(loaded.entries[0].title, "Alpha");
+    assert_eq!(loaded.entries[0].lane, Some(SessionQueueLane::Audio));
+    assert_eq!(loaded.entries[1].lane, Some(SessionQueueLane::Video));
     assert!(matches!(
         loaded.entries[1].source,
         MediaSource::Url(ref url) if url == "https://example.com/b.mp3"

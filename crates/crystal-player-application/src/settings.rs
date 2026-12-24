@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crystal_player_common::SETTINGS_FILE_NAME;
 use crystal_player_infrastructure::platform::app_data_dir;
@@ -81,11 +81,17 @@ impl AppSettings {
     /// Writes settings to disk (best-effort).
     pub fn save(&self) -> Result<(), String> {
         let path = settings_path().ok_or_else(|| "config directory unavailable".to_owned())?;
+        self.save_to(&path)
+    }
+
+    /// Writes settings to an explicit path; split out so persistence failures
+    /// can be tested without touching the real user config directory.
+    fn save_to(&self, path: &Path) -> Result<(), String> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         let raw = toml::to_string_pretty(self).map_err(|e| e.to_string())?;
-        fs::write(&path, raw).map_err(|e| e.to_string())
+        fs::write(path, raw).map_err(|e| format!("{}: {e}", path.display()))
     }
 }
 
@@ -114,5 +120,23 @@ mod tests {
         assert_eq!(legacy.locale, UiLocale::En);
         assert_eq!(legacy.appearance, UiAppearance::Light);
         assert_eq!(legacy.advance_mode, PlaybackAdvanceMode::Auto);
+    }
+
+    #[test]
+    fn should_report_settings_write_failure_with_target_path() {
+        let dir = std::env::temp_dir().join(format!(
+            "crystal-player-settings-failure-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+
+        // Passing a directory as the file target makes fs::write fail.
+        let error = AppSettings::default()
+            .save_to(&dir)
+            .expect_err("writing settings to a directory must fail");
+        assert!(error.contains("settings-failure-test"), "error: {error}");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

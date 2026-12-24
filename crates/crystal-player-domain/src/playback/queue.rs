@@ -96,6 +96,28 @@ impl PlaybackQueue {
             .position(|existing| sources_equivalent(&existing.source, source))
     }
 
+    /// Removes the row with an equivalent source, if present.
+    ///
+    /// Selection stays on the same item where possible: removing a row before
+    /// the current one decrements the index, while removing the current row
+    /// selects the next row (or the new last row when the removed one was last).
+    pub fn remove_by_source(&mut self, source: &MediaSource) -> Option<usize> {
+        let index = self.index_of_source(source)?;
+        self.items.remove(index);
+        self.current = match self.current {
+            Some(current) if current > index => Some(current - 1),
+            Some(current) if current == index => {
+                if self.items.is_empty() {
+                    None
+                } else {
+                    Some(index.min(self.items.len() - 1))
+                }
+            }
+            current => current,
+        };
+        Some(index)
+    }
+
     /// Selects an existing index as current.
     pub fn select(&mut self, index: usize) -> Result<&MediaItem, QueueError> {
         if index >= self.items.len() {
@@ -279,5 +301,40 @@ mod tests {
         assert_eq!(index, 0);
         assert_eq!(queue.len(), 1);
         assert_eq!(queue.items()[0].title, "Clip Again");
+    }
+
+    #[test]
+    fn should_remove_by_source_and_keep_selection_consistent() {
+        let mut queue = PlaybackQueue::new();
+        queue.push(item("a"), true);
+        queue.push(item("b"), false);
+        queue.push(item("c"), false);
+        queue.select(2).expect("select c");
+
+        let removed = queue.remove_by_source(&MediaSource::from_file("a.wav"));
+        assert_eq!(removed, Some(0));
+        assert_eq!(
+            queue.current().map(|media| media.title.as_str()),
+            Some("c"),
+            "the same current item stays selected after removing an earlier row"
+        );
+
+        // Remove the middle item b; c shifts down but stays selected.
+        let removed = queue.remove_by_source(&MediaSource::from_file("b.wav"));
+        assert_eq!(removed, Some(0));
+        assert_eq!(queue.current().map(|media| media.title.as_str()), Some("c"));
+
+        // Removing the current last item falls back to the new last row.
+        queue.push(item("d"), false);
+        queue.select(0).expect("select c");
+        assert_eq!(
+            queue.remove_by_source(&MediaSource::from_file("c.wav")),
+            Some(0)
+        );
+        assert_eq!(queue.current().map(|media| media.title.as_str()), Some("d"));
+        assert_eq!(
+            queue.remove_by_source(&MediaSource::from_file("missing.wav")),
+            None
+        );
     }
 }

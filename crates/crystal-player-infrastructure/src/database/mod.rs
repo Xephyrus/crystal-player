@@ -146,4 +146,56 @@ mod tests {
         assert_eq!(has_size, 1);
         assert_eq!(has_mtime, 1);
     }
+
+    #[test]
+    fn should_migrate_legacy_session_rows_to_null_lane_without_data_loss() {
+        let dir = std::env::temp_dir().join(format!(
+            "crystal-player-database-v3-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("legacy.db");
+
+        {
+            let connection = Connection::open(&path).expect("create legacy db");
+            for &(version, sql) in MIGRATIONS.iter().filter(|(version, _)| *version <= 3) {
+                connection
+                    .execute_batch(sql)
+                    .expect("apply legacy migration");
+                connection
+                    .pragma_update(None, "user_version", version)
+                    .expect("set legacy user_version");
+            }
+            connection
+                .execute(
+                    "INSERT INTO session_queue_entries \
+                     (position, source_kind, source_path, title) \
+                     VALUES (0, 'file', 'F:/music/legacy.wav', 'Legacy')",
+                    [],
+                )
+                .expect("insert legacy session row");
+        }
+
+        let connection = open_connection(&path).expect("migrate legacy database");
+        let (title, lane): (String, Option<String>) = connection
+            .query_row(
+                "SELECT title, lane FROM session_queue_entries WHERE position = 0",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("legacy session row survives migration");
+        assert_eq!(title, "Legacy");
+        assert_eq!(lane, None, "legacy rows must use extension fallback");
+        let version: i64 = connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .expect("read version");
+        assert_eq!(
+            version,
+            MIGRATIONS.last().map(|(version, _)| *version).unwrap_or(0)
+        );
+
+        drop(connection);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

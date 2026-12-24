@@ -50,7 +50,8 @@ crystal-player/
 ├── migrations/                           # SQLite schema migrations（user_version）
 │   ├── 0001_phase4_media_library.sql
 │   ├── 0002_media_item_fingerprints.sql  # size/mtime 增量扫描指纹
-│   └── 0003_session_queue.sql            # 会话播放队列持久化
+│   ├── 0003_session_queue.sql            # 会话播放队列持久化
+│   └── 0004_session_queue_lane.sql       # 会话条目显式音频 / 视频 lane（旧行 NULL 回退扩展名）
 ├── docs/                                 # 规划与 ADR
 ├── resources/
 │   ├── audio/                            # 可选 Sia-Unstoppable.mp3（不入库；fetch-demo-audio.ps1 下载）
@@ -125,6 +126,8 @@ pwsh -File .\scripts\check.ps1 -MpvSmoke
 - **语言**：默认简体中文；Settings 可切换 English，所有导航、空状态、按钮、Tooltip、Badge、状态文案由 `crystal-player-ui::i18n` 或 `status_messages` 输出。设置持久化到 `%APPDATA%\crystal-player\settings.toml`；切换语言会清掉旧语言的临时状态消息，避免混排。
 - **外观 / 播放模式**：Settings 提供浅色 / 深色 / 系统 / 默认外观图标按钮，以及自动 / 手动 / 随机三种连播策略；音频与视频各自保留独立内存队列，不会混播或混洗。
 - **双队列页签**：Playlist 标题旁提供「音频队列 (n) / 视频队列 (n)」页签，点击只切换当前查看的队列（`SelectQueueLane`），不加载媒体、不丢失另一队列；Next / Previous / Clear 与 Player 队列跟随活动页签。若当前查看的 lane 与正在播放媒体类型不同，EOF 自动连播会暂不跨 lane 触发，切回播放 lane 后再继续。
+- **容器分类以引擎为准**：未列出的容器扩展名在入队时先按音频处理；一旦引擎实际识别出视频轨，加载成功后该行从音频 lane 移到视频 lane 并选中（不重复），列表 Badge 也更新为视频。会话快照显式保存 lane，避免重启后被扩展名重新误分类。
+- **设置保存反馈**：语言 / 外观 / 连播模式在内存中先应用；若写入 `settings.toml` 失败，控制栏状态区会显示当前语言的本地化错误并提示重启后可能丢失，而不是只写日志。
 - **标题栏**：自绘透明标题栏含品牌「水晶播放器」与最小化 / 最大化·还原 / 关闭图标按钮；图标采用 16px 字幕字形盒（46px 命中区），Windows 系统提示不会与深色 Tooltip 叠加。
 - **图标与操作**：播放、队列、收藏、窗口控制均使用内嵌 Lucide SVG；收藏为 star / star-filled / star-off；操作按钮有 Tooltip / Hover / Active 状态。
 - **长列表**：Library / History / Favorites / 首页最近播放 / Player·Playlist 队列与 Settings 均支持纵向滚动；列表以 `flex_1 + min_h(0) + overflow_y_scroll` 占满剩余空间，避免窗口缩小时被裁掉。
@@ -140,7 +143,7 @@ pwsh -File .\scripts\check.ps1 -MpvSmoke
 ## 音频闭环（Phase 5.1）
 
 - **Open Files**：多选时只跳过明显非媒体的文档/图片/压缩包/源码等扩展名；其余候选（含未列出的音视频容器扩展名）交给引擎 `load` 校验，跳过失败项直到首个成功后入队；其余候选随队（播放时再由引擎校验）；后台仅对 lofty 可探测的音频路径 probe + upsert；会话队列异步持久化。
-- **会话队列**：迁移 `0003_session_queue.sql`；重启恢复音频 / 视频两个 lane 的队列、当前索引与活动 lane（跳过已缺失的本地文件），**不自动播放**。
+- **会话队列**：迁移 `0003_session_queue.sql` + `0004_session_queue_lane.sql`；重启恢复音频 / 视频两个 lane 的队列、当前索引与活动 lane（跳过已缺失的本地文件），**不自动播放**；新快照显式保存每条目的 lane，旧库行保持 `NULL` 并回退扩展名分类。
 - **Open URL**：Library 页 Paste URL / Play Stream（仅 `http://` / `https://`，scheme 统一小写、空格编码为 `%20`、必须有主机名、拒绝控制字符）；粘贴的 URL 仅做静态预览，不提供键盘文本输入；入队播放，历史与会话以 URL 为 key；Player / History 显示轻量 Stream 标识与主机标题。未知时长的网络流不做自动续播。
 - **拖动 scrub**：进度条与音量轨支持按住拖动；进度 seek 约 80ms 节流；在窗口外松开时用“按键仍按住时最后记录的位置”收尾并清除拖动状态，不会用之后的悬停位置。
 - **双车道库 IO**：快速车道 `crystal-library-io` 串行处理进度 / 会话 / 列表缓存 / 会话恢复 / 收藏写入；慢速车道 `crystal-library-upsert` 独立负责 Open Files 的 probe + 封面 + upsert（生产环境双 WAL 连接）。暂停/停止/切歌进度入队后 brief 等待约 500ms；Playing 自动保存仍纯异步；只有 `Drop` 最终 flush 与启动缓存/会话加载走最长 10s barrier。续播位置读内存 `resume_positions`。收藏写未完成或仍有 dirty 时，缓存刷新不覆盖乐观星标。进度/收藏/upsert 完成后置 dirty，由 `playback_snapshot` 合并异步刷新；UI pump 在 `is_playing() || is_scanning || is_refreshing` 时运行。

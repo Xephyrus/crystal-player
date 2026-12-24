@@ -25,7 +25,12 @@ impl AppState {
         self.stashed_queue.clear();
         self.active_lane = QueueLane::Audio;
         for (original_index, entry) in session.entries.into_iter().enumerate() {
-            let mut item = match entry.source {
+            let SessionQueueEntry {
+                source,
+                title,
+                lane: saved_lane,
+            } = entry;
+            let mut item = match source {
                 MediaSource::File(path) => {
                     let path = absolute_library_path(&path);
                     if !path.is_file() {
@@ -39,8 +44,14 @@ impl AppState {
                 }
                 MediaSource::Url(url) => MediaItem::from_url(url),
             };
-            item.title = entry.title;
-            let lane = Self::lane_for_source(&item.source);
+            item.title = title;
+            // New snapshots record the engine-confirmed lane explicitly. Legacy
+            // rows have no lane and fall back to extension classification.
+            let lane = match saved_lane {
+                Some(SessionQueueLane::Audio) => QueueLane::Audio,
+                Some(SessionQueueLane::Video) => QueueLane::Video,
+                None => Self::lane_for_source(&item.source),
+            };
             let new_index = self.push_on_lane(lane, item, false);
             kept += 1;
             if desired_current == Some(original_index) {
@@ -97,8 +108,9 @@ impl AppState {
             Vec::with_capacity(self.queue.len() + self.stashed_queue.len());
         let mut current_index = None;
         // Active lane first, then the inactive lane. Keep current_index pointing
-        // at the active queue's selection in the flattened list; restore splits
-        // entries back into lanes by source classification.
+        // at the active queue's selection in the flattened list; each entry also
+        // records its lane so an engine-detected video in an unusual container
+        // is restored to the video lane instead of being reclassified by suffix.
         for (index, item) in self.queue.items().iter().enumerate() {
             if self.queue.current_index() == Some(index) {
                 current_index = Some(entries.len());
@@ -106,8 +118,13 @@ impl AppState {
             entries.push(SessionQueueEntry {
                 source: item.source.clone(),
                 title: item.title.clone(),
+                lane: Some(session_lane(self.active_lane)),
             });
         }
+        let stashed_lane = match self.active_lane {
+            QueueLane::Audio => QueueLane::Video,
+            QueueLane::Video => QueueLane::Audio,
+        };
         entries.extend(
             self.stashed_queue
                 .items()
@@ -115,11 +132,19 @@ impl AppState {
                 .map(|item| SessionQueueEntry {
                     source: item.source.clone(),
                     title: item.title.clone(),
+                    lane: Some(session_lane(stashed_lane)),
                 }),
         );
         SessionQueue {
             entries,
             current_index,
         }
+    }
+}
+
+fn session_lane(lane: QueueLane) -> SessionQueueLane {
+    match lane {
+        QueueLane::Audio => SessionQueueLane::Audio,
+        QueueLane::Video => SessionQueueLane::Video,
     }
 }

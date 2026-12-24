@@ -103,4 +103,7 @@ pub enum PlaybackCommandError {
     /// The media library rejected the command.
     #[error(transparent)]
     Library(#[from] LibraryError),
+    /// A settings change was applied in memory but its write failed.
+    #[error("{0}")]
+    Settings(String),
 }

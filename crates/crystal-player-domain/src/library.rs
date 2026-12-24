@@ -126,6 +126,15 @@ pub struct PlaybackProgress {
     pub duration: Option<Duration>,
 }
 
+/// Playback queue lane recorded for a persisted session entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionQueueLane {
+    /// Audio queue lane.
+    Audio,
+    /// Video queue lane (including engine-detected video in unusual containers).
+    Video,
+}
+
 /// One entry in the persisted session playback queue.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionQueueEntry {
@@ -133,6 +142,9 @@ pub struct SessionQueueEntry {
     pub source: crate::media::MediaSource,
     /// Display title.
     pub title: String,
+    /// Explicit lane saved by the app. `None` marks a legacy row; restore then
+    /// falls back to extension classification for that row.
+    pub lane: Option<SessionQueueLane>,
 }
 
 /// Persisted in-memory queue snapshot for restart restore.
