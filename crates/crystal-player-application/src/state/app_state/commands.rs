@@ -8,11 +8,12 @@ impl AppState {
         &mut self,
         command: PlaybackCommand,
     ) -> Result<(), PlaybackCommandError> {
+        // Commands may set a success status (for example "added to queue").
+        // Drop stale messages first, then let a successful command keep any
+        // status it wrote instead of unconditionally clearing it again.
+        self.status_message = None;
         match self.execute_playback(command) {
-            Ok(()) => {
-                self.status_message = None;
-                Ok(())
-            }
+            Ok(()) => Ok(()),
             Err(error) => {
                 self.status_message = Some(error.to_string());
                 if matches!(error, PlaybackCommandError::Library(_)) {
@@ -168,6 +169,38 @@ impl AppState {
                 self.queue.clear();
                 self.auto_advanced_from = None;
                 self.persist_session_queue_async();
+            }
+            PlaybackCommand::RemoveQueueIndex(index) => {
+                let _ = self.queue.remove(index)?;
+                self.auto_advanced_from = None;
+                self.persist_session_queue_async();
+            }
+            PlaybackCommand::MoveQueueIndex { from, to } => {
+                if from != to {
+                    self.queue.move_item(from, to)?;
+                    self.auto_advanced_from = None;
+                    self.persist_session_queue_async();
+                }
+            }
+            PlaybackCommand::PlayQueueIndexNext(index) => {
+                if let Some(current) = self.queue.current_index() {
+                    if index != current {
+                        let target = if index < current {
+                            current
+                        } else {
+                            current + 1
+                        };
+                        self.queue.move_item(index, target)?;
+                        self.auto_advanced_from = None;
+                        self.persist_session_queue_async();
+                    }
+                }
+            }
+            PlaybackCommand::QueueLibraryItem { id, play_next } => {
+                self.queue_library_item(id, play_next)?;
+            }
+            PlaybackCommand::QueueHistoryItem { id, play_next } => {
+                self.queue_history_item(id, play_next)?;
             }
             PlaybackCommand::OpenPaths(paths) => {
                 self.open_paths(paths)?;

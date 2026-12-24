@@ -16,6 +16,8 @@ pub struct HistoryHandlers {
     pub on_play_history: IdClickHandler,
     pub on_delete_history: IdClickHandler,
     pub on_clear_history: ClickHandler,
+    pub on_add_history_to_queue: IdClickHandler,
+    pub on_play_next_history: IdClickHandler,
 }
 
 /// Renders recent playback history rows with resume and delete actions.
@@ -30,6 +32,8 @@ pub fn history_view(snapshot: &PlaybackSnapshot, handlers: HistoryHandlers) -> i
         let id = entry.id;
         let on_play = handlers.on_play_history.clone();
         let on_delete = handlers.on_delete_history.clone();
+        let on_add_to_queue = handlers.on_add_history_to_queue.clone();
+        let on_play_next = handlers.on_play_next_history.clone();
         let title: SharedString = entry.title.clone().into();
         let progress: SharedString = entry.progress_label.clone().into();
         let subtitle: SharedString = if entry.is_stream {
@@ -121,6 +125,22 @@ pub fn history_view(snapshot: &PlaybackSnapshot, handlers: HistoryHandlers) -> i
                                 .child(progress),
                         ),
                 )
+                .child(icon_button(
+                    SharedString::from(format!("history-queue-{id}")),
+                    IconName::ListPlus,
+                    i18n::TIP_ADD_TO_QUEUE(),
+                    theme.bg_tertiary(),
+                    true,
+                    move |event, window, cx| on_add_to_queue(id, event, window, cx),
+                ))
+                .child(icon_button(
+                    SharedString::from(format!("history-play-next-{id}")),
+                    IconName::SkipForward,
+                    i18n::TIP_PLAY_NEXT(),
+                    theme.bg_tertiary(),
+                    true,
+                    move |event, window, cx| on_play_next(id, event, window, cx),
+                ))
                 .child(icon_button(
                     SharedString::from(format!("history-delete-{id}")),
                     IconName::X,

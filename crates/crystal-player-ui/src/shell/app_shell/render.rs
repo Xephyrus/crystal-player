@@ -434,6 +434,131 @@ impl Render for AppShell {
                                             },
                                         )
                                     },
+                                    on_queue_remove: {
+                                        let weak = weak.clone();
+                                        Rc::new(
+                                            move |index: usize,
+                                                  _event: &ClickEvent,
+                                                  _window: &mut Window,
+                                                  app: &mut gpui::App| {
+                                                let _ = weak.update(app, |this, cx| {
+                                                    this.dispatch(
+                                                        PlaybackCommand::RemoveQueueIndex(index),
+                                                        cx,
+                                                    );
+                                                });
+                                            },
+                                        )
+                                    },
+                                    on_queue_move: {
+                                        let weak = weak.clone();
+                                        Rc::new(
+                                            move |from: usize,
+                                                  to: usize,
+                                                  _event: &ClickEvent,
+                                                  _window: &mut Window,
+                                                  app: &mut gpui::App| {
+                                                let _ = weak.update(app, |this, cx| {
+                                                    this.dispatch(
+                                                        PlaybackCommand::MoveQueueIndex { from, to },
+                                                        cx,
+                                                    );
+                                                });
+                                            },
+                                        )
+                                    },
+                                    on_queue_play_next: {
+                                        let weak = weak.clone();
+                                        Rc::new(
+                                            move |index: usize,
+                                                  _event: &ClickEvent,
+                                                  _window: &mut Window,
+                                                  app: &mut gpui::App| {
+                                                let _ = weak.update(app, |this, cx| {
+                                                    this.dispatch(
+                                                        PlaybackCommand::PlayQueueIndexNext(index),
+                                                        cx,
+                                                    );
+                                                });
+                                            },
+                                        )
+                                    },
+                                    on_add_library_to_queue: {
+                                        let weak = weak.clone();
+                                        Rc::new(
+                                            move |id: i64,
+                                                  _event: &ClickEvent,
+                                                  _window: &mut Window,
+                                                  app: &mut gpui::App| {
+                                                let _ = weak.update(app, |this, cx| {
+                                                    this.dispatch(
+                                                        PlaybackCommand::QueueLibraryItem {
+                                                            id,
+                                                            play_next: false,
+                                                        },
+                                                        cx,
+                                                    );
+                                                });
+                                            },
+                                        )
+                                    },
+                                    on_play_next_library: {
+                                        let weak = weak.clone();
+                                        Rc::new(
+                                            move |id: i64,
+                                                  _event: &ClickEvent,
+                                                  _window: &mut Window,
+                                                  app: &mut gpui::App| {
+                                                let _ = weak.update(app, |this, cx| {
+                                                    this.dispatch(
+                                                        PlaybackCommand::QueueLibraryItem {
+                                                            id,
+                                                            play_next: true,
+                                                        },
+                                                        cx,
+                                                    );
+                                                });
+                                            },
+                                        )
+                                    },
+                                    on_add_history_to_queue: {
+                                        let weak = weak.clone();
+                                        Rc::new(
+                                            move |id: i64,
+                                                  _event: &ClickEvent,
+                                                  _window: &mut Window,
+                                                  app: &mut gpui::App| {
+                                                let _ = weak.update(app, |this, cx| {
+                                                    this.dispatch(
+                                                        PlaybackCommand::QueueHistoryItem {
+                                                            id,
+                                                            play_next: false,
+                                                        },
+                                                        cx,
+                                                    );
+                                                });
+                                            },
+                                        )
+                                    },
+                                    on_play_next_history: {
+                                        let weak = weak.clone();
+                                        Rc::new(
+                                            move |id: i64,
+                                                  _event: &ClickEvent,
+                                                  _window: &mut Window,
+                                                  app: &mut gpui::App| {
+                                                let _ = weak.update(app, |this, cx| {
+                                                    this.dispatch(
+                                                        PlaybackCommand::QueueHistoryItem {
+                                                            id,
+                                                            play_next: true,
+                                                        },
+                                                        cx,
+                                                    );
+                                                });
+                                            },
+                                        )
+                                    },
                                     on_toggle_fullscreen: {
                                         let weak = weak.clone();
                                         move |_event: &ClickEvent,

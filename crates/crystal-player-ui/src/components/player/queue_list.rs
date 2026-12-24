@@ -1,18 +1,43 @@
 //! In-memory queue list for Player / Playlist pages.
 
-use crate::components::common::{ThumbSpec, media_thumb};
+use crate::components::common::{TextTooltip, ThumbSpec, media_thumb};
+use crate::components::icons::{IconName, icon};
 use crate::i18n;
 use crate::theme::{
     FONT_BODY, FONT_CAPTION, RADIUS_MD, SPACE_1, SPACE_2, SPACE_3, Theme, font_size, radius,
     size_px, space,
 };
 use crystal_player_application::QueueEntryView;
-use gpui::{AnyElement, App, ClickEvent, IntoElement, SharedString, Window, div, prelude::*};
+use gpui::{
+    AnyElement, App, ClickEvent, IntoElement, SharedString, StatefulInteractiveElement, Window,
+    div, prelude::*,
+};
+use std::rc::Rc;
+
+/// Callback for a single queue row action.
+pub type QueueIndexHandler = Rc<dyn Fn(usize, &ClickEvent, &mut Window, &mut App) + 'static>;
+/// Callback for moving one queue row to another index.
+pub type QueueMoveHandler = Rc<dyn Fn(usize, usize, &ClickEvent, &mut Window, &mut App) + 'static>;
+
+/// Row-level queue editing callbacks wired by the shell.
+#[derive(Clone)]
+pub struct QueueEditHandlers {
+    /// Remove one row.
+    pub on_remove: QueueIndexHandler,
+    /// Move a row up/down.
+    pub on_move: QueueMoveHandler,
+    /// Promote a row to immediately after the current row.
+    pub on_play_next: QueueIndexHandler,
+}
+
+const QUEUE_ACTION_HIT: f32 = 20.0;
+const QUEUE_ACTION_ICON: f32 = 14.0;
 
 /// Renders queue rows; `on_select` receives the queue index.
 pub fn queue_list(
     entries: &[QueueEntryView],
     on_select: impl Fn(usize, &ClickEvent, &mut Window, &mut App) + Clone + 'static,
+    edit: QueueEditHandlers,
 ) -> impl IntoElement {
     let theme = Theme::current();
 
@@ -24,7 +49,9 @@ pub fn queue_list(
             .into_any_element();
     }
 
-    let mut rows = Vec::with_capacity(entries.len());
+    let current_index = entries.iter().position(|entry| entry.is_current);
+    let row_count = entries.len();
+    let mut rows = Vec::with_capacity(row_count);
     for entry in entries {
         let index = entry.index;
         let title: SharedString = entry.title.clone().into();
@@ -58,13 +85,58 @@ pub fn queue_list(
             theme,
         );
 
+        let play_next_enabled =
+            current_index.is_some_and(|current| index != current && index != current + 1);
+        let play_next = {
+            let on_play_next = edit.on_play_next.clone();
+            queue_action_button(
+                SharedString::from(format!("queue-play-next-{index}")),
+                IconName::ListPlus,
+                i18n::TIP_PLAY_NEXT(),
+                play_next_enabled,
+                theme,
+                move |event, window, cx| on_play_next(index, event, window, cx),
+            )
+        };
+        let move_up = {
+            let on_move = edit.on_move.clone();
+            queue_action_button(
+                SharedString::from(format!("queue-move-up-{index}")),
+                IconName::ArrowUp,
+                i18n::TIP_QUEUE_MOVE_UP(),
+                index > 0,
+                theme,
+                move |event, window, cx| on_move(index, index - 1, event, window, cx),
+            )
+        };
+        let move_down = {
+            let on_move = edit.on_move.clone();
+            queue_action_button(
+                SharedString::from(format!("queue-move-down-{index}")),
+                IconName::ArrowDown,
+                i18n::TIP_QUEUE_MOVE_DOWN(),
+                index + 1 < row_count,
+                theme,
+                move |event, window, cx| on_move(index, index + 1, event, window, cx),
+            )
+        };
+        let remove = {
+            let on_remove = edit.on_remove.clone();
+            queue_action_button(
+                SharedString::from(format!("queue-remove-{index}")),
+                IconName::Trash2,
+                i18n::TIP_QUEUE_REMOVE(),
+                true,
+                theme,
+                move |event, window, cx| on_remove(index, event, window, cx),
+            )
+        };
+
         let row = div()
-            .id(SharedString::from(format!("queue-{index}")))
+            .id(SharedString::from(format!("queue-row-{index}")))
             .flex()
             .items_center()
-            .gap(space(SPACE_3))
-            .px(space(SPACE_2))
-            .py(space(SPACE_2))
+            .gap(space(SPACE_1))
             .rounded(radius(RADIUS_MD))
             .border_1()
             .border_color(if is_current {
@@ -77,39 +149,55 @@ pub fn queue_list(
             } else {
                 theme.bg_secondary()
             })
-            .hover(|style| style.bg(theme.bg_tertiary()))
-            .cursor_pointer()
-            .on_click(move |event, window, cx| on_select(index, event, window, cx))
-            .child(marker)
             .child(
                 div()
+                    .id(SharedString::from(format!("queue-{index}")))
                     .flex()
-                    .flex_col()
                     .flex_1()
+                    .items_center()
+                    .gap(space(SPACE_3))
                     .min_w(size_px(0.0))
-                    .gap(space(SPACE_1))
+                    .px(space(SPACE_2))
+                    .py(space(SPACE_2))
+                    .rounded(radius(RADIUS_MD))
+                    .hover(|style| style.bg(theme.bg_tertiary()))
+                    .cursor_pointer()
+                    .on_click(move |event, window, cx| on_select(index, event, window, cx))
+                    .child(marker)
                     .child(
                         div()
                             .flex()
-                            .items_center()
-                            .gap(space(SPACE_2))
+                            .flex_col()
+                            .flex_1()
                             .min_w(size_px(0.0))
+                            .gap(space(SPACE_1))
                             .child(
                                 div()
-                                    .text_size(font_size(FONT_BODY))
-                                    .text_color(if is_current {
-                                        theme.text_primary()
-                                    } else {
-                                        theme.text_secondary()
-                                    })
-                                    .whitespace_nowrap()
-                                    .overflow_hidden()
-                                    .text_ellipsis()
-                                    .child(title),
-                            )
-                            .child(kind_chip(kind_badge, is_video || is_stream, theme)),
+                                    .flex()
+                                    .items_center()
+                                    .gap(space(SPACE_2))
+                                    .min_w(size_px(0.0))
+                                    .child(
+                                        div()
+                                            .text_size(font_size(FONT_BODY))
+                                            .text_color(if is_current {
+                                                theme.text_primary()
+                                            } else {
+                                                theme.text_secondary()
+                                            })
+                                            .whitespace_nowrap()
+                                            .overflow_hidden()
+                                            .text_ellipsis()
+                                            .child(title),
+                                    )
+                                    .child(kind_chip(kind_badge, is_video || is_stream, theme)),
+                            ),
                     ),
-            );
+            )
+            .child(play_next)
+            .child(move_up)
+            .child(move_down)
+            .child(remove);
         rows.push(row.into_any_element());
     }
 
@@ -122,6 +210,45 @@ pub fn queue_list(
         .gap(space(SPACE_2))
         .overflow_y_scroll()
         .children(rows)
+        .into_any_element()
+}
+
+fn queue_action_button(
+    id: SharedString,
+    name: IconName,
+    tooltip: impl Into<SharedString>,
+    enabled: bool,
+    theme: Theme,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let tooltip = tooltip.into();
+    div()
+        .id(id)
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(size_px(QUEUE_ACTION_HIT))
+        .h(size_px(QUEUE_ACTION_HIT))
+        .rounded(radius(RADIUS_MD))
+        .opacity(if enabled { 1.0 } else { 0.3 })
+        .tooltip(move |_, cx| TextTooltip::view(tooltip.clone(), cx))
+        .when(enabled, |this| {
+            this.hover(|style| style.bg(theme.bg_tertiary()))
+                .active(|style| style.opacity(0.75))
+                .cursor_pointer()
+                .on_click(on_click)
+        })
+        .when(!enabled, |this| this.cursor_default())
+        .child(icon(
+            name,
+            if enabled {
+                theme.text_secondary()
+            } else {
+                theme.text_muted()
+            },
+            QUEUE_ACTION_ICON,
+        ))
         .into_any_element()
 }
 

@@ -1,7 +1,7 @@
 //! Library page: local media rows plus background folder scanning actions.
 
 use super::{ClickHandler, IdClickHandler};
-use crate::components::common::{TextTooltip, ThumbSpec, loading_inline, media_thumb};
+use crate::components::common::{TextTooltip, ThumbSpec, icon_button, loading_inline, media_thumb};
 use crate::components::icons::{ICON_SIZE, IconName, icon};
 use crate::i18n;
 use crate::theme::{
@@ -31,6 +31,10 @@ pub struct LibraryViewHandlers {
     pub on_play_library: IdClickHandler,
     /// Toggle a favorite by library row id.
     pub on_toggle_favorite: IdClickHandler,
+    /// Append a library row to its queue lane.
+    pub on_add_library_to_queue: IdClickHandler,
+    /// Promote a library row to play next in its queue lane.
+    pub on_play_next_library: IdClickHandler,
 }
 
 /// Renders the local media library and its scan / open actions.
@@ -48,6 +52,8 @@ pub fn library_view(
         on_play_url,
         on_play_library,
         on_toggle_favorite,
+        on_add_library_to_queue,
+        on_play_next_library,
     } = handlers;
     let theme = Theme::current();
     let count = snapshot.library.len();
@@ -77,7 +83,15 @@ pub fn library_view(
     let rows: Vec<AnyElement> = snapshot
         .library
         .iter()
-        .map(|entry| library_row(entry, on_play_library.clone(), on_toggle_favorite.clone()))
+        .map(|entry| {
+            library_row(
+                entry,
+                on_play_library.clone(),
+                on_toggle_favorite.clone(),
+                on_add_library_to_queue.clone(),
+                on_play_next_library.clone(),
+            )
+        })
         .collect();
 
     let body = if count == 0 {
@@ -224,6 +238,8 @@ pub(super) fn library_row(
     entry: &LibraryEntryView,
     on_play: IdClickHandler,
     on_toggle_favorite: IdClickHandler,
+    on_add_to_queue: IdClickHandler,
+    on_play_next: IdClickHandler,
 ) -> AnyElement {
     let theme = Theme::current();
     let id = entry.id;
@@ -247,6 +263,8 @@ pub(super) fn library_row(
     let is_video = entry.is_video;
     let play_id = SharedString::from(format!("library-play-{id}"));
     let favorite_id = SharedString::from(format!("library-favorite-{id}"));
+    let queue_id = SharedString::from(format!("library-queue-{id}"));
+    let play_next_id = SharedString::from(format!("library-play-next-{id}"));
     let star_group = SharedString::from(format!("favorite-star-{id}"));
     // Idle: outline / filled. Hover previews the opposite Lucide glyph
     // (StarFilled to add, StarOff to remove) — never text stand-ins.
@@ -407,6 +425,22 @@ pub(super) fn library_row(
                     move |event, window, cx| on_toggle_favorite(id, event, window, cx)
                 }),
         )
+        .child(icon_button(
+            queue_id,
+            IconName::ListPlus,
+            i18n::TIP_ADD_TO_QUEUE(),
+            theme.bg_tertiary(),
+            true,
+            move |event, window, cx| on_add_to_queue(id, event, window, cx),
+        ))
+        .child(icon_button(
+            play_next_id,
+            IconName::SkipForward,
+            i18n::TIP_PLAY_NEXT(),
+            theme.bg_tertiary(),
+            true,
+            move |event, window, cx| on_play_next(id, event, window, cx),
+        ))
         .into_any_element()
 }
 

@@ -186,6 +186,16 @@ pub fn settings_save_failed(locale: UiLocale, error: impl std::fmt::Display) -> 
     }
 }
 
+/// A library/history row was appended or promoted in the active queue lane.
+pub fn queue_item_added(locale: UiLocale, title: &str, play_next: bool) -> String {
+    match (locale, play_next) {
+        (UiLocale::Zh, true) => format!("已设为下一首播放：{title}"),
+        (UiLocale::Zh, false) => format!("已添加到队列：{title}"),
+        (UiLocale::En, true) => format!("Queued to play next: {title}"),
+        (UiLocale::En, false) => format!("Added to queue: {title}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,5 +230,13 @@ mod tests {
         assert!(video_embed_unavailable(UiLocale::Zh).contains("未找到窗口句柄"));
         assert!(settings_save_failed(UiLocale::Zh, "denied").starts_with("设置已应用，但保存失败"));
         assert!(settings_save_failed(UiLocale::En, "denied").starts_with("Settings applied"));
+        assert_eq!(
+            queue_item_added(UiLocale::Zh, "Song", true),
+            "已设为下一首播放：Song"
+        );
+        assert_eq!(
+            queue_item_added(UiLocale::En, "Song", false),
+            "Added to queue: Song"
+        );
     }
 }

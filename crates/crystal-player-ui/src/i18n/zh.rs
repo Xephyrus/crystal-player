@@ -135,6 +135,11 @@ pub const HISTORY_HINT: &str = "含本地进度与流媒体记录；点击一行
 pub const HISTORY_RESUME: &str = "点击续播";
 pub const HISTORY_RESUME_STREAM: &str = "流媒体 · 点击续播";
 pub const TIP_DELETE_HISTORY: &str = "删除此记录";
+pub const TIP_QUEUE_MOVE_UP: &str = "上移";
+pub const TIP_QUEUE_MOVE_DOWN: &str = "下移";
+pub const TIP_QUEUE_REMOVE: &str = "从队列移除";
+pub const TIP_ADD_TO_QUEUE: &str = "添加到队列";
+pub const TIP_PLAY_NEXT: &str = "下一首播放";
 pub const BTN_CLEAR_HISTORY: &str = "清空历史";
 pub const QUEUE_EMPTY: &str = "队列为空。可用「加载演示」添加曲目。";
 

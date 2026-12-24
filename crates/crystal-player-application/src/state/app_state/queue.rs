@@ -142,6 +142,32 @@ impl AppState {
     pub(super) fn place_loaded_item_on_lane(&mut self, item: MediaItem, lane: QueueLane) -> usize {
         self.push_on_lane(lane, item, true)
     }
+
+    /// Inserts `item` immediately after the current row in the active lane.
+    ///
+    /// An existing equivalent row is moved instead of duplicated. If the item is
+    /// already the current row this is a no-op; an empty queue selects the row.
+    pub(super) fn insert_after_current(&mut self, item: MediaItem) -> Result<(), QueueError> {
+        let is_current = self
+            .queue
+            .current()
+            .is_some_and(|current| sources_match(&current.source, &item.source));
+        if is_current {
+            return Ok(());
+        }
+        self.queue.remove_by_source(&item.source);
+        self.stashed_queue.remove_by_source(&item.source);
+        let index = self
+            .queue
+            .current_index()
+            .map(|current| current + 1)
+            .unwrap_or(0);
+        self.queue.insert_at(index, item)?;
+        if self.queue.current_index().is_none() {
+            let _ = self.queue.select(index);
+        }
+        Ok(())
+    }
 }
 
 pub(super) fn shuffle_next_item(queue: &PlaybackQueue, current: usize) -> Option<MediaItem> {

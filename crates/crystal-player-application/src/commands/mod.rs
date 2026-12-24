@@ -60,6 +60,16 @@ pub enum PlaybackCommand {
     PlayQueueIndex(usize),
     /// Clear the in-memory queue (does not stop the engine).
     ClearQueue,
+    /// Remove one row from the active queue.
+    RemoveQueueIndex(usize),
+    /// Move a row inside the active queue (queue editing).
+    MoveQueueIndex { from: usize, to: usize },
+    /// Move a row to immediately after the current row in the active queue.
+    PlayQueueIndexNext(usize),
+    /// Add a library item to its matching queue lane.
+    QueueLibraryItem { id: i64, play_next: bool },
+    /// Add a history item to its matching queue lane.
+    QueueHistoryItem { id: i64, play_next: bool },
     /// Enqueue local audio files and play the first one.
     OpenPaths(Vec<PathBuf>),
     /// Enqueue an http(s) URL and play it.

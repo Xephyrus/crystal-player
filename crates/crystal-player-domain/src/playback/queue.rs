@@ -103,7 +103,19 @@ impl PlaybackQueue {
     /// selects the next row (or the new last row when the removed one was last).
     pub fn remove_by_source(&mut self, source: &MediaSource) -> Option<usize> {
         let index = self.index_of_source(source)?;
-        self.items.remove(index);
+        let _ = self.remove(index);
+        Some(index)
+    }
+
+    /// Removes and returns the row at `index`, keeping the selection valid.
+    pub fn remove(&mut self, index: usize) -> Result<MediaItem, QueueError> {
+        if index >= self.items.len() {
+            return Err(QueueError::OutOfBounds {
+                index,
+                len: self.items.len(),
+            });
+        }
+        let removed = self.items.remove(index);
         self.current = match self.current {
             Some(current) if current > index => Some(current - 1),
             Some(current) if current == index => {
@@ -115,7 +127,43 @@ impl PlaybackQueue {
             }
             current => current,
         };
-        Some(index)
+        Ok(removed)
+    }
+
+    /// Moves the row at `from` to `to`, following it with the current selection.
+    pub fn move_item(&mut self, from: usize, to: usize) -> Result<(), QueueError> {
+        let len = self.items.len();
+        if from >= len {
+            return Err(QueueError::OutOfBounds { index: from, len });
+        }
+        if to >= len {
+            return Err(QueueError::OutOfBounds { index: to, len });
+        }
+        if from == to {
+            return Ok(());
+        }
+        let item = self.items.remove(from);
+        self.items.insert(to, item);
+        self.current = match self.current {
+            Some(current) if current == from => Some(to),
+            Some(current) if from < current && current <= to => Some(current - 1),
+            Some(current) if to <= current && current < from => Some(current + 1),
+            current => current,
+        };
+        Ok(())
+    }
+
+    /// Inserts a row at `index`, shifting a selection at or after that point.
+    pub fn insert_at(&mut self, index: usize, item: MediaItem) -> Result<usize, QueueError> {
+        let len = self.items.len();
+        if index > len {
+            return Err(QueueError::OutOfBounds { index, len });
+        }
+        self.items.insert(index, item);
+        if matches!(self.current, Some(current) if index <= current) {
+            self.current = self.current.map(|current| current + 1);
+        }
+        Ok(index)
     }
 
     /// Selects an existing index as current.
@@ -336,5 +384,55 @@ mod tests {
             queue.remove_by_source(&MediaSource::from_file("missing.wav")),
             None
         );
+    }
+
+    #[test]
+    fn should_move_and_insert_rows_with_selection_following() {
+        let mut queue = PlaybackQueue::new();
+        for title in ["a", "b", "c", "d"] {
+            queue.push(item(title), false);
+        }
+        queue.select(1).expect("select b");
+
+        queue.move_item(1, 3).expect("move b to end");
+        assert_eq!(
+            queue
+                .items()
+                .iter()
+                .map(|media| media.title.as_str())
+                .collect::<Vec<_>>(),
+            vec!["a", "c", "d", "b"]
+        );
+        assert_eq!(queue.current().map(|media| media.title.as_str()), Some("b"));
+
+        queue.move_item(3, 0).expect("move b to front");
+        assert_eq!(queue.current().map(|media| media.title.as_str()), Some("b"));
+
+        queue.select(2).expect("select c");
+        queue
+            .move_item(0, 2)
+            .expect("move before-current row after c");
+        assert_eq!(
+            queue.current().map(|media| media.title.as_str()),
+            Some("c"),
+            "current row stays selected while its index shifts"
+        );
+        let current_before = queue.current_index().expect("current");
+        queue.insert_at(1, item("e")).expect("insert e");
+        assert_eq!(
+            queue.current_index(),
+            Some(current_before + 1),
+            "insert before the current row shifts the selection"
+        );
+        assert_eq!(queue.current().map(|media| media.title.as_str()), Some("c"));
+
+        assert!(matches!(
+            queue.move_item(99, 0),
+            Err(QueueError::OutOfBounds { index: 99, .. })
+        ));
+        assert!(matches!(
+            queue.remove(queue.len()),
+            Err(QueueError::OutOfBounds { .. })
+        ));
     }
 }

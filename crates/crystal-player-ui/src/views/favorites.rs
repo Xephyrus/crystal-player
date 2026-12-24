@@ -14,6 +14,8 @@ pub fn favorites_view(
     snapshot: &PlaybackSnapshot,
     on_play_library: IdClickHandler,
     on_toggle_favorite: IdClickHandler,
+    on_add_library_to_queue: IdClickHandler,
+    on_play_next_library: IdClickHandler,
 ) -> impl IntoElement {
     let theme = Theme::current();
     let favorites: Vec<_> = snapshot
@@ -48,7 +50,15 @@ pub fn favorites_view(
     } else {
         let rows = favorites
             .iter()
-            .map(|entry| library_row(entry, on_play_library.clone(), on_toggle_favorite.clone()))
+            .map(|entry| {
+                library_row(
+                    entry,
+                    on_play_library.clone(),
+                    on_toggle_favorite.clone(),
+                    on_add_library_to_queue.clone(),
+                    on_play_next_library.clone(),
+                )
+            })
             .collect::<Vec<_>>();
         div()
             .id("favorites-scroll")

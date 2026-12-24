@@ -2,7 +2,9 @@
 
 use crate::components::common::{icon_button, loading_overlay, loading_spinner};
 use crate::components::icons::IconName;
-use crate::components::player::{PlaybackControlHandlers, stage_playback_controls};
+use crate::components::player::{
+    PlaybackControlHandlers, QueueEditHandlers, stage_playback_controls,
+};
 use crate::i18n;
 use crate::theme::{
     FONT_BODY, FONT_BRAND, FONT_CAPTION, RADIUS_LG, RADIUS_MD, SPACE_1, SPACE_2, SPACE_3, SPACE_4,
@@ -192,6 +194,11 @@ where
                             .child(crate::components::player::queue_list(
                                 &snapshot.queue,
                                 handlers.on_queue_select,
+                                QueueEditHandlers {
+                                    on_remove: handlers.on_queue_remove.clone(),
+                                    on_move: handlers.on_queue_move.clone(),
+                                    on_play_next: handlers.on_queue_play_next.clone(),
+                                },
                             )),
                     )
                 }),

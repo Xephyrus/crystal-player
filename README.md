@@ -126,6 +126,7 @@ pwsh -File .\scripts\check.ps1 -MpvSmoke
 - **语言**：默认简体中文；Settings 可切换 English，所有导航、空状态、按钮、Tooltip、Badge、状态文案由 `crystal-player-ui::i18n` 或 `status_messages` 输出。设置持久化到 `%APPDATA%\crystal-player\settings.toml`；切换语言会清掉旧语言的临时状态消息，避免混排。
 - **外观 / 播放模式**：Settings 提供浅色 / 深色 / 系统 / 默认外观图标按钮，以及自动 / 手动 / 随机三种连播策略；音频与视频各自保留独立内存队列，不会混播或混洗。
 - **双队列页签**：Playlist 标题旁提供「音频队列 (n) / 视频队列 (n)」页签，点击只切换当前查看的队列（`SelectQueueLane`），不加载媒体、不丢失另一队列；Next / Previous / Clear 与 Player 队列跟随活动页签。若当前查看的 lane 与正在播放媒体类型不同，EOF 自动连播会暂不跨 lane 触发，切回播放 lane 后再继续。
+- **队列编辑**：Player / Playlist 的每个队列行提供「下一首播放 / 上移 / 下移 / 移除」图标按钮（`PlayQueueIndexNext` / `MoveQueueIndex` / `RemoveQueueIndex`），当前行或边界按钮自动禁用；Library / Favorites / History 行提供「添加到队列」与「下一首播放」（`QueueLibraryItem` / `QueueHistoryItem`），操作后状态栏显示本地化反馈，队列修改立即写入会话快照。
 - **容器分类以引擎为准**：未列出的容器扩展名在入队时先按音频处理；一旦引擎实际识别出视频轨，加载成功后该行从音频 lane 移到视频 lane 并选中（不重复），列表 Badge 也更新为视频。会话快照显式保存 lane，避免重启后被扩展名重新误分类。
 - **设置保存反馈**：语言 / 外观 / 连播模式在内存中先应用；若写入 `settings.toml` 失败，控制栏状态区会显示当前语言的本地化错误并提示重启后可能丢失，而不是只写日志。
 - **标题栏**：自绘透明标题栏含品牌「水晶播放器」与最小化 / 最大化·还原 / 关闭图标按钮；图标采用 16px 字幕字形盒（46px 命中区），Windows 系统提示不会与深色 Tooltip 叠加。

@@ -204,17 +204,25 @@ impl AppState {
     }
 
     pub(super) fn play_library_item(&mut self, id: i64) -> Result<(), PlaybackCommandError> {
-        self.require_library()?;
-        let item = self
-            .library_cache
-            .iter()
-            .find(|media| media.id == id)
-            .map(LibraryMedia::to_media_item)
-            .ok_or(LibraryError::NotFound(id))?;
+        let item = self.library_item_for_id(id)?;
         self.begin_media_load(item, PendingLoadAction::PlayLibraryItem)
     }
 
+    fn library_item_for_id(&self, id: i64) -> Result<MediaItem, PlaybackCommandError> {
+        self.require_library()?;
+        self.library_cache
+            .iter()
+            .find(|media| media.id == id)
+            .map(LibraryMedia::to_media_item)
+            .ok_or_else(|| LibraryError::NotFound(id).into())
+    }
+
     pub(super) fn play_history_item(&mut self, id: i64) -> Result<(), PlaybackCommandError> {
+        let item = self.history_item_for_id(id)?;
+        self.begin_media_load(item, PendingLoadAction::PlayHistoryItem)
+    }
+
+    fn history_item_for_id(&self, id: i64) -> Result<MediaItem, PlaybackCommandError> {
         self.require_library()?;
         let entry = self
             .history_cache
@@ -241,7 +249,55 @@ impl AppState {
                 }
             }
         };
-        self.begin_media_load(item, PendingLoadAction::PlayHistoryItem)
+        Ok(item)
+    }
+
+    /// Appends or promotes a library row in its matching queue lane.
+    pub(super) fn queue_library_item(
+        &mut self,
+        id: i64,
+        play_next: bool,
+    ) -> Result<(), PlaybackCommandError> {
+        let item = self.library_item_for_id(id)?;
+        self.enqueue_item(item, play_next)
+    }
+
+    /// Appends or promotes a history row in its matching queue lane.
+    pub(super) fn queue_history_item(
+        &mut self,
+        id: i64,
+        play_next: bool,
+    ) -> Result<(), PlaybackCommandError> {
+        let item = self.history_item_for_id(id)?;
+        self.enqueue_item(item, play_next)
+    }
+
+    fn enqueue_item(
+        &mut self,
+        item: MediaItem,
+        play_next: bool,
+    ) -> Result<(), PlaybackCommandError> {
+        let lane = Self::lane_for_source(&item.source);
+        let play_next_applied = play_next
+            && lane == self.active_lane
+            && self.queue.current_index().is_some()
+            && !self
+                .queue
+                .current()
+                .is_some_and(|current| sources_match(&current.source, &item.source));
+        if play_next_applied {
+            self.insert_after_current(item.clone())?;
+        } else {
+            self.push_on_lane(lane, item.clone(), false);
+        }
+        self.auto_advanced_from = None;
+        self.persist_session_queue_async();
+        self.status_message = Some(crate::status_messages::queue_item_added(
+            self.settings.locale,
+            &item.title,
+            play_next_applied,
+        ));
+        Ok(())
     }
 
     pub(super) fn open_paths(&mut self, paths: Vec<PathBuf>) -> Result<(), PlaybackCommandError> {

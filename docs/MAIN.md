@@ -234,6 +234,7 @@ crystal-player-app
 - 双队列页签：Playlist 标题旁显示「音频队列 (n) / 视频队列 (n)」页签，`PlaybackCommand::SelectQueueLane` 只切换活动队列视图并持久化活动 lane；不加载媒体、不丢失另一队列。Next / Previous / Clear 跟随活动页签；当活动页签与正在播放媒体 lane 不同，EOF 自动连播暂不触发，避免在浏览另一队列时自动启动无关条目。
 - 引擎确认 lane：未列扩展名的容器可能先进入音频队列；加载成功后若引擎报告视频轨，则把该行从音频 lane 移到视频 lane（移除重复、不丢其他队列项）并选中，队列 Badge 按 lane 显示视频；`PlaybackQueue::remove_by_source` 保持移除后的选择索引正确。会话快照显式记录 lane（`SessionQueueLane` + 0004 migration），旧库 NULL 行回退扩展名分类，重启不再误分。
 - 设置保存失败反馈：`persist_settings` 现在返回 `PlaybackCommandError::Settings`，三类设置命令在内存中应用后若写盘失败，控制栏显示本地化的「设置已应用，但保存失败…重启后可能丢失」状态；`AppSettings::save_to` 可测试错误路径，日志仍保留。
+- 队列编辑（第 1 项）：`PlaybackQueue` 新增 `remove` / `move_item` / `insert_at`，保持当前选择索引；`PlaybackCommand` 新增 `RemoveQueueIndex` / `MoveQueueIndex` / `PlayQueueIndexNext` / `QueueLibraryItem` / `QueueHistoryItem`。队列行有下一首播放 / 上移 / 下移 / 移除按钮，Library / Favorites / History 行有添加到队列 / 下一首播放按钮；命令成功后通过 `dispatch_playback` 保留成功状态消息，队列修改持久化。新增队列编辑与库/历史入队测试。
 
 ### Phase 5 — 高级功能（规划）
 

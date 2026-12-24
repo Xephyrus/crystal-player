@@ -250,6 +250,140 @@ fn should_switch_viewed_queue_lane_without_losing_either_lane() {
 }
 
 #[test]
+fn should_remove_move_and_play_next_queue_rows() {
+    let mut state = test_state();
+    for (index, name) in ["a", "b", "c"].iter().enumerate() {
+        state.push_on_lane(
+            QueueLane::Audio,
+            MediaItem::from_file_path(PathBuf::from(format!("F:/music/{name}.wav"))),
+            index == 0,
+        );
+    }
+    let titles = |state: &mut AppState| -> Vec<String> {
+        state
+            .playback_snapshot()
+            .queue
+            .iter()
+            .map(|entry| entry.title.clone())
+            .collect()
+    };
+    assert_eq!(titles(&mut state), ["a.wav", "b.wav", "c.wav"]);
+
+    state
+        .execute_playback(PlaybackCommand::MoveQueueIndex { from: 2, to: 1 })
+        .expect("move c before b");
+    assert_eq!(titles(&mut state), ["a.wav", "c.wav", "b.wav"]);
+    assert!(state.playback_snapshot().queue[0].is_current);
+
+    // Row index 2 (b) was after current a; promote it to immediately next.
+    state
+        .execute_playback(PlaybackCommand::PlayQueueIndexNext(2))
+        .expect("play b next");
+    assert_eq!(titles(&mut state), ["a.wav", "b.wav", "c.wav"]);
+
+    state
+        .execute_playback(PlaybackCommand::RemoveQueueIndex(1))
+        .expect("remove b");
+    assert_eq!(titles(&mut state), ["a.wav", "c.wav"]);
+    assert!(state.playback_snapshot().queue[0].is_current);
+
+    state
+        .execute_playback(PlaybackCommand::RemoveQueueIndex(0))
+        .expect("remove current a");
+    let remaining = state.playback_snapshot();
+    assert_eq!(remaining.queue.len(), 1);
+    assert_eq!(remaining.queue[0].title, "c.wav");
+    assert!(remaining.queue[0].is_current);
+}
+
+#[test]
+fn should_queue_library_items_append_or_play_next() {
+    let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
+    library
+        .upsert_scanned_media(&[
+            ScannedMedia {
+                source_path: PathBuf::from("F:/library/song-a.wav"),
+                title: "Song A".into(),
+                artist: None,
+                album: None,
+                duration: Some(Duration::from_secs(30)),
+                thumbnail: None,
+                file_size_bytes: None,
+                mtime_ms: None,
+            },
+            ScannedMedia {
+                source_path: PathBuf::from("F:/library/song-b.wav"),
+                title: "Song B".into(),
+                artist: None,
+                album: None,
+                duration: Some(Duration::from_secs(30)),
+                thumbnail: None,
+                file_size_bytes: None,
+                mtime_ms: None,
+            },
+        ])
+        .expect("seed library");
+    let mut state = AppState::with_engine_and_library(Box::new(MockEngine::new()), library);
+    state.push_on_lane(
+        QueueLane::Audio,
+        MediaItem::from_file_path(PathBuf::from("F:/music/first.wav")),
+        true,
+    );
+    let entries = state.playback_snapshot().library.clone();
+    let id_a = entries
+        .iter()
+        .find(|entry| entry.title == "Song A")
+        .expect("Song A")
+        .id;
+    let id_b = entries
+        .iter()
+        .find(|entry| entry.title == "Song B")
+        .expect("Song B")
+        .id;
+
+    state
+        .dispatch_playback(PlaybackCommand::QueueLibraryItem {
+            id: id_a,
+            play_next: false,
+        })
+        .expect("append song a");
+    state
+        .dispatch_playback(PlaybackCommand::QueueLibraryItem {
+            id: id_b,
+            play_next: false,
+        })
+        .expect("append song b");
+    let appended: Vec<String> = state
+        .playback_snapshot()
+        .queue
+        .iter()
+        .map(|entry| entry.title.clone())
+        .collect();
+    assert_eq!(appended, ["first.wav", "song-a.wav", "song-b.wav"]);
+    assert!(state.playback_snapshot().queue[0].is_current);
+
+    state
+        .dispatch_playback(PlaybackCommand::QueueLibraryItem {
+            id: id_b,
+            play_next: true,
+        })
+        .expect("play song b next");
+    let promoted: Vec<String> = state
+        .playback_snapshot()
+        .queue
+        .iter()
+        .map(|entry| entry.title.clone())
+        .collect();
+    assert_eq!(promoted, ["first.wav", "song-b.wav", "song-a.wav"]);
+    assert!(
+        state
+            .status_message()
+            .is_some_and(|message| message.contains("下一首播放")),
+        "successful queueing should give visible feedback"
+    );
+}
+
+#[test]
 fn should_move_engine_detected_video_from_audio_lane_to_video_lane() {
     let mut state = AppState::with_engine(Box::new(MockEngine::new().with_video_track(true)));
     state.push_on_lane(

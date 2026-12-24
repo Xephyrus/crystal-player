@@ -119,6 +119,11 @@ pub const HISTORY_HINT: &str =
 pub const HISTORY_RESUME: &str = "Click to resume";
 pub const HISTORY_RESUME_STREAM: &str = "Stream · click to resume";
 pub const TIP_DELETE_HISTORY: &str = "Delete this entry";
+pub const TIP_QUEUE_MOVE_UP: &str = "Move up";
+pub const TIP_QUEUE_MOVE_DOWN: &str = "Move down";
+pub const TIP_QUEUE_REMOVE: &str = "Remove from queue";
+pub const TIP_ADD_TO_QUEUE: &str = "Add to queue";
+pub const TIP_PLAY_NEXT: &str = "Play next";
 pub const BTN_CLEAR_HISTORY: &str = "Clear history";
 pub const QUEUE_EMPTY: &str = "Queue is empty. Use Load demo to add a track.";
 

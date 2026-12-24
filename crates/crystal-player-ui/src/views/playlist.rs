@@ -1,6 +1,6 @@
 //! Playlist page: in-memory playback queue (Phase 3.2 / 5.1 session restore).
 
-use crate::components::player::queue_list;
+use crate::components::player::{QueueEditHandlers, queue_list};
 use crate::i18n;
 use crate::theme::{
     FONT_BODY, FONT_BRAND, FONT_CAPTION, RADIUS_MD, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_6,
@@ -122,7 +122,15 @@ where
                 .flex_1()
                 .min_h(size_px(0.0))
                 .gap(space(SPACE_2))
-                .child(queue_list(&snapshot.queue, handlers.on_queue_select)),
+                .child(queue_list(
+                    &snapshot.queue,
+                    handlers.on_queue_select,
+                    QueueEditHandlers {
+                        on_remove: handlers.on_queue_remove.clone(),
+                        on_move: handlers.on_queue_move.clone(),
+                        on_play_next: handlers.on_queue_play_next.clone(),
+                    },
+                )),
         )
 }
 

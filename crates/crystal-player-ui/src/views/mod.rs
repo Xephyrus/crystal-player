@@ -22,7 +22,7 @@ use self::{
     settings::{SettingsHandlers, settings_view},
 };
 
-use crate::components::player::PlaybackControlHandlers;
+use crate::components::player::{PlaybackControlHandlers, QueueIndexHandler, QueueMoveHandler};
 pub use history::HistoryHandlers;
 pub use home::HomeHandlers;
 
@@ -48,6 +48,20 @@ pub struct ContentHandlers<Select, Clear, Fullscreen> {
     pub on_queue_select: Select,
     /// Clear the in-memory queue.
     pub on_clear_queue: Clear,
+    /// Remove one row from the active queue.
+    pub on_queue_remove: QueueIndexHandler,
+    /// Move a row inside the active queue.
+    pub on_queue_move: QueueMoveHandler,
+    /// Promote a queue row to immediately after the current row.
+    pub on_queue_play_next: QueueIndexHandler,
+    /// Append a library item to its queue lane.
+    pub on_add_library_to_queue: IdClickHandler,
+    /// Promote a library item to play next in its queue lane.
+    pub on_play_next_library: IdClickHandler,
+    /// Append a history item to its queue lane.
+    pub on_add_history_to_queue: IdClickHandler,
+    /// Promote a history item to play next in its queue lane.
+    pub on_play_next_history: IdClickHandler,
     /// Switch the active audio / video queue lane.
     pub on_select_queue_lane: LaneClickHandler,
     /// Toggle window fullscreen.
@@ -134,6 +148,8 @@ where
                 on_play_url: handlers.on_play_url,
                 on_play_library: handlers.on_play_library,
                 on_toggle_favorite: handlers.on_toggle_favorite,
+                on_add_library_to_queue: handlers.on_add_library_to_queue,
+                on_play_next_library: handlers.on_play_next_library,
             },
         )
         .into_any_element(),
@@ -144,6 +160,8 @@ where
                 on_play_history: handlers.on_play_history,
                 on_delete_history: handlers.on_delete_history,
                 on_clear_history: handlers.on_clear_history,
+                on_add_history_to_queue: handlers.on_add_history_to_queue,
+                on_play_next_history: handlers.on_play_next_history,
             },
         )
         .into_any_element(),
@@ -151,6 +169,8 @@ where
             snapshot,
             handlers.on_play_library,
             handlers.on_toggle_favorite,
+            handlers.on_add_library_to_queue,
+            handlers.on_play_next_library,
         )
         .into_any_element(),
         NavigationSection::Settings => settings_view(

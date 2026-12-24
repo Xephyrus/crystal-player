@@ -79,6 +79,8 @@ Control-bar icon/text controls expose hover tooltips (shortcut hints) and an act
 
 Long lists scroll: Library, History, Favorites, Home recent, Player/Playlist queue, and Settings use `overflow_y_scroll` inside a `flex_1` + `min_h(0)` bounded container (stable element id). Primary text buttons get a hover + active opacity press state. Playlist has two localized lane tabs with counts (`playlist-lane-audio` / `playlist-lane-video`) that switch the active queue view without loading media; Player's queue heading follows the active lane. If the active lane differs from the playing media's lane, EOF auto-advance is suppressed until the user switches back, so viewing another lane cannot start an unrelated item.
 
+Queue rows expose sibling icon actions (`queue-play-next-{n}`, `queue-move-up-{n}`, `queue-move-down-{n}`, `queue-remove-{n}`) with localized tooltips and disabled states; Library/Favorites/History rows expose `ListPlus` add-to-queue and `SkipForward` play-next actions. Keep row action buttons as siblings of the clickable play area so clicks do not bubble into row playback. Successful queueing uses the control-bar status message (dispatch clears stale status before execution and preserves a success message written by the command).
+
 ## State
 
 - Shared playback/navigation: `AppState` in application layer (`Box<dyn MediaEngine>` + optional status message).
