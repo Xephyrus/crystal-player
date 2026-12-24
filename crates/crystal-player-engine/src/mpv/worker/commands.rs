@@ -24,6 +24,7 @@ pub(super) fn handle_command(
                 snap.last_error = None;
                 snap.video_size = None;
                 snap.has_video_track = false;
+                snap.tracks.clear();
             });
             emit(
                 event_tx,
@@ -49,6 +50,7 @@ pub(super) fn handle_command(
                         snap.is_muted = backend::read_muted(mpv);
                         snap.video_size = video_size;
                         snap.has_video_track = has_video_track;
+                        snap.tracks = backend::read_tracks(mpv);
                         snap.last_error = None;
                     });
                     emit(event_tx, PlayerEvent::MediaLoaded(media));
@@ -247,6 +249,42 @@ pub(super) fn handle_command(
                     result
                 }
             };
+            let _ = reply.send(result);
+        }
+        EngineCommand::SelectAudioTrack { track_id, reply } => {
+            let result = mpv
+                .set_property("aid", track_id)
+                .map_err(|error| backend::map_mpv_error("select audio track", error));
+            if result.is_ok() {
+                update_cache(cache, |snap| {
+                    snap.tracks = backend::read_tracks(mpv);
+                });
+            }
+            let _ = reply.send(result);
+        }
+        EngineCommand::SelectSubtitleTrack { track_id, reply } => {
+            let result = match track_id {
+                Some(track_id) => mpv.set_property("sid", track_id),
+                None => mpv.set_property("sid", "no"),
+            }
+            .map_err(|error| backend::map_mpv_error("select subtitle track", error));
+            if result.is_ok() {
+                update_cache(cache, |snap| {
+                    snap.tracks = backend::read_tracks(mpv);
+                });
+            }
+            let _ = reply.send(result);
+        }
+        EngineCommand::AddSubtitleFile { path, reply } => {
+            let path = path.to_string_lossy().into_owned();
+            let result = mpv
+                .command("sub-add", &[&path, "select"])
+                .map_err(|error| backend::map_mpv_error("add subtitle file", error));
+            if result.is_ok() {
+                update_cache(cache, |snap| {
+                    snap.tracks = backend::read_tracks(mpv);
+                });
+            }
             let _ = reply.send(result);
         }
         EngineCommand::Refresh => {

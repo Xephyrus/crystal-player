@@ -443,6 +443,88 @@ fn should_remember_playback_preferences_and_last_section() {
 }
 
 #[test]
+fn should_select_audio_subtitle_tracks_and_add_external_subtitle() {
+    use crystal_player_domain::{MediaTrack, MediaTrackKind};
+
+    let track = |id, kind, title: Option<&str>, selected| MediaTrack {
+        id,
+        kind,
+        title: title.map(str::to_owned),
+        language: None,
+        codec: None,
+        selected,
+        external: false,
+    };
+    let mut state = AppState::with_engine(Box::new(MockEngine::new().with_tracks(vec![
+        track(1, MediaTrackKind::Audio, Some("English"), true),
+        track(2, MediaTrackKind::Audio, Some("Chinese"), false),
+        track(3, MediaTrackKind::Subtitle, Some("English"), false),
+        track(4, MediaTrackKind::Subtitle, None, true),
+    ])));
+    assert_eq!(state.playback_snapshot().tracks.len(), 4);
+
+    state
+        .execute_playback(PlaybackCommand::SelectAudioTrack(2))
+        .expect("select second audio track");
+    let snapshot = state.playback_snapshot();
+    assert!(
+        snapshot
+            .tracks
+            .iter()
+            .any(|track| track.kind == MediaTrackKind::Audio && track.id == 2 && track.selected)
+    );
+    assert!(
+        snapshot
+            .tracks
+            .iter()
+            .any(|track| track.kind == MediaTrackKind::Audio && track.id == 1 && !track.selected)
+    );
+
+    state
+        .execute_playback(PlaybackCommand::SelectSubtitleTrack(Some(3)))
+        .expect("select subtitle track");
+    let snapshot = state.playback_snapshot();
+    assert!(
+        snapshot
+            .tracks
+            .iter()
+            .any(|track| track.kind == MediaTrackKind::Subtitle && track.id == 3 && track.selected)
+    );
+    state
+        .execute_playback(PlaybackCommand::SelectSubtitleTrack(None))
+        .expect("disable subtitles");
+    assert!(
+        state
+            .playback_snapshot()
+            .tracks
+            .iter()
+            .filter(|track| track.kind == MediaTrackKind::Subtitle)
+            .all(|track| !track.selected)
+    );
+
+    state
+        .execute_playback(PlaybackCommand::AddSubtitleFile(PathBuf::from(
+            "F:/subs/custom.srt",
+        )))
+        .expect("add external subtitle");
+    let snapshot = state.playback_snapshot();
+    let external = snapshot
+        .tracks
+        .iter()
+        .find(|track| track.external)
+        .expect("external subtitle track");
+    assert_eq!(external.title.as_deref(), Some("custom"));
+    assert!(external.selected);
+    assert_eq!(snapshot.tracks.len(), 5);
+
+    assert!(
+        state
+            .execute_playback(PlaybackCommand::SelectAudioTrack(999))
+            .is_err()
+    );
+}
+
+#[test]
 fn should_clear_queue_without_stopping_engine() {
     let mut state = test_state();
     state

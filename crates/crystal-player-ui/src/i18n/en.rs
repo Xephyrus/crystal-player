@@ -120,6 +120,13 @@ pub const LIBRARY_NO_MATCH_BODY: &str = "Adjust the search text or switch the fi
 pub const TIP_LIBRARY_SEARCH: &str = "Click, then type to search";
 pub const TIP_LIBRARY_CLEAR_SEARCH: &str = "Clear search";
 pub const TIP_LIBRARY_SORT: &str = "Cycle sort order";
+pub const PROMPT_ADD_SUBTITLE: &str = "Choose subtitle file";
+pub const TRACK_AUDIO: &str = "Audio";
+pub const TRACK_SUBTITLE: &str = "Subtitles";
+pub const SUBTITLE_OFF: &str = "Subtitles: off";
+pub const BTN_ADD_SUBTITLE: &str = "Load subtitles";
+pub const TIP_CYCLE_AUDIO_TRACK: &str = "Switch audio track";
+pub const TIP_CYCLE_SUBTITLE_TRACK: &str = "Switch subtitle track";
 
 pub const PLAYLIST_HINT: &str = "The session queue is restored on launch (without autoplay). Use Open files in the library to add tracks.";
 pub const PLAYLIST_HEADING: &str = "Playlist · Queue";

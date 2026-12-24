@@ -557,6 +557,7 @@ impl AppState {
                 || self.pending_load.is_some(),
             video_size: self.engine.video_size(),
             has_video_track: self.engine.has_video_track(),
+            tracks: self.engine.tracks(),
             is_load_pending: self.pending_load.is_some(),
             settings: self.settings.clone(),
             display_title: self.current_display_title(),

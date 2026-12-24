@@ -1,6 +1,6 @@
 //! Player page: flexible video stage (aspect contain) + stage transport + queue.
 
-use crate::components::common::{icon_button, loading_overlay, loading_spinner};
+use crate::components::common::{TextTooltip, icon_button, loading_overlay, loading_spinner};
 use crate::components::icons::IconName;
 use crate::components::player::{
     PlaybackControlHandlers, QueueEditHandlers, stage_playback_controls,
@@ -10,8 +10,10 @@ use crate::theme::{
     FONT_BODY, FONT_BRAND, FONT_CAPTION, RADIUS_LG, RADIUS_MD, SPACE_1, SPACE_2, SPACE_3, SPACE_4,
     SPACE_6, Theme, font_size, radius, size_px, space,
 };
-use crate::views::ClickHandler;
-use crystal_player_application::{PlaybackSnapshot, QueueLane};
+use crate::views::{ClickHandler, SettingsCommandHandler};
+use crystal_player_application::{
+    MediaTrack, MediaTrackKind, PlaybackCommand, PlaybackSnapshot, QueueLane,
+};
 use crystal_player_common::resolve_demo_cover_path;
 use gpui::{
     AnyElement, App, ClickEvent, InteractiveElement, IntoElement, ObjectFit, SharedString,
@@ -163,6 +165,12 @@ where
                         // keyboard + stage click + corner exit control.
                         .when(!immersive, |col| {
                             col.child(stage_playback_controls(snapshot, transport))
+                                .child(track_controls(
+                                    snapshot,
+                                    handlers.on_settings_command.clone(),
+                                    handlers.on_add_subtitle_file.clone(),
+                                    theme,
+                                ))
                         }),
                 )
                 .when(!immersive, |row| {
@@ -203,6 +211,171 @@ where
                     )
                 }),
         )
+}
+
+fn track_controls(
+    snapshot: &PlaybackSnapshot,
+    on_command: SettingsCommandHandler,
+    on_add_subtitle: ClickHandler,
+    theme: Theme,
+) -> impl IntoElement {
+    let audio: Vec<&MediaTrack> = snapshot
+        .tracks
+        .iter()
+        .filter(|track| track.kind == MediaTrackKind::Audio)
+        .collect();
+    let subtitles: Vec<&MediaTrack> = snapshot
+        .tracks
+        .iter()
+        .filter(|track| track.kind == MediaTrackKind::Subtitle)
+        .collect();
+    let audio_selected = audio
+        .iter()
+        .position(|track| track.selected)
+        .or_else(|| (!audio.is_empty()).then_some(0));
+    let audio_label: SharedString = match audio_selected {
+        Some(index) => format!(
+            "{}: {}",
+            i18n::TRACK_AUDIO(),
+            track_name(audio[index], index)
+        )
+        .into(),
+        None => i18n::TRACK_AUDIO().into(),
+    };
+    let audio_next = audio_selected
+        .and_then(|index| (audio.len() > 1).then(|| audio[(index + 1) % audio.len()].id));
+    let audio_command = on_command.clone();
+    let audio_click = move |event: &ClickEvent, window: &mut Window, app: &mut App| {
+        if let Some(track_id) = audio_next {
+            audio_command(
+                PlaybackCommand::SelectAudioTrack(track_id),
+                event,
+                window,
+                app,
+            );
+        }
+    };
+    let subtitle_selected = subtitles.iter().position(|track| track.selected);
+    let subtitle_label: SharedString = match subtitle_selected {
+        Some(index) => format!(
+            "{}: {}",
+            i18n::TRACK_SUBTITLE(),
+            track_name(subtitles[index], index)
+        )
+        .into(),
+        None => i18n::SUBTITLE_OFF().into(),
+    };
+    let subtitle_next = if subtitles.is_empty() {
+        None
+    } else {
+        match subtitle_selected {
+            None => Some(subtitles[0].id),
+            Some(index) if index + 1 < subtitles.len() => Some(subtitles[index + 1].id),
+            Some(_) => None,
+        }
+    };
+    // A non-empty subtitle list always allows cycling (including back to off).
+    let can_cycle_subtitle = !subtitles.is_empty();
+    let subtitle_command = on_command.clone();
+    let subtitle_click = move |event: &ClickEvent, window: &mut Window, app: &mut App| {
+        if can_cycle_subtitle {
+            subtitle_command(
+                PlaybackCommand::SelectSubtitleTrack(subtitle_next),
+                event,
+                window,
+                app,
+            );
+        }
+    };
+    let add_subtitle = move |event: &ClickEvent, window: &mut Window, app: &mut App| {
+        on_add_subtitle(event, window, app);
+    };
+
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(space(SPACE_2))
+        .when(!audio.is_empty(), |row| {
+            row.child(track_button(
+                "player-audio-track",
+                audio_label,
+                i18n::TIP_CYCLE_AUDIO_TRACK(),
+                audio_next.is_some(),
+                theme,
+                audio_click,
+            ))
+        })
+        .when(!subtitles.is_empty(), |row| {
+            row.child(track_button(
+                "player-subtitle-track",
+                subtitle_label,
+                i18n::TIP_CYCLE_SUBTITLE_TRACK(),
+                can_cycle_subtitle,
+                theme,
+                subtitle_click,
+            ))
+        })
+        .when(snapshot.current_media.is_some(), |row| {
+            row.child(track_button(
+                "player-add-subtitle",
+                i18n::BTN_ADD_SUBTITLE(),
+                i18n::PROMPT_ADD_SUBTITLE(),
+                true,
+                theme,
+                add_subtitle,
+            ))
+        })
+}
+
+fn track_name(track: &MediaTrack, index: usize) -> SharedString {
+    let label = track
+        .title
+        .as_ref()
+        .or(track.language.as_ref())
+        .filter(|label| !label.trim().is_empty())
+        .cloned()
+        .unwrap_or_else(|| format!("#{}", index + 1));
+    if track.external {
+        format!("{label} · ext").into()
+    } else {
+        label.into()
+    }
+}
+
+fn track_button(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    tooltip: impl Into<SharedString>,
+    enabled: bool,
+    theme: Theme,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let label = label.into();
+    let tooltip = tooltip.into();
+    div()
+        .id(id)
+        .px(space(SPACE_3))
+        .py(space(SPACE_2))
+        .rounded(radius(RADIUS_MD))
+        .bg(theme.bg_tertiary())
+        .text_size(font_size(FONT_CAPTION))
+        .text_color(if enabled {
+            theme.text_secondary()
+        } else {
+            theme.text_muted()
+        })
+        .opacity(if enabled { 1.0 } else { 0.55 })
+        .tooltip(move |_, cx| TextTooltip::view(tooltip.clone(), cx))
+        .when(enabled, |this| {
+            this.hover(|style| style.opacity(0.9))
+                .active(|style| style.opacity(0.75))
+                .cursor_pointer()
+                .on_click(on_click)
+        })
+        .when(!enabled, |this| this.cursor_default())
+        .child(label)
+        .into_any_element()
 }
 
 struct MediaStageProps {

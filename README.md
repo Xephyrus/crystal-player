@@ -138,6 +138,7 @@ pwsh -File .\scripts\check.ps1 -MpvSmoke
 - **Library 工具栏**：点击搜索框后进入搜索模式（输入标题 / 艺术家 / 专辑，Enter 确认，Esc 清除）；「全部 / 收藏」筛选与「默认 / 标题 A→Z / 标题 Z→A / 时长短→长 / 时长长→短」循环排序按钮。筛选后标题显示 `(可见/总数)`，无匹配时显示专用空状态；搜索模式通过 `CrystalPlayerSearch` key context 隔离播放快捷键，避免输入字母触发静音 / 切歌等全局动作。
 - **错误文案本地化**：`status_messages::user_error` 把 `PlaybackCommandError`（无媒体、队列越界、引擎初始化 / 加载 / 播放 / 状态 / 音量 / 速度、媒体库不可用 / 存储 / NotFound、URL 校验、扫描前置校验与设置保存错误）映射为当前语言的主提示；已知校验详情完整翻译，非常规底层诊断作为原文后缀保留用于排障。目录选择失败、引擎启动提示、运行时引擎错误、流媒体失败与 Open Files 跳过详情也走同一映射。
 - **拖放 / 命令行**：窗口根元素接受操作系统文件拖放（`ExternalPaths` → `open_dropped_files` → `OpenPaths`）；启动时收集位置参数并经 `open_startup_paths` 走同一校验入队流程，为文件关联 / “打开方式”提供入口。单实例转发与安装包注册的文件关联仍在后续阶段。
+- **音轨与字幕**：Player 舞台下方显示真实后端轨道按钮（`player-audio-track` / `player-subtitle-track`），音轨按钮循环切换；字幕按钮循环「关闭 → 各字幕 → 关闭」；`player-add-subtitle` 打开系统文件选择器，经 mpv `sub-add` 加载外部字幕并自动选中。`MediaEngine::tracks` 返回音轨 / 字幕列表（id、类型、标题、语言、编码、是否选中、是否外部），MPV 通过 `track-list/N/*` 读取。
 - **容器分类以引擎为准**：未列出的容器扩展名在入队时先按音频处理；一旦引擎实际识别出视频轨，加载成功后该行从音频 lane 移到视频 lane 并选中（不重复），列表 Badge 也更新为视频。会话快照显式保存 lane，避免重启后被扩展名重新误分类。
 - **设置保存反馈**：语言 / 外观 / 连播模式在内存中先应用；若写入 `settings.toml` 失败，控制栏状态区会显示当前语言的本地化错误并提示重启后可能丢失，而不是只写日志。
 - **标题栏**：自绘透明标题栏含品牌「水晶播放器」与最小化 / 最大化·还原 / 关闭图标按钮；图标采用 16px 字幕字形盒（46px 命中区），Windows 系统提示不会与深色 Tooltip 叠加。
@@ -209,7 +210,7 @@ pwsh -File .\scripts\clean.ps1
 
 ## 已知限制
 
-- 视频嵌入仅 **Windows + `--features mpv`**：Player 区域用子 HWND + libmpv `wid` 显示画面；纯音频仍用封面；详见 [ADR-002](docs/decisions/ADR-002-VIDEO-RENDERING-STRATEGY.md)。macOS/Linux / 字幕尚未实现。可用 `pwsh -File .\scripts\gen-demo-video.ps1` 生成测试 MP4。
+- 视频嵌入仅 **Windows + `--features mpv`**：Player 区域用子 HWND + libmpv `wid` 显示画面；纯音频仍用封面；详见 [ADR-002](docs/decisions/ADR-002-VIDEO-RENDERING-STRATEGY.md)。macOS/Linux 视频界面尚未实现。内嵌音轨 / 字幕切换与外部字幕加载已支持；字幕延迟 / 样式 / 渲染选项与高级音轨延迟尚未实现。
 - 媒体库文件夹扫描识别常见音频容器（lofty 元数据）与常见视频扩展名（`.mp4` / `.mkv` / `.webm` 等，视频时长与编码元数据暂不探测，标题取文件 stem）；未列出的容器仍通过 Open Files 交给引擎验证。视频缩略图依赖 sidecar / ffmpeg（若 PATH / `FFMPEG_PATH` 可用）或 Windows Shell 缩略图提供器；无提供器时显示 clapperboard 占位。FFmpeg 媒体元数据探测仍未接入。
 - 界面语言目前仅简体中文 / English 两种；错误类别与已知校验文案已本地化，非常规引擎 / 存储底层诊断可能仍作为英文原文后缀保留，用于排障。
 - 仅改标签且 size/mtime 不变时，增量扫描不会重新探测元数据；文件夹 walk 不完整时跳过 prune（避免误删）。

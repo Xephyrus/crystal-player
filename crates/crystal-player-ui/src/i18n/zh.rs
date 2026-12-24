@@ -136,6 +136,13 @@ pub const LIBRARY_NO_MATCH_BODY: &str = "调整搜索关键字或切换筛选条
 pub const TIP_LIBRARY_SEARCH: &str = "点击后输入搜索关键字";
 pub const TIP_LIBRARY_CLEAR_SEARCH: &str = "清除搜索";
 pub const TIP_LIBRARY_SORT: &str = "切换排序方式";
+pub const PROMPT_ADD_SUBTITLE: &str = "选择字幕文件";
+pub const TRACK_AUDIO: &str = "音轨";
+pub const TRACK_SUBTITLE: &str = "字幕";
+pub const SUBTITLE_OFF: &str = "字幕：关闭";
+pub const BTN_ADD_SUBTITLE: &str = "加载字幕";
+pub const TIP_CYCLE_AUDIO_TRACK: &str = "切换音轨";
+pub const TIP_CYCLE_SUBTITLE_TRACK: &str = "切换字幕";
 
 pub const PLAYLIST_HINT: &str =
     "启动时会恢复会话队列（不自动播放）。可在媒体库使用「打开文件」添加曲目。";

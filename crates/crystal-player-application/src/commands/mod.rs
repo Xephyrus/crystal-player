@@ -90,6 +90,12 @@ pub enum PlaybackCommand {
     ToggleFavorite(i64),
     /// Bind or clear the native video embed host (Windows HWND child).
     SetVideoTarget(Option<VideoTarget>),
+    /// Select an audio track by engine track id.
+    SelectAudioTrack(i64),
+    /// Select a subtitle track, or pass `None` for subtitles off.
+    SelectSubtitleTrack(Option<i64>),
+    /// Add an external subtitle file and select it.
+    AddSubtitleFile(PathBuf),
     /// Switch the viewed / active audio-video queue lane without loading media.
     SelectQueueLane(QueueLane),
     /// Update the UI language.

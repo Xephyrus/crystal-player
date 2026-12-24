@@ -4,7 +4,7 @@ use crystal_player_common::{
     DEFAULT_PLAYBACK_SPEED, DEFAULT_VOLUME, MAX_PLAYBACK_SPEED, MAX_VOLUME, MIN_PLAYBACK_SPEED,
     MIN_VOLUME,
 };
-use crystal_player_domain::{MediaItem, MediaSource};
+use crystal_player_domain::{MediaItem, MediaSource, MediaTrack, MediaTrackKind};
 use libmpv2::Mpv;
 use libmpv2::events::{Event, PropertyData};
 use libmpv2::mpv_end_file_reason;
@@ -133,6 +133,52 @@ pub(crate) fn read_has_video_track(mpv: &Mpv) -> bool {
     mpv.get_property::<i64>("vid")
         .ok()
         .is_some_and(|track_id| track_id > 0)
+}
+
+/// Reads audio and subtitle tracks through mpv's property expansion API.
+/// mpv exposes `track-list/count` and `track-list/N/{id,type,title,lang,...}`,
+/// which avoids parsing the JSON form of the whole track-list property.
+pub(crate) fn read_tracks(mpv: &Mpv) -> Vec<MediaTrack> {
+    let count = mpv
+        .get_property::<i64>("track-list/count")
+        .unwrap_or(0)
+        .clamp(0, 256);
+    let mut tracks = Vec::new();
+    for index in 0..count {
+        let kind = match mpv
+            .get_property::<String>(&format!("track-list/{index}/type"))
+            .as_deref()
+        {
+            Ok("audio") => MediaTrackKind::Audio,
+            Ok("sub") => MediaTrackKind::Subtitle,
+            _ => continue,
+        };
+        let Ok(id) = mpv.get_property::<i64>(&format!("track-list/{index}/id")) else {
+            continue;
+        };
+        if id <= 0 {
+            continue;
+        }
+        let text = |name: &str| -> Option<String> {
+            mpv.get_property::<String>(&format!("track-list/{index}/{name}"))
+                .ok()
+                .filter(|value| !value.trim().is_empty())
+        };
+        tracks.push(MediaTrack {
+            id,
+            kind,
+            title: text("title"),
+            language: text("lang"),
+            codec: text("codec"),
+            selected: mpv
+                .get_property::<bool>(&format!("track-list/{index}/selected"))
+                .unwrap_or(false),
+            external: mpv
+                .get_property::<bool>(&format!("track-list/{index}/external"))
+                .unwrap_or(false),
+        });
+    }
+    tracks
 }
 
 /// Cover art is exposed as a video track by mpv; it must not drive the video

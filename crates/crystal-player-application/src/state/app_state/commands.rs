@@ -247,6 +247,15 @@ impl AppState {
             PlaybackCommand::SetVideoTarget(target) => {
                 self.engine.set_video_target(target)?;
             }
+            PlaybackCommand::SelectAudioTrack(track_id) => {
+                self.engine.select_audio_track(track_id)?;
+            }
+            PlaybackCommand::SelectSubtitleTrack(track_id) => {
+                self.engine.select_subtitle_track(track_id)?;
+            }
+            PlaybackCommand::AddSubtitleFile(path) => {
+                self.engine.add_subtitle_file(&path)?;
+            }
             PlaybackCommand::SelectQueueLane(lane) => {
                 self.activate_lane(lane);
                 self.persist_session_queue_async();

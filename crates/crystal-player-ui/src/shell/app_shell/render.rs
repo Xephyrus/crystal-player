@@ -660,6 +660,18 @@ impl Render for AppShell {
                                             },
                                         )
                                     },
+                                    on_add_subtitle_file: {
+                                        let weak = weak.clone();
+                                        Rc::new(
+                                            move |_event: &ClickEvent,
+                                                  _window: &mut Window,
+                                                  app: &mut gpui::App| {
+                                                let _ = weak.update(app, |this, cx| {
+                                                    this.begin_add_subtitle_file(cx);
+                                                });
+                                            },
+                                        )
+                                    },
                                     on_toggle_fullscreen: {
                                         let weak = weak.clone();
                                         move |_event: &ClickEvent,

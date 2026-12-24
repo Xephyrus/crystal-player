@@ -12,5 +12,5 @@ pub use library::{
     LibraryError, LibraryMedia, MediaFingerprint, MediaLibrary, PlaybackHistoryEntry,
     PlaybackProgress, ScanReport, ScannedMedia, SessionQueue, SessionQueueEntry, SessionQueueLane,
 };
-pub use media::{MediaId, MediaItem, MediaSource};
+pub use media::{MediaId, MediaItem, MediaSource, MediaTrack, MediaTrackKind};
 pub use playback::{PlaybackQueue, PlaybackState, QueueError};

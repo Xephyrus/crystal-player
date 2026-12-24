@@ -1,7 +1,7 @@
 //! Read-only playback snapshot for UI consumption.
 
 use crate::settings::AppSettings;
-use crystal_player_domain::{MediaItem, MediaSource, PlaybackState};
+use crystal_player_domain::{MediaItem, MediaSource, MediaTrack, PlaybackState};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -140,6 +140,8 @@ pub struct PlaybackSnapshot {
     pub video_size: Option<(u32, u32)>,
     /// Whether a video track is selected (may be true before frame size is known).
     pub has_video_track: bool,
+    /// Audio and subtitle tracks reported by the engine (empty when none / mock).
+    pub tracks: Vec<MediaTrack>,
     /// User preferences mirrored for the UI shell.
     pub settings: AppSettings,
     /// UI title with extension / parent disambiguation when needed.
@@ -171,6 +173,7 @@ impl Default for PlaybackSnapshot {
             is_load_pending: false,
             video_size: None,
             has_video_track: false,
+            tracks: Vec::new(),
             settings: AppSettings::default(),
             display_title: String::new(),
         }

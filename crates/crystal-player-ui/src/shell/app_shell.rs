@@ -51,6 +51,7 @@ pub struct AppShell {
     _progress_task: Task<()>,
     _folder_pick_task: Task<()>,
     _file_pick_task: Task<()>,
+    _subtitle_pick_task: Task<()>,
     _cover_task: Task<()>,
     progress_bounds: Option<Bounds<Pixels>>,
     volume_bounds: Option<Bounds<Pixels>>,
@@ -113,6 +114,7 @@ impl AppShell {
             _progress_task: Task::ready(()),
             _folder_pick_task: Task::ready(()),
             _file_pick_task: Task::ready(()),
+            _subtitle_pick_task: Task::ready(()),
             _cover_task: Task::ready(()),
             progress_bounds: None,
             volume_bounds: None,
@@ -462,6 +464,32 @@ impl AppShell {
                     cx.notify();
                 }
                 Err(_canceled) => {}
+            });
+        });
+    }
+
+    fn begin_add_subtitle_file(&mut self, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(SharedString::from(crate::i18n::PROMPT_ADD_SUBTITLE())),
+        });
+        self._subtitle_pick_task = cx.spawn(async move |this, cx| {
+            let outcome = receiver.await;
+            let _ = this.update(cx, |this, cx| match outcome {
+                Ok(Ok(Some(paths))) => {
+                    if let Some(path) = paths.into_iter().next() {
+                        this.dispatch(PlaybackCommand::AddSubtitleFile(path), cx);
+                    }
+                }
+                Ok(Ok(None)) => {}
+                Ok(Err(error)) => {
+                    this.state
+                        .set_library_message(crate::i18n::file_picker_failed(error));
+                    cx.notify();
+                }
+                Err(_) => {}
             });
         });
     }

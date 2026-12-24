@@ -83,6 +83,8 @@ pub struct ContentHandlers<Select, Clear, Fullscreen> {
     pub on_library_filter_favorites: ClickHandler,
     /// Cooperatively cancel the active library scan.
     pub on_cancel_scan: ClickHandler,
+    /// Open the subtitle-file picker for the current media.
+    pub on_add_subtitle_file: ClickHandler,
     /// Switch the active audio / video queue lane.
     pub on_select_queue_lane: LaneClickHandler,
     /// Toggle window fullscreen.

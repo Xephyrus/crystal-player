@@ -4,7 +4,7 @@ use crystal_player_common::{
     DEFAULT_PLAYBACK_SPEED, DEFAULT_VOLUME, MAX_PLAYBACK_SPEED, MAX_VOLUME, MIN_PLAYBACK_SPEED,
     MIN_VOLUME,
 };
-use crystal_player_domain::{MediaItem, MediaSource, PlaybackState};
+use crystal_player_domain::{MediaItem, MediaSource, MediaTrack, MediaTrackKind, PlaybackState};
 use std::time::{Duration, Instant};
 use tracing::{debug, info};
 
@@ -29,6 +29,8 @@ pub struct MockEngine {
     is_muted: bool,
     /// Simulated engine-confirmed video track (for lane-migration tests).
     has_video_track: bool,
+    /// Selectable track fixtures (empty by default; tests may seed them).
+    tracks: Vec<MediaTrack>,
     /// Wall-clock anchor used to compute live position while playing.
     playing_since: Option<Instant>,
 }
@@ -51,6 +53,7 @@ impl MockEngine {
             speed: DEFAULT_PLAYBACK_SPEED,
             is_muted: false,
             has_video_track: false,
+            tracks: Vec::new(),
             playing_since: None,
         }
     }
@@ -59,6 +62,13 @@ impl MockEngine {
     /// behavior. Used by lane-classification tests.
     pub fn with_video_track(mut self, has_video_track: bool) -> Self {
         self.has_video_track = has_video_track;
+        self
+    }
+
+    /// Seeds track fixtures so track-selection commands can be tested without
+    /// a real libmpv instance.
+    pub fn with_tracks(mut self, tracks: Vec<MediaTrack>) -> Self {
+        self.tracks = tracks;
         self
     }
 
@@ -105,6 +115,77 @@ impl MediaEngine for MockEngine {
 
     fn has_video_track(&self) -> bool {
         self.has_video_track
+    }
+
+    fn tracks(&self) -> Vec<MediaTrack> {
+        self.tracks.clone()
+    }
+
+    fn select_audio_track(&mut self, track_id: i64) -> Result<(), EngineError> {
+        if !self
+            .tracks
+            .iter()
+            .any(|track| track.kind == MediaTrackKind::Audio && track.id == track_id)
+        {
+            return Err(EngineError::InvalidState(format!(
+                "audio track {track_id} not found"
+            )));
+        }
+        for track in &mut self.tracks {
+            if track.kind == MediaTrackKind::Audio {
+                track.selected = track.id == track_id;
+            }
+        }
+        Ok(())
+    }
+
+    fn select_subtitle_track(&mut self, track_id: Option<i64>) -> Result<(), EngineError> {
+        if let Some(track_id) = track_id {
+            if !self
+                .tracks
+                .iter()
+                .any(|track| track.kind == MediaTrackKind::Subtitle && track.id == track_id)
+            {
+                return Err(EngineError::InvalidState(format!(
+                    "subtitle track {track_id} not found"
+                )));
+            }
+        }
+        for track in &mut self.tracks {
+            if track.kind == MediaTrackKind::Subtitle {
+                track.selected = Some(track.id) == track_id;
+            }
+        }
+        Ok(())
+    }
+
+    fn add_subtitle_file(&mut self, path: &std::path::Path) -> Result<(), EngineError> {
+        let next_id = self
+            .tracks
+            .iter()
+            .filter(|track| track.kind == MediaTrackKind::Subtitle)
+            .map(|track| track.id)
+            .max()
+            .unwrap_or(0)
+            + 1;
+        for track in &mut self.tracks {
+            if track.kind == MediaTrackKind::Subtitle {
+                track.selected = false;
+            }
+        }
+        self.tracks.push(MediaTrack {
+            id: next_id,
+            kind: MediaTrackKind::Subtitle,
+            title: path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .map(str::to_owned),
+            language: None,
+            codec: None,
+            selected: true,
+            external: true,
+        });
+        Ok(())
     }
 
     fn load(&mut self, source: &MediaSource) -> Result<(), EngineError> {

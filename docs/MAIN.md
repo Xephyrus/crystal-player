@@ -241,10 +241,11 @@ crystal-player-app
 - 剩余错误本地化（第 5 项）：`status_messages` 新增 `user_error` / `library_error_message` / `engine_runtime_error` / `engine_startup_notice` 与已知校验详情映射；`dispatch_playback`、pending load 完成/失败、AutoAdvance play 失败、扫描失败、启动库不可用、运行引擎错误、流媒体失败、Open Files 跳过详情统一使用本地化文案。UI 文件夹选择错误不再硬编码 `Folder picker failed`。新增中英文结构化错误映射测试；原始诊断仍进入 tracing 日志。
 - 拖放 / 命令行 / 文件关联入口（第 6 项）：窗口根元素 `.on_drop(ExternalPaths)` → `AppShell::open_dropped_files` → `OpenPaths`；`main` 收集位置参数（忽略 `-` 开头 flag），`startup::startup_paths_from_args` 提供可测试纯函数，`AppShell::open_startup_paths` 在窗口创建后入队。OS 文件关联 / Open With 可使用命令行参数；真正的注册表关联注册、单实例转发留待 Phase 6 安装包处理。新增 CLI 参数解析测试与 README 用法。
 - 视频扫描与视频库（第 7 项）：scanner 枚举改为 `has_openable_media_extension`，音频走 lofty，视频走 `probe_video_file`（stem 标题、fingerprint、sidecar/嵌入/ffmpeg/Shell 封面，时长未知）；视频与音频共用进度、取消、fingerprint 跳过与 prune 逻辑；Library 扫描后的视频行原生显示 Video Badge 并可按库内条目播放。新增 scanner/app 视频扫描测试并更新已知限制与 ADR 文档。
+- 字幕与多音轨（第 8 项）：domain 新增 `MediaTrack` / `MediaTrackKind`；`MediaEngine` 新增 `tracks` / `select_audio_track` / `select_subtitle_track` / `add_subtitle_file`（默认不支持错误）。MockEngine 支持 `with_tracks` 测试夹具与选择 / 添加字幕；MpvEngine 缓存 `track-list`，worker 新增 SelectAudioTrack(aid) / SelectSubtitleTrack(sid 或 no) / AddSubtitleFile(sub-add select)；`PlaybackSnapshot.tracks` 驱动 Player 轨道按钮、关闭/循环字幕与加载字幕后端命令。新增 track 选择 / 外部字幕测试。
 
 ### Phase 5 — 高级功能（规划）
 
-- 字幕 / 多音轨、均衡器、截图、可视化；跨平台视频 / Render API
+- 字幕 / 多音轨基础切换已完成；字幕延迟 / 样式 / 字体选项、音轨延迟、均衡器、截图、可视化仍待做；跨平台视频 / Render API
 - URL / 流媒体：`load` 异步化、缓冲状态与更完整的流媒体 UI
 
 ### Phase 6 — 发布与优化

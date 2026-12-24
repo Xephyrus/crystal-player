@@ -89,6 +89,8 @@ Error copy: every user-visible status assignment goes through `crystal_player_ap
 
 Input entry points: the root `div` has `.on_drop(...)` receiving GPUI `ExternalPaths`; `AppShell::open_dropped_files` forwards the paths to `OpenPaths` (the same filtering / async validation as Open Files). `startup::startup_paths_from_args` ignores option-like arguments, and `AppShell::open_startup_paths` dispatches positional files after the window is created. A drag-over visual overlay is not implemented yet; the normal loading spinner / status copy appears once the drop starts loading.
 
+Track controls live below the Player stage (non-immersive only): `player-audio-track` cycles among audio tracks when more than one exists, `player-subtitle-track` cycles Off → subtitle 1 → … → Off, and `player-add-subtitle` opens the subtitle file picker. Labels prefer title, then language, then `#index`; external tracks append `· ext`. Buttons are rendered only when the backend reports matching tracks (or when media is loaded for the Add-subtitle action), so Mock / unsupported backends keep the Player clean.
+
 ## State
 
 - Shared playback/navigation: `AppState` in application layer (`Box<dyn MediaEngine>` + optional status message).

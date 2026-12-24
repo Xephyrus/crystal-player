@@ -1,6 +1,7 @@
 //! Media engine trait definition.
 
-use crystal_player_domain::{MediaItem, MediaSource, PlaybackState};
+use crystal_player_domain::{MediaItem, MediaSource, MediaTrack, PlaybackState};
+use std::path::Path;
 use std::time::Duration;
 
 use crate::{EngineError, VideoTarget};
@@ -121,5 +122,31 @@ pub trait MediaEngine: Send {
     /// the UI can attach an embed target without a chicken-egg.
     fn has_video_track(&self) -> bool {
         self.video_size().is_some_and(|(w, h)| w > 0 && h > 0)
+    }
+
+    /// Audio and subtitle tracks reported for the loaded media.
+    fn tracks(&self) -> Vec<MediaTrack> {
+        Vec::new()
+    }
+
+    /// Selects an audio track by engine track id.
+    fn select_audio_track(&mut self, _track_id: i64) -> Result<(), EngineError> {
+        Err(EngineError::InvalidState(
+            "audio track selection is not supported".into(),
+        ))
+    }
+
+    /// Selects a subtitle track by id, or passes `None` to turn subtitles off.
+    fn select_subtitle_track(&mut self, _track_id: Option<i64>) -> Result<(), EngineError> {
+        Err(EngineError::InvalidState(
+            "subtitle track selection is not supported".into(),
+        ))
+    }
+
+    /// Adds an external subtitle file and selects it when supported.
+    fn add_subtitle_file(&mut self, _path: &Path) -> Result<(), EngineError> {
+        Err(EngineError::InvalidState(
+            "external subtitles are not supported".into(),
+        ))
     }
 }

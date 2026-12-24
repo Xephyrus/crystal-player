@@ -1,7 +1,7 @@
 //! Media worker thread that owns the libmpv handle.
 
 use crystal_player_common::{DEFAULT_PLAYBACK_SPEED, DEFAULT_VOLUME};
-use crystal_player_domain::{MediaItem, MediaSource, PlaybackState};
+use crystal_player_domain::{MediaItem, MediaSource, MediaTrack, PlaybackState};
 use libmpv2::Format;
 use libmpv2::events::Event;
 use libmpv2::mpv_end_file_reason;
@@ -40,6 +40,8 @@ pub(crate) struct CachedSnapshot {
     pub has_video_track: bool,
     /// Whether a native embed target is currently attached.
     pub video_target_attached: bool,
+    /// Selectable audio / subtitle tracks of the loaded media.
+    pub tracks: Vec<MediaTrack>,
 }
 
 impl Default for CachedSnapshot {
@@ -56,6 +58,7 @@ impl Default for CachedSnapshot {
             video_size: None,
             has_video_track: false,
             video_target_attached: false,
+            tracks: Vec::new(),
         }
     }
 }
@@ -89,6 +92,18 @@ pub(crate) enum EngineCommand {
     },
     SetMuted {
         muted: bool,
+        reply: SyncSender<Result<(), EngineError>>,
+    },
+    SelectAudioTrack {
+        track_id: i64,
+        reply: SyncSender<Result<(), EngineError>>,
+    },
+    SelectSubtitleTrack {
+        track_id: Option<i64>,
+        reply: SyncSender<Result<(), EngineError>>,
+    },
+    AddSubtitleFile {
+        path: std::path::PathBuf,
         reply: SyncSender<Result<(), EngineError>>,
     },
     SetVideoTarget {

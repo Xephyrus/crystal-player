@@ -14,7 +14,7 @@
 //! generates its own multi-second WAV instead of relying on the tiny demo file.
 
 use crystal_player_application::{AppState, NavigationSection, PlaybackCommand, PlaybackSnapshot};
-use crystal_player_domain::{MediaSource, PlaybackState};
+use crystal_player_domain::{MediaSource, MediaTrackKind, PlaybackState};
 use crystal_player_engine::create_default_engine;
 use crystal_player_infrastructure::repositories::SqliteMediaLibrary;
 use std::env;
@@ -299,4 +299,50 @@ fn should_detect_real_video_track_without_a_video_window() {
         "a real video track must be detectable before attaching an HWND"
     );
     engine.stop().expect("stop lavfi video");
+}
+
+#[test]
+fn should_report_real_mpv_audio_tracks_without_a_video_window() {
+    if env::var_os("CRYSTAL_MPV_SMOKE").is_none() {
+        eprintln!(
+            "skipping real mpv track-list smoke test; set CRYSTAL_MPV_SMOKE=1 and enable the engine mpv feature"
+        );
+        return;
+    }
+    let created = create_default_engine();
+    assert!(
+        created.startup_notice.is_none(),
+        "libmpv did not start: {:?}",
+        created.startup_notice
+    );
+    let mut engine = created.engine;
+    engine
+        .load(&MediaSource::Url(
+            "av://lavfi:sine=frequency=440:duration=1".into(),
+        ))
+        .expect("load lavfi audio source");
+    engine.poll();
+    let tracks = engine.tracks();
+    assert!(
+        tracks
+            .iter()
+            .any(|track| track.kind == MediaTrackKind::Audio && track.id > 0),
+        "real mpv should report an audio track: {tracks:?}"
+    );
+    let audio_id = tracks
+        .iter()
+        .find(|track| track.kind == MediaTrackKind::Audio)
+        .expect("audio track")
+        .id;
+    engine
+        .select_audio_track(audio_id)
+        .expect("select the reported audio track");
+    assert!(
+        engine
+            .tracks()
+            .iter()
+            .any(|track| track.kind == MediaTrackKind::Audio && track.selected),
+        "selected audio track should be reflected in track-list"
+    );
+    engine.stop().expect("stop lavfi audio");
 }

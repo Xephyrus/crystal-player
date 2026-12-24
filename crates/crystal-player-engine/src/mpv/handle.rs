@@ -1,6 +1,7 @@
 //! UI-thread handle that talks to the mpv worker.
 
-use crystal_player_domain::{MediaItem, MediaSource, PlaybackState};
+use crystal_player_domain::{MediaItem, MediaSource, MediaTrack, PlaybackState};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, SyncSender, TryRecvError, sync_channel};
 use std::sync::{Arc, Mutex};
@@ -280,6 +281,31 @@ impl MediaEngine for MpvEngine {
 
     fn has_video_track(&self) -> bool {
         self.snapshot().has_video_track
+    }
+
+    fn tracks(&self) -> Vec<MediaTrack> {
+        self.snapshot().tracks
+    }
+
+    fn select_audio_track(&mut self, track_id: i64) -> Result<(), EngineError> {
+        self.call(|reply| EngineCommand::SelectAudioTrack { track_id, reply })?;
+        self.drain_events();
+        Ok(())
+    }
+
+    fn select_subtitle_track(&mut self, track_id: Option<i64>) -> Result<(), EngineError> {
+        self.call(|reply| EngineCommand::SelectSubtitleTrack { track_id, reply })?;
+        self.drain_events();
+        Ok(())
+    }
+
+    fn add_subtitle_file(&mut self, path: &Path) -> Result<(), EngineError> {
+        self.call(|reply| EngineCommand::AddSubtitleFile {
+            path: path.to_path_buf(),
+            reply,
+        })?;
+        self.drain_events();
+        Ok(())
     }
 }
 
