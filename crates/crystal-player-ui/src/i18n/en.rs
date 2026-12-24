@@ -127,6 +127,14 @@ pub const SUBTITLE_OFF: &str = "Subtitles: off";
 pub const BTN_ADD_SUBTITLE: &str = "Load subtitles";
 pub const TIP_CYCLE_AUDIO_TRACK: &str = "Switch audio track";
 pub const TIP_CYCLE_SUBTITLE_TRACK: &str = "Switch subtitle track";
+pub const SETTINGS_DIAGNOSTICS: &str = "Data & diagnostics";
+pub const SETTINGS_DIAGNOSTICS_HINT: &str = "App version, data folders and support info";
+pub const SETTINGS_VERSION: &str = "Version";
+pub const SETTINGS_DATA_DIR: &str = "Data folder";
+pub const SETTINGS_DATABASE: &str = "Library database";
+pub const BTN_COPY_DIAGNOSTICS: &str = "Copy diagnostics";
+pub const BTN_OPEN_DATA_DIR: &str = "Open data folder";
+pub const DIAGNOSTICS_COPIED: &str = "Diagnostics copied to clipboard.";
 
 pub const PLAYLIST_HINT: &str = "The session queue is restored on launch (without autoplay). Use Open files in the library to add tracks.";
 pub const PLAYLIST_HEADING: &str = "Playlist · Queue";

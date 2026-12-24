@@ -672,6 +672,35 @@ impl Render for AppShell {
                                             },
                                         )
                                     },
+                                    on_copy_diagnostics: {
+                                        let weak = weak.clone();
+                                        Rc::new(
+                                            move |_event: &ClickEvent,
+                                                  _window: &mut Window,
+                                                  app: &mut gpui::App| {
+                                                let text = crystal_player_application::diagnostics::app_diagnostics()
+                                                    .as_text();
+                                                app.write_to_clipboard(
+                                                    gpui::ClipboardItem::new_string(text),
+                                                );
+                                                let _ = weak.update(app, |this, cx| {
+                                                    this.state.set_library_message(
+                                                        crate::i18n::DIAGNOSTICS_COPIED(),
+                                                    );
+                                                    cx.notify();
+                                                });
+                                            },
+                                        )
+                                    },
+                                    on_open_data_dir: Rc::new(
+                                        move |_event: &ClickEvent,
+                                              _window: &mut Window,
+                                              app: &mut gpui::App| {
+                                            if let Some(dir) = crystal_player_application::diagnostics::app_data_directory() {
+                                                app.reveal_path(&dir);
+                                            }
+                                        },
+                                    ),
                                     on_toggle_fullscreen: {
                                         let weak = weak.clone();
                                         move |_event: &ClickEvent,

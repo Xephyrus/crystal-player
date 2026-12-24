@@ -85,6 +85,10 @@ pub struct ContentHandlers<Select, Clear, Fullscreen> {
     pub on_cancel_scan: ClickHandler,
     /// Open the subtitle-file picker for the current media.
     pub on_add_subtitle_file: ClickHandler,
+    /// Copy version / data-location diagnostics to the clipboard.
+    pub on_copy_diagnostics: ClickHandler,
+    /// Reveal the application data directory in the OS file manager.
+    pub on_open_data_dir: ClickHandler,
     /// Switch the active audio / video queue lane.
     pub on_select_queue_lane: LaneClickHandler,
     /// Toggle window fullscreen.
@@ -210,6 +214,8 @@ where
             &snapshot.settings,
             SettingsHandlers {
                 on_command: handlers.on_settings_command,
+                on_copy_diagnostics: handlers.on_copy_diagnostics,
+                on_open_data_dir: handlers.on_open_data_dir,
             },
         )
         .into_any_element(),

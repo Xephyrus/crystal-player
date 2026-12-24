@@ -1,6 +1,6 @@
 //! Settings page: language, appearance icons, and unified playback advance mode.
 
-use super::SettingsCommandHandler;
+use super::{ClickHandler, SettingsCommandHandler};
 use crate::components::common::TextTooltip;
 use crate::components::icons::{ICON_SIZE, IconName, icon};
 use crate::i18n;
@@ -8,6 +8,7 @@ use crate::theme::{
     FONT_BODY, FONT_BRAND, FONT_CAPTION, RADIUS_MD, SPACE_2, SPACE_3, SPACE_4, SPACE_6, Theme,
     font_size, radius, size_px, space,
 };
+use crystal_player_application::diagnostics::{AppDiagnostics, app_diagnostics};
 use crystal_player_application::{
     AppSettings, PlaybackAdvanceMode, PlaybackCommand, UiAppearance, UiLocale,
 };
@@ -16,12 +17,18 @@ use gpui::{IntoElement, SharedString, div, prelude::*};
 /// Settings actions dispatched by the shell.
 pub struct SettingsHandlers {
     pub on_command: SettingsCommandHandler,
+    pub on_copy_diagnostics: ClickHandler,
+    pub on_open_data_dir: ClickHandler,
 }
 
 /// Renders the Settings section for the current preferences.
 pub fn settings_view(settings: &AppSettings, handlers: SettingsHandlers) -> impl IntoElement {
     let theme = Theme::current();
-    let on_command = handlers.on_command;
+    let SettingsHandlers {
+        on_command,
+        on_copy_diagnostics,
+        on_open_data_dir,
+    } = handlers;
 
     div()
         .id("settings-scroll")
@@ -107,6 +114,102 @@ pub fn settings_view(settings: &AppSettings, handlers: SettingsHandlers) -> impl
             theme,
             mode_choices(settings.advance_mode, on_command, theme),
         ))
+        .child(diagnostics_card(
+            &app_diagnostics(),
+            theme,
+            on_copy_diagnostics,
+            on_open_data_dir,
+        ))
+}
+
+fn diagnostics_card(
+    diagnostics: &AppDiagnostics,
+    theme: Theme,
+    on_copy: ClickHandler,
+    on_open: ClickHandler,
+) -> impl IntoElement {
+    settings_card(
+        i18n::SETTINGS_DIAGNOSTICS(),
+        Some(i18n::SETTINGS_DIAGNOSTICS_HINT()),
+        theme,
+        vec![
+            info_line(
+                i18n::SETTINGS_VERSION(),
+                format!("{} {}", diagnostics.app_name, diagnostics.version).into(),
+                theme,
+            ),
+            info_line(
+                i18n::SETTINGS_DATA_DIR(),
+                diagnostics.data_dir.display().to_string().into(),
+                theme,
+            ),
+            info_line(
+                i18n::SETTINGS_DATABASE(),
+                diagnostics.database_path.display().to_string().into(),
+                theme,
+            ),
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(space(SPACE_2))
+                .child(settings_button(
+                    "settings-copy-diagnostics",
+                    i18n::BTN_COPY_DIAGNOSTICS(),
+                    theme,
+                    on_copy,
+                ))
+                .child(settings_button(
+                    "settings-open-data-dir",
+                    i18n::BTN_OPEN_DATA_DIR(),
+                    theme,
+                    on_open,
+                ))
+                .into_any_element(),
+        ],
+    )
+}
+
+fn info_line(label: &'static str, value: SharedString, theme: Theme) -> gpui::AnyElement {
+    div()
+        .flex()
+        .flex_wrap()
+        .gap(space(SPACE_2))
+        .child(
+            div()
+                .flex_none()
+                .text_size(font_size(FONT_CAPTION))
+                .text_color(theme.text_muted())
+                .child(label),
+        )
+        .child(
+            div()
+                .min_w(size_px(0.0))
+                .text_size(font_size(FONT_CAPTION))
+                .text_color(theme.text_primary())
+                .child(value),
+        )
+        .into_any_element()
+}
+
+fn settings_button(
+    id: &'static str,
+    label: &'static str,
+    theme: Theme,
+    on_click: ClickHandler,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .px(space(SPACE_3))
+        .py(space(SPACE_2))
+        .rounded(radius(RADIUS_MD))
+        .bg(theme.bg_tertiary())
+        .text_size(font_size(FONT_CAPTION))
+        .text_color(theme.text_primary())
+        .cursor_pointer()
+        .hover(|style| style.opacity(0.9))
+        .active(|style| style.opacity(0.75))
+        .on_click(move |event, window, cx| on_click(event, window, cx))
+        .child(label)
 }
 
 fn mode_choices(

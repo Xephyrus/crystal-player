@@ -1,6 +1,7 @@
 //! Application services, commands, and coordinated state.
 
 pub mod commands;
+pub mod diagnostics;
 pub mod settings;
 pub mod state;
 pub mod status_messages;

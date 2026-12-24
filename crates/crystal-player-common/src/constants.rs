@@ -54,6 +54,8 @@ pub fn cycle_playback_speed(current: f64, forward: bool) -> f64 {
 
 /// Product display name (logs / identity; UI chrome uses Chinese via `crystal-player-ui::i18n`).
 pub const APP_NAME: &str = "Crystal Player";
+/// Application package version shown in About / diagnostics.
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Application window title shown in the OS title bar.
 pub const APP_WINDOW_TITLE: &str = "水晶播放器";

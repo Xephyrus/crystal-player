@@ -143,6 +143,14 @@ pub const SUBTITLE_OFF: &str = "字幕：关闭";
 pub const BTN_ADD_SUBTITLE: &str = "加载字幕";
 pub const TIP_CYCLE_AUDIO_TRACK: &str = "切换音轨";
 pub const TIP_CYCLE_SUBTITLE_TRACK: &str = "切换字幕";
+pub const SETTINGS_DIAGNOSTICS: &str = "数据与诊断";
+pub const SETTINGS_DIAGNOSTICS_HINT: &str = "应用版本、数据目录与支持信息";
+pub const SETTINGS_VERSION: &str = "版本";
+pub const SETTINGS_DATA_DIR: &str = "数据目录";
+pub const SETTINGS_DATABASE: &str = "媒体库数据库";
+pub const BTN_COPY_DIAGNOSTICS: &str = "复制诊断信息";
+pub const BTN_OPEN_DATA_DIR: &str = "打开数据目录";
+pub const DIAGNOSTICS_COPIED: &str = "诊断信息已复制到剪贴板。";
 
 pub const PLAYLIST_HINT: &str =
     "启动时会恢复会话队列（不自动播放）。可在媒体库使用「打开文件」添加曲目。";
