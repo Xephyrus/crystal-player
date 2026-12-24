@@ -73,12 +73,16 @@ must not touch SQLite directly and that scanning must not block the UI thread.
 - The bundled SQLite dependency increases compile time and binary size.
 - Scanning remains on its own `crystal-library-scan` thread. The fast
   `crystal-library-io` lane serializes progress, session, library/history/
-  favorites cache reads, resume lookups and session restore; the slow
-  `crystal-library-upsert` lane runs Open Files probe + cover extraction +
-  upsert so pause/stop/switch/`Drop` barriers never wait for file probing. The
-  UI keeps in-memory caches: progress/upsert/favorite completion sets a dirty
-  flag, `playback_snapshot` coalesces async cache refresh, and the pump also
-  runs while `is_refreshing`.
+  favorites cache reads and session restore; the slow `crystal-library-upsert`
+  lane runs Open Files probe + cover extraction + upsert so pause/stop/switch/
+  `Drop` barriers never wait for file probing. Progress saves for pause/stop/
+  switch are asynchronous enqueues; resume positions come from the in-memory
+  `resume_positions` map (seeded at startup and updated optimistically when
+  saving), removing the per-load resume RPC. Only initial cache/session loading
+  and the `Drop` final flush barrier-wait the fast lane. The UI keeps
+  in-memory caches: progress/upsert/favorite completion sets a dirty flag,
+  `playback_snapshot` coalesces async cache refresh, and the pump also runs
+  while `is_refreshing`.
 - `lofty` covers common audio containers; FFmpeg-based probing and video-frame
   covers are still pending.
 - Phase 4.1 stores `file_size_bytes` / `mtime_ms` on `media_items` so rescans

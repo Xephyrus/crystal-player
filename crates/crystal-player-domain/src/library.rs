@@ -196,6 +196,8 @@ pub trait MediaLibrary: Send + Sync {
     fn record_progress(&self, progress: &PlaybackProgress) -> Result<(), LibraryError>;
     /// Returns the saved position for a source path, if any.
     fn resume_position(&self, source_path: &Path) -> Result<Option<Duration>, LibraryError>;
+    /// Lists every saved resume position keyed by source path (URL keys included).
+    fn list_resume_positions(&self) -> Result<Vec<(PathBuf, Duration)>, LibraryError>;
     /// Replaces the persisted session queue snapshot.
     fn save_session_queue(&self, queue: &SessionQueue) -> Result<(), LibraryError>;
     /// Loads the last persisted session queue (empty when none).

@@ -113,7 +113,7 @@ cargo test -p crystal-player-application --features crystal-player-engine/mpv --
 - **会话队列**：迁移 `0003_session_queue.sql`；重启恢复队列与当前索引（跳过已缺失的本地文件），**不自动播放**。
 - **Open URL**：Library 页 Paste URL / Play Stream（仅 `http://` / `https://`，scheme 统一小写、空格编码为 `%20`、必须有主机名、拒绝控制字符）；粘贴的 URL 仅做静态预览，不提供键盘文本输入；入队播放，历史与会话以 URL 为 key；Player / History 显示轻量 Stream 标识与主机标题。未知时长的网络流不做自动续播。
 - **拖动 scrub**：进度条与音量轨支持按住拖动；进度 seek 约 80ms 节流；在窗口外松开时用“按键仍按住时最后记录的位置”收尾并清除拖动状态，不会用之后的悬停位置。
-- **双车道库 IO**：快速车道 `crystal-library-io` 串行处理进度 / 会话 / 列表缓存 / 续播查询 / 会话恢复 / 收藏写入；慢速车道 `crystal-library-upsert` 独立负责 Open Files 的 probe + 封面 + upsert，**不再阻塞暂停/停止/切歌/`Drop` 的 barrier**。进度、收藏或后台 upsert 完成后置 dirty，由 `playback_snapshot` 触发合并后的异步缓存刷新（History 页同会话也会更新）；UI pump 在 `is_playing() || is_scanning || is_refreshing` 时运行。封面按路径缓存（含无封面负缓存，应用会话内），scrub 不触发封面任务。
+- **双车道库 IO**：快速车道 `crystal-library-io` 串行处理进度 / 会话 / 列表缓存 / 会话恢复 / 收藏写入；慢速车道 `crystal-library-upsert` 独立负责 Open Files 的 probe + 封面 + upsert，**不再阻塞暂停/停止/切歌/`Drop` 的 barrier**。暂停/停止/切歌的进度保存为异步入队，续播位置直接从内存 `resume_positions` 缓存读取（启动时由 worker 一次性加载），只有 `Drop` 的最终 flush 与启动缓存/会话加载同步等待快速车道。进度、收藏或后台 upsert 完成后置 dirty，由 `playback_snapshot` 触发合并后的异步缓存刷新（History 页同会话也会更新）；UI pump 在 `is_playing() || is_scanning || is_refreshing` 时运行。封面按路径缓存（含无封面负缓存，应用会话内），scrub 不触发封面任务。
 
 质量检查（与 CI 一致；测试与 clippy 默认不链接 libmpv，另对 `mpv` feature 做一次不链接的 clippy check）：
 
@@ -164,7 +164,7 @@ pwsh -File .\scripts\clean.ps1
 - 视频嵌入尚未实现：当前为音频优先（`vo=null`），Player 页只有封面与占位信息，详见 [ADR-002](docs/decisions/ADR-002-VIDEO-RENDERING-STRATEGY.md)。
 - 媒体库扫描只覆盖 `lofty` 能探测的本地音频容器；FFmpeg 探测、视频帧封面尚未接入。
 - 仅改标签且 size/mtime 不变时，增量扫描不会重新探测元数据；文件夹 walk 不完整时跳过 prune（避免误删）。
-- 库列表、点播、历史行、收藏切换优先命中内存缓存；快速车道的同步边界（启动缓存加载、切歌续播查询、暂停/停止/切歌/`Drop` 的落库）仍在 UI 线程等待短 RPC，但不会等待 probe/upsert；`MpvEngine::load` 的阻塞见下条。
+- 库列表、点播、历史行、收藏切换、续播位置都命中内存缓存；快速车道的同步边界只剩启动时的缓存/会话加载与 `Drop` 的最终 flush（仍在 UI 线程等待短 RPC，但不会等待 probe/upsert，且等待有 10 秒超时与日志告警）；`MpvEngine::load` 的阻塞见下条。
 - `MpvEngine::load`（含 Open URL）仍在 UI 线程等待 `FileLoaded`；URL 仅有轻量 Stream 标识，无专用 HLS 控制台。
 - 加载超时 15 秒后不会主动取消 mpv 中仍在进行的加载；字母快捷键暂无文本输入上下文隔离；按钮 Tooltip 与完整 Active/Focus 状态尚未补齐。
 

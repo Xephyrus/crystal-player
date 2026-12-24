@@ -318,6 +318,29 @@ impl MediaLibrary for SqliteMediaLibrary {
         Ok(ms_to_duration(position_ms))
     }
 
+    fn list_resume_positions(&self) -> Result<Vec<(PathBuf, Duration)>, LibraryError> {
+        let connection = self.lock()?;
+        let mut statement = connection
+            .prepare("SELECT source_path, position_ms FROM playback_history_entries")
+            .map_err(storage_error)?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((
+                    PathBuf::from(row.get::<_, String>(0)?),
+                    row.get::<_, i64>(1)?,
+                ))
+            })
+            .map_err(storage_error)?;
+        let mut positions = Vec::new();
+        for row in rows {
+            let (source_path, position_ms) = row.map_err(storage_error)?;
+            if let Some(position) = ms_to_duration(Some(position_ms)) {
+                positions.push((source_path, position));
+            }
+        }
+        Ok(positions)
+    }
+
     fn save_session_queue(&self, queue: &SessionQueue) -> Result<(), LibraryError> {
         let mut connection = self.lock()?;
         let transaction = connection.transaction().map_err(storage_error)?;
@@ -564,6 +587,13 @@ mod tests {
         assert_eq!(
             library.resume_position(path).expect("resume after update"),
             Some(Duration::from_millis(45_000))
+        );
+        assert_eq!(
+            library.list_resume_positions().expect("resume positions"),
+            vec![(
+                PathBuf::from(path_to_db_string(path)),
+                Duration::from_millis(45_000)
+            )]
         );
 
         let entry = library

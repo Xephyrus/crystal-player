@@ -1,18 +1,22 @@
-//! Serial library IO queue so async writes cannot race past sync flushes,
-//! and cache reads stay off the UI thread.
+//! Two-lane library IO: a fast serial cache/progress/session lane plus a slow
+//! probe/cover/upsert lane so UI-visible flushes never wait for file probing.
 
 use crystal_player_domain::{
     LibraryError, LibraryMedia, MediaLibrary, PlaybackHistoryEntry, PlaybackProgress, ScannedMedia,
     SessionQueue,
 };
 use crystal_player_infrastructure::probe_local_audio;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::time::Duration;
-use tracing::warn;
+use tracing::{error, warn};
+
+/// Upper bound for UI-thread waits on the fast lane (startup reads, barriers,
+/// and the final Drop flush). A wedged worker must not freeze the app forever.
+const IO_WAIT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Snapshot of library/history/favorites lists loaded on the IO worker.
 #[derive(Debug, Default, Clone)]
@@ -20,6 +24,8 @@ pub(crate) struct LibraryCacheSnapshot {
     pub library: Vec<LibraryMedia>,
     pub history: Vec<PlaybackHistoryEntry>,
     pub favorite_ids: HashSet<i64>,
+    /// Saved resume positions keyed by normalized source path / raw URL key.
+    pub resume_positions: HashMap<PathBuf, Duration>,
     pub message: Option<String>,
 }
 
@@ -33,21 +39,16 @@ enum LibraryIoJob {
     },
     /// Load library / history / favorites lists for UI caches.
     LoadCaches(Sender<LibraryCacheSnapshot>),
-    /// Read a resume position for one source key.
-    ResumePosition {
-        source_path: PathBuf,
-        reply: Sender<Result<Option<Duration>, LibraryError>>,
-    },
     /// Load the persisted session queue.
     LoadSession(Sender<Result<SessionQueue, LibraryError>>),
     /// Blocks the caller until previously queued jobs have finished.
     Barrier(Sender<()>),
 }
 
-/// Single-threaded worker for progress, session, upserts, and cache reads.
+/// Fast-lane worker for progress, session, favorites and cache reads.
 ///
-/// All jobs run in order on one worker. Sync paths enqueue then wait on a
-/// barrier so in-flight older snapshots cannot overwrite a newer flush.
+/// Sync paths enqueue then wait on a barrier only for this fast lane; the slow
+/// probe/upsert lane has its own thread and dirty/pending signals.
 #[derive(Debug)]
 pub(crate) struct LibraryIoQueue {
     tx: Sender<LibraryIoJob>,
@@ -64,7 +65,7 @@ impl LibraryIoQueue {
         let library_dirty = Arc::new(AtomicBool::new(false));
         let dirty = Arc::clone(&library_dirty);
         let upsert_library = Arc::clone(&library);
-        let _ = std::thread::Builder::new()
+        if let Err(error) = std::thread::Builder::new()
             .name("crystal-library-io".into())
             .spawn(move || {
                 while let Ok(job) = rx.recv() {
@@ -93,9 +94,6 @@ impl LibraryIoQueue {
                         LibraryIoJob::LoadCaches(reply) => {
                             let _ = reply.send(load_cache_snapshot(library.as_ref()));
                         }
-                        LibraryIoJob::ResumePosition { source_path, reply } => {
-                            let _ = reply.send(library.resume_position(&source_path));
-                        }
                         LibraryIoJob::LoadSession(reply) => {
                             let _ = reply.send(library.load_session_queue());
                         }
@@ -104,7 +102,10 @@ impl LibraryIoQueue {
                         }
                     }
                 }
-            });
+            })
+        {
+            error!(%error, "failed to start crystal-library-io worker");
+        }
 
         // Slow lane: lofty probe + cover extraction + SQLite upsert. Keeping
         // this off the fast lane is what stops a pause/stop/next action from
@@ -113,7 +114,7 @@ impl LibraryIoQueue {
         let upsert_dirty = Arc::clone(&library_dirty);
         let pending_upserts = Arc::new(AtomicUsize::new(0));
         let upsert_pending = Arc::clone(&pending_upserts);
-        let _ = std::thread::Builder::new()
+        if let Err(error) = std::thread::Builder::new()
             .name("crystal-library-upsert".into())
             .spawn(move || {
                 while let Ok(paths) = upsert_rx.recv() {
@@ -131,7 +132,10 @@ impl LibraryIoQueue {
                     }
                     upsert_pending.fetch_sub(1, Ordering::AcqRel);
                 }
-            });
+            })
+        {
+            error!(%error, "failed to start crystal-library-upsert worker");
+        }
 
         Self {
             tx,
@@ -198,31 +202,17 @@ impl LibraryIoQueue {
     pub(crate) fn load_caches_and_wait(&self) -> LibraryCacheSnapshot {
         let (tx, rx) = mpsc::channel();
         self.enqueue_load_caches(tx);
-        rx.recv().unwrap_or_default()
-    }
-
-    pub(crate) fn resume_position_and_wait(
-        &self,
-        source_path: PathBuf,
-    ) -> Result<Option<Duration>, LibraryError> {
-        let (tx, rx) = mpsc::channel();
-        if self
-            .tx
-            .send(LibraryIoJob::ResumePosition {
-                source_path,
-                reply: tx,
-            })
-            .is_err()
-        {
-            return Err(LibraryError::Unavailable(
-                "library IO worker is not accepting resume reads".into(),
-            ));
+        match rx.recv_timeout(IO_WAIT_TIMEOUT) {
+            Ok(snapshot) => snapshot,
+            Err(RecvTimeoutError::Timeout) => {
+                warn!("timed out waiting for library cache read");
+                LibraryCacheSnapshot::default()
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                warn!("library IO worker closed before cache reply");
+                LibraryCacheSnapshot::default()
+            }
         }
-        rx.recv().unwrap_or_else(|_| {
-            Err(LibraryError::Unavailable(
-                "library IO worker closed before resume reply".into(),
-            ))
-        })
     }
 
     pub(crate) fn load_session_and_wait(&self) -> Result<SessionQueue, LibraryError> {
@@ -232,11 +222,15 @@ impl LibraryIoQueue {
                 "library IO worker is not accepting session reads".into(),
             ));
         }
-        rx.recv().unwrap_or_else(|_| {
-            Err(LibraryError::Unavailable(
+        match rx.recv_timeout(IO_WAIT_TIMEOUT) {
+            Ok(session) => session,
+            Err(RecvTimeoutError::Timeout) => Err(LibraryError::Unavailable(
+                "timed out waiting for session queue read".into(),
+            )),
+            Err(RecvTimeoutError::Disconnected) => Err(LibraryError::Unavailable(
                 "library IO worker closed before session reply".into(),
-            ))
-        })
+            )),
+        }
     }
 
     /// Returns true once when library/history/favorite caches need a refresh.
@@ -267,7 +261,17 @@ impl LibraryIoQueue {
             warn!("library IO worker is not accepting barriers");
             return;
         }
-        let _ = done_rx.recv();
+        match done_rx.recv_timeout(IO_WAIT_TIMEOUT) {
+            Ok(()) => {}
+            Err(RecvTimeoutError::Timeout) => {
+                warn!(
+                    "timed out waiting for library IO barrier; continuing without flush confirmation"
+                );
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                warn!("library IO worker closed before barrier reply");
+            }
+        }
     }
 }
 
@@ -301,10 +305,21 @@ fn load_cache_snapshot(library: &dyn MediaLibrary) -> LibraryCacheSnapshot {
             HashSet::new()
         }
     };
+    let resume_positions = match library.list_resume_positions() {
+        Ok(positions) => positions.into_iter().collect(),
+        Err(error) => {
+            warn!(%error, "failed to load resume positions");
+            if message.is_none() {
+                message = Some(format!("Resume positions read failed: {error}"));
+            }
+            HashMap::new()
+        }
+    };
     LibraryCacheSnapshot {
         library: library_rows,
         history,
         favorite_ids,
+        resume_positions,
         message,
     }
 }
