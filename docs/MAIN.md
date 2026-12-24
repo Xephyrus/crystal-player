@@ -194,13 +194,42 @@ crystal-player-app
 - 复检修复：mpv 初始化 `audio-display=no` / `cover-art-auto=no` 并排除 albumart 视频轨（sidecar/嵌入封面不再触发 HWND）；attach 失败隐藏/销毁 host 并回退 GPUI 封面；detach 任一步失败返回 Err 并保留 host；`VideoTarget` 收敛为仅含 `window_handle`；真实 mpv smoke 覆盖侧载封面排除、真实视频轨检测与 `LoadDemo` 去重
 - 异步化视频目标：`MediaEngine::begin_set_video_target` / `poll_video_target`，`AppState` 记录 pending/result；`AppShell` 不再在 render 中同步等待 `SetVideoTarget`，pending 经 `is_refreshing` 驱动 UI pump 轮询，result 更新 host/fallback 状态
 - 二轮收口：离开 Player 仅隐藏并复用已绑定的 host（不再 detach/重建）；`VideoHost::set_bounds` 返回 `Result`，Win32 失败会记录日志而非静默忽略；Open Files 改为只跳过明显非媒体扩展名，其他容器扩展名交给引擎校验
-- 测试环节：`scripts/check.ps1 -MpvSmoke` 在默认质量门后运行真实 libmpv 音频冒烟（侧载封面排除、真实视频轨检测）与 UI `video_runtime_smoke`（`VideoHost` 子 HWND + 异步 attach/poll + 视频尺寸 + detach）；默认无 libmpv 环境仍自动跳过
+- 测试环节：`scripts/check.ps1 -MpvSmoke` 在默认质量门后运行真实 libmpv 无头应用冒烟（侧载封面排除、真实视频轨检测）；UI `video_runtime_smoke`（`VideoHost` 子 HWND + 异步 attach/poll + 视频尺寸 + detach）随后改为手动 `-UiSmoke`；默认无 libmpv 环境仍自动跳过
 - 异步媒体加载：`MediaEngine::begin_load` / `poll_load` / `has_pending_load` / `cancel_load`；`AppState` 用 `pending_load` 保存后续动作（LoadDemo、队列切换、上一/下一曲、库/历史/URL、OpenPaths 逐个重试、自动下一曲），加载完成后在 `poll_engine` 中入队/播放/续播；加载期间拒绝引擎命令，`Drop` 时取消并在超时/取消时 `stop` in-flight 加载
-- 取消加载：`PlaybackCommand::CancelLoad`；`PlaybackSnapshot::is_load_pending` 驱动控制栏 `Loading…` 与 `Cancel Load` 按钮；取消标记 pending 为 canceled、调用引擎 `cancel_load`，worker 中止等待后丢弃该次加载 action（OpenPaths 不再重试），显示 `Load canceled.` 并恢复先前状态
+- 取消加载：`PlaybackCommand::CancelLoad`；`PlaybackSnapshot::is_load_pending` 驱动控制栏「加载中…」与取消按钮；取消标记 pending 为 canceled、调用引擎 `cancel_load`，worker 中止等待后丢弃该次加载 action（OpenPaths 不再重试），按当前语言显示「已取消加载。」/ `Load canceled.` 并恢复先前状态
 - 维护性整理：媒体加载状态机（PendingLoad / 续作 action / 完成与失败处理）抽入 `state/app_state/loading.rs`；异步加载测试迁移为 `crates/crystal-player-application/tests/async_load_state_machine.rs`；MpvEngine 的异步 reply 轮询统一到 `poll_reply` helper；移除生产代码中的 pending-load `expect`
 - 结构与测试整理：`PlaybackCommand` 分发抽入 `state/app_state/commands.rs`（`app_state.rs` 约 490 行）；`infrastructure::repositories` / `scanner` 的单元测试拆到各自 `tests.rs`；模块职责与测试分层同步到 ARCHITECTURE / README
 - 继续整理：`AppShell` 视频编排抽入 `shell/app_shell/video.rs`；`AppState` 单元测试按 playback / open_paths / session 拆分，`library_io` 测试独立为 `library_io/tests.rs`
 - 继续整理：mpv worker 的 `EngineCommand` 处理抽入 `mpv/worker/commands.rs`（`worker.rs` 约 536 行）；`AppState` 测试与 `AppShell` 视频逻辑职责进一步分层
+
+### UI / UX 体验整理（已完成，Windows 本地验证）
+
+- 中 / 英双语 UI：新增 `crystal-player-ui::i18n`（导航、Tooltip、Badge、设置、空状态与状态文案）及 `crystal-player-application::status_messages`（扫描摘要、收藏 / 历史、流媒体、取消加载、嵌入失败）；`SetLocale` 持久化设置并清除旧语言临时消息；英文扫描详情使用英文逗号/空格分隔
+- 设置：`AppSettings`（语言 / 外观 / 自动·手动·随机连播）持久化到配置目录；渲染前安装 locale 与 theme；随机连播改用真实时间熵（修复 `Instant::now().elapsed()` 近似 0）
+- 图标与标题栏：内嵌 Lucide SVG；自绘透明标题栏，字幕字形盒从 10px 调整为 16px（约 9.5px 有效字形），关闭键红底白图标；标题栏图标按钮命中区 46px
+- 列表类型 / 缩略图：库行、历史、首页、队列均使用本地化音频 / 视频 / 流媒体 Badge（`QueueEntryView.is_stream` 新增）；队列行从库缓存补齐缩略图；`media_thumb` 改为 `ThumbSpec` 参数对象
+- 视频缩略图：sidecar → lofty 嵌入图 → ffmpeg → Windows Shell (`IShellItemImageFactory`) 回退；Shell 结果写 24-bit BMP 缓存。启动时 slow lane 只为缺失缩略图的视频行调用 `update_thumbnail_path`，保留 title / duration；仓库测试验证只更新缩略图列
+- 加载动画：`LoaderCircle` 通过 GPUI retained-scene `TimedTransformation::rotation` 旋转；真实 mpv 下用不可达 URL 验证过 spinner 持续旋转、居中及中文文案；视频 stage 加载期间隐藏 HWND，GPUI overlay 可见
+- 验证安全性：`video_runtime_smoke` 不再把 `VideoHost` 挂到 `GetDesktopWindow()`，改用测试进程私有的隐藏离屏 popup 作为父窗口（Drop 时 `DestroyWindow`）；`check.ps1` 对真实冒烟进程增加进程树超时；UI smoke 改为手动 `-UiSmoke`，不随常规 `-MpvSmoke` 运行。经验教训见下
+
+### 经验教训：Windows 真实 GPU 视频冒烟与 DWM 任务栏合成（2026-12-25）
+
+- **现象**：任务栏窗口自身的 `PrintWindow` 能正常画出图标 / 搜索框，但屏幕没有合成它（任务栏不可见）；悬停任务栏出现黑块、反复刷新、`预览无法开始 / 重试`。重启 Explorer 无效；`Win+Ctrl+Shift+B` 重置显卡驱动可恢复。
+- **排查**：事件日志记录 `video_runtime_smoke` 发生 Application Hang（Cross-process）；该测试原先将 `VideoHost` 挂到 `GetDesktopWindow()`，并使用 libmpv 的真实 `vo=gpu` 视频面。隐藏父窗口 + 进程树超时后，仍确认真实 GPU 视频面是本机 DWM 合成异常的触发源，不能仅归因于残留窗口。
+- **规则**：`scripts/check.ps1 -MpvSmoke` 只跑无头 `vo=null` 的应用冒烟；真实 GPU 视频面 UI 冒烟必须显式手动 `pwsh -File .\scripts\check.ps1 -UiSmoke`，先保存工作，脚本给出黄色警告，保留隐藏离屏父窗口和进程树超时。默认质量门与 CI 不运行它。
+- **恢复**：先保存工作，按 `Win+Ctrl+Shift+B` 重置显卡驱动；若任务栏恢复但仍有窗口抽影或其他 DWM 合成异常，按 `Win+L` 锁定后立即解锁（不关闭程序，安全桌面切换会重建 DWM 合成）；仍无效则注销 / 重启。实测单独重置显卡驱动后 DWM 仍有残留，锁定再解锁清掉了任务栏和 DWM 抽影；不要只重启 Explorer 就判断恢复。
+- **单独现象**：DWM 恢复后，单独最小化 DeepSeek Harness 仍会在左下角出现一个小黑块，但不影响任务栏、其他窗口或正常使用。经进一步确认这是 DeepSeek Harness / Chromium 窗口最小化渲染的独立现象（或与显卡驱动的局部兼容问题），不是本项目的 GPU 冒烟残留；排查本项目的 DWM 故障时不要把它当作未恢复的证据。
+- **背景记录**：对应强制规范见 [AGENTS.md](../AGENTS.md) §12.1；风险说明同步在 [README](../README.md)、[ARCHITECTURE](ARCHITECTURE.md)、[MEDIA_ENGINE](MEDIA_ENGINE.md)。
+
+### 可靠性与维护性再整理（2026-12-25）
+
+- 双 lane 会话：`session_queue_snapshot` 同时保存活跃与非活跃队列（活跃在前），恢复时按来源分类拆回并重新选中当前项，避免切换音频 / 视频后重启丢失另一队列；新增双 lane 往返测试。
+- `LoadDemo` 不再在加载前交换队列 lane：先在目标 lane 查找已有行，加载成功才切 lane；失败 / 取消不改变当前 lane 与选择，新增失败回滚与跨 lane 复用测试。
+- `AppState` 新增 `queue.rs`（lane / queue views / 连播 / 重名标题）与 `session.rs`（队列持久化与恢复），`app_state.rs` 保持核心协调；`AppShell` 新增 `chrome.rs` 承载标题栏 / 外观解析，`render.rs` 只保留渲染主体。
+- 本地化收敛：视频嵌入 / 宿主错误改由 `status_messages` 统一输出并用于 `poll_engine`，移除 UI 与 application 的重复实现；新增 `AppSettings` TOML 往返与旧配置缺省 `advance_mode` 测试。
+- 体验优化：Library / History / Favorites / 首页最近播放 / Player·Playlist 队列 / Settings 增加纵向滚动与有界 `min_h(0)` flex 容器，长列表和窗口缩小时不再被裁切；Home / Settings / Playlist / Player / Library 主要文本按钮补 Active 按压反馈。
+- 键盘导航：新增 `Alt+1`…`Alt+7` 页面跳转（首页 / 播放器 / 媒体库 / 播放列表 / 历史 / 收藏 / 设置）；从沉浸式全屏跳转到非 Player 页面时自动退出全屏。
+- 双队列页签：Playlist 标题旁显示「音频队列 (n) / 视频队列 (n)」页签，`PlaybackCommand::SelectQueueLane` 只切换活动队列视图并持久化活动 lane；不加载媒体、不丢失另一队列。Next / Previous / Clear 跟随活动页签；当活动页签与正在播放媒体 lane 不同，EOF 自动连播暂不触发，避免在浏览另一队列时自动启动无关条目。
 
 ### Phase 5 — 高级功能（规划）
 

@@ -1,10 +1,10 @@
 use super::*;
 use std::time::Duration;
 
-/// Reads the bundled demo through the project's normal path resolver instead
-/// of embedding the repository layout into a compile-time relative path.
+/// Reads the committed WAV fixture (not the preferred off-repo MP3 demo).
 fn sample_wav() -> Vec<u8> {
-    let path = crystal_player_common::resolve_demo_media_path()
+    let path = crystal_player_common::resolve_demo_media_fallback_path()
+        .or_else(crystal_player_common::resolve_demo_media_path)
         .expect("demo WAV should resolve from the workspace");
     fs::read(path).expect("read demo WAV fixture")
 }
@@ -21,7 +21,14 @@ fn temp_dir(label: &str) -> PathBuf {
 #[test]
 fn should_recognize_openable_audio_and_video_extensions() {
     assert!(has_audio_extension(Path::new("a.wav")));
+    assert!(has_audio_extension(Path::new("track.m4a")));
     assert!(has_video_extension(Path::new("clip.MKV")));
+    // Video containers must not also count as audio — otherwise probe_local_media
+    // would take the lofty lane and skip ffmpeg frame covers / video kind badges.
+    assert!(!has_audio_extension(Path::new("movie.mp4")));
+    assert!(has_video_extension(Path::new("movie.mp4")));
+    assert!(!has_audio_extension(Path::new("clip.webm")));
+    assert!(has_video_extension(Path::new("clip.webm")));
     assert!(has_openable_media_extension(Path::new("movie.mp4")));
     assert!(has_openable_media_extension(Path::new("song.flac")));
     assert!(!has_openable_media_extension(Path::new("notes.txt")));

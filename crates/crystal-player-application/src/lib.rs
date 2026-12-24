@@ -1,12 +1,16 @@
 //! Application services, commands, and coordinated state.
 
 pub mod commands;
+pub mod settings;
 pub mod state;
+pub mod status_messages;
 
 pub use commands::{LibraryScanScope, PlaybackCommand, PlaybackCommandError};
+pub use crystal_player_domain::PlaybackState;
 pub use crystal_player_engine::VideoTarget;
-pub use crystal_player_infrastructure::resolve_cover_path;
+pub use crystal_player_infrastructure::{has_video_extension, resolve_cover_path};
+pub use settings::{AppSettings, PlaybackAdvanceMode, UiAppearance, UiLocale};
 pub use state::{
     AppState, HistoryEntryView, LibraryEntryView, NavigationSection, NavigationState,
-    PlaybackSnapshot, QueueEntryView, format_clock,
+    PlaybackSnapshot, QueueEntryView, QueueLane, format_clock,
 };

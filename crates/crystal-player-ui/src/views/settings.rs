@@ -1,11 +1,248 @@
-//! Settings page placeholder.
+//! Settings page: language, appearance icons, and unified playback advance mode.
 
-use crate::components::common::empty_state;
-use gpui::IntoElement;
+use super::SettingsCommandHandler;
+use crate::components::common::TextTooltip;
+use crate::components::icons::{ICON_SIZE, IconName, icon};
+use crate::i18n;
+use crate::theme::{
+    FONT_BODY, FONT_BRAND, FONT_CAPTION, RADIUS_MD, SPACE_2, SPACE_3, SPACE_4, SPACE_6, Theme,
+    font_size, radius, size_px, space,
+};
+use crystal_player_application::{
+    AppSettings, PlaybackAdvanceMode, PlaybackCommand, UiAppearance, UiLocale,
+};
+use gpui::{IntoElement, SharedString, div, prelude::*};
 
-pub fn settings_view() -> impl IntoElement {
-    empty_state(
-        "Settings",
-        "Playback and interface preferences will be configured here.",
-    )
+/// Settings actions dispatched by the shell.
+pub struct SettingsHandlers {
+    pub on_command: SettingsCommandHandler,
+}
+
+/// Renders the Settings section for the current preferences.
+pub fn settings_view(settings: &AppSettings, handlers: SettingsHandlers) -> impl IntoElement {
+    let theme = Theme::current();
+    let on_command = handlers.on_command;
+
+    div()
+        .id("settings-scroll")
+        .flex()
+        .flex_col()
+        .size_full()
+        .overflow_y_scroll()
+        .p(space(SPACE_6))
+        .gap(space(SPACE_6))
+        .child(
+            div()
+                .text_size(font_size(FONT_BRAND))
+                .text_color(theme.text_primary())
+                .child(i18n::PAGE_SETTINGS()),
+        )
+        .child(settings_card(
+            i18n::SETTINGS_LANGUAGE(),
+            None,
+            theme,
+            vec![
+                text_choice(
+                    i18n::SETTINGS_LOCALE_ZH(),
+                    matches!(settings.locale, UiLocale::Zh),
+                    PlaybackCommand::SetLocale(UiLocale::Zh),
+                    on_command.clone(),
+                    theme,
+                ),
+                text_choice(
+                    i18n::SETTINGS_LOCALE_EN(),
+                    matches!(settings.locale, UiLocale::En),
+                    PlaybackCommand::SetLocale(UiLocale::En),
+                    on_command.clone(),
+                    theme,
+                ),
+            ],
+        ))
+        .child(settings_card(
+            i18n::SETTINGS_APPEARANCE(),
+            Some(i18n::SETTINGS_APPEARANCE_HINT()),
+            theme,
+            vec![
+                appearance_icon(
+                    "settings-appearance-light",
+                    IconName::Sun,
+                    i18n::TIP_APPEARANCE_LIGHT(),
+                    matches!(settings.appearance, UiAppearance::Light),
+                    PlaybackCommand::SetAppearance(UiAppearance::Light),
+                    on_command.clone(),
+                    theme,
+                ),
+                appearance_icon(
+                    "settings-appearance-dark",
+                    IconName::Moon,
+                    i18n::TIP_APPEARANCE_DARK(),
+                    matches!(settings.appearance, UiAppearance::Dark),
+                    PlaybackCommand::SetAppearance(UiAppearance::Dark),
+                    on_command.clone(),
+                    theme,
+                ),
+                appearance_icon(
+                    "settings-appearance-system",
+                    IconName::Monitor,
+                    i18n::TIP_APPEARANCE_SYSTEM(),
+                    matches!(settings.appearance, UiAppearance::System),
+                    PlaybackCommand::SetAppearance(UiAppearance::System),
+                    on_command.clone(),
+                    theme,
+                ),
+                appearance_icon(
+                    "settings-appearance-default",
+                    IconName::Sparkles,
+                    i18n::TIP_APPEARANCE_DEFAULT(),
+                    matches!(settings.appearance, UiAppearance::Default),
+                    PlaybackCommand::SetAppearance(UiAppearance::Default),
+                    on_command.clone(),
+                    theme,
+                ),
+            ],
+        ))
+        .child(settings_card(
+            i18n::SETTINGS_PLAYBACK_MODE(),
+            Some(i18n::SETTINGS_PLAYBACK_MODE_HINT()),
+            theme,
+            mode_choices(settings.advance_mode, on_command, theme),
+        ))
+}
+
+fn mode_choices(
+    selected: PlaybackAdvanceMode,
+    on_command: SettingsCommandHandler,
+    theme: Theme,
+) -> Vec<gpui::AnyElement> {
+    let modes = [
+        (PlaybackAdvanceMode::Auto, i18n::SETTINGS_MODE_AUTO()),
+        (PlaybackAdvanceMode::Manual, i18n::SETTINGS_MODE_MANUAL()),
+        (PlaybackAdvanceMode::Shuffle, i18n::SETTINGS_MODE_SHUFFLE()),
+    ];
+    modes
+        .into_iter()
+        .map(|(mode, label)| {
+            text_choice(
+                label,
+                selected == mode,
+                PlaybackCommand::SetAdvanceMode(mode),
+                on_command.clone(),
+                theme,
+            )
+        })
+        .collect()
+}
+
+fn settings_card(
+    title: impl Into<SharedString>,
+    hint: Option<&'static str>,
+    theme: Theme,
+    choices: Vec<gpui::AnyElement>,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap(space(SPACE_3))
+        .px(space(SPACE_4))
+        .py(space(SPACE_4))
+        .rounded(radius(RADIUS_MD))
+        .bg(theme.bg_card())
+        .border_1()
+        .border_color(theme.border())
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(space(SPACE_2))
+                .child(
+                    div()
+                        .text_size(font_size(FONT_BODY))
+                        .text_color(theme.text_primary())
+                        .child(title.into()),
+                )
+                .when_some(hint, |this, hint| {
+                    this.child(
+                        div()
+                            .text_size(font_size(FONT_CAPTION))
+                            .text_color(theme.text_muted())
+                            .child(hint),
+                    )
+                }),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(space(SPACE_2))
+                .children(choices),
+        )
+}
+
+fn text_choice(
+    label: impl Into<SharedString>,
+    selected: bool,
+    command: PlaybackCommand,
+    on_command: SettingsCommandHandler,
+    theme: Theme,
+) -> gpui::AnyElement {
+    let label = label.into();
+    let background = if selected {
+        theme.accent()
+    } else {
+        theme.bg_tertiary()
+    };
+    div()
+        .id(SharedString::from(format!("settings-choice-{label}")))
+        .flex()
+        .items_center()
+        .justify_center()
+        .px(space(SPACE_4))
+        .py(space(SPACE_2))
+        .rounded(radius(RADIUS_MD))
+        .bg(background)
+        .text_size(font_size(FONT_CAPTION))
+        .text_color(theme.text_primary())
+        .min_w(size_px(120.0))
+        .text_center()
+        .cursor_pointer()
+        .hover(|style| style.opacity(0.9))
+        .active(|style| style.opacity(0.75))
+        .on_click(move |event, window, app| on_command(command.clone(), event, window, app))
+        .child(label)
+        .into_any_element()
+}
+
+fn appearance_icon(
+    id: &'static str,
+    name: IconName,
+    tooltip: impl Into<SharedString>,
+    selected: bool,
+    command: PlaybackCommand,
+    on_command: SettingsCommandHandler,
+    theme: Theme,
+) -> gpui::AnyElement {
+    let tooltip = tooltip.into();
+    let background = if selected {
+        theme.accent()
+    } else {
+        theme.bg_tertiary()
+    };
+    let icon_color = theme.text_primary();
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(size_px(44.0))
+        .h(size_px(44.0))
+        .rounded(radius(RADIUS_MD))
+        .bg(background)
+        .tooltip(move |_, cx| TextTooltip::view(tooltip.clone(), cx))
+        .cursor_pointer()
+        .hover(|style| style.opacity(0.9))
+        .active(|style| style.opacity(0.75))
+        .on_click(move |event, window, app| on_command(command.clone(), event, window, app))
+        .child(icon(name, icon_color, ICON_SIZE))
+        .into_any_element()
 }

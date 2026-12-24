@@ -31,7 +31,11 @@ impl AppState {
         if self.pending_load.is_some()
             && !matches!(
                 command,
-                PlaybackCommand::CancelLoad | PlaybackCommand::SetVideoTarget(_)
+                PlaybackCommand::CancelLoad
+                    | PlaybackCommand::SetVideoTarget(_)
+                    | PlaybackCommand::SetLocale(_)
+                    | PlaybackCommand::SetAppearance(_)
+                    | PlaybackCommand::SetAdvanceMode(_)
             )
         {
             return Err(
@@ -99,41 +103,40 @@ impl AppState {
                 self.engine.set_speed(next)?;
             }
             PlaybackCommand::LoadDemo => {
-                let path = absolute_library_path(&resolve_demo_media_path().ok_or_else(|| {
+                let demo = resolve_demo_media_path().ok_or_else(|| {
                     EngineError::LoadFailed(
-                        "demo media not found (expected resources/demo/sample.wav under the workspace)"
+                        "demo media not found (expected resources/audio/Sia-Unstoppable.mp3 or resources/demo/sample.wav)"
                             .into(),
                     )
-                })?);
-                // Cover art is resolved off the UI thread by the shell after load.
-                let item = MediaItem::from_file_path(path.clone());
-                // Prefer an existing queue row for the same demo path so repeated
-                // Load Demo clicks do not flood the session queue.
-                if let Some(index) = self.queue.items().iter().position(|queued| {
-                    matches!(
-                        &queued.source,
-                        MediaSource::File(existing)
-                            if absolute_library_path(existing) == path
+                })?;
+                let path = absolute_library_path(&demo);
+                // Prefer the branded audio cover over any demo-folder sidecar.
+                let mut item = MediaItem::from_file_path(path.clone());
+                item.thumbnail = resolve_demo_cover_path();
+                // Demo audio lives on the audio playlist. Look up its existing
+                // row on that lane without switching until the load succeeds, so
+                // a failed/canceled load leaves the current lane and selection
+                // untouched.
+                let lane = Self::lane_for_source(&item.source);
+                let (existing_index, previous_index) = if self.active_lane == lane {
+                    (
+                        self.queue.index_of_source(&item.source),
+                        self.queue.current_index(),
                     )
-                }) {
-                    let previous_index = self.queue.current_index();
-                    self.auto_advanced_from = None;
-                    self.begin_media_load(
-                        item,
-                        PendingLoadAction::LoadDemo {
-                            existing_index: Some(index),
-                            previous_index,
-                        },
-                    )?;
                 } else {
-                    self.begin_media_load(
-                        item,
-                        PendingLoadAction::LoadDemo {
-                            existing_index: None,
-                            previous_index: None,
-                        },
-                    )?;
-                }
+                    (
+                        self.stashed_queue.index_of_source(&item.source),
+                        self.stashed_queue.current_index(),
+                    )
+                };
+                self.auto_advanced_from = None;
+                self.begin_media_load(
+                    item,
+                    PendingLoadAction::LoadDemo {
+                        existing_index,
+                        previous_index,
+                    },
+                )?;
             }
             PlaybackCommand::PlayNext => {
                 self.play_adjacent(true)?;
@@ -181,11 +184,39 @@ impl AppState {
             PlaybackCommand::PlayHistoryItem(id) => {
                 self.play_history_item(id)?;
             }
+            PlaybackCommand::DeleteHistoryItem(id) => {
+                self.delete_history_item(id)?;
+            }
+            PlaybackCommand::ClearHistory => {
+                self.clear_history()?;
+            }
             PlaybackCommand::ToggleFavorite(id) => {
                 self.toggle_favorite(id)?;
             }
             PlaybackCommand::SetVideoTarget(target) => {
                 self.engine.set_video_target(target)?;
+            }
+            PlaybackCommand::SelectQueueLane(lane) => {
+                self.activate_lane(lane);
+                self.persist_session_queue_async();
+            }
+            PlaybackCommand::SetLocale(locale) => {
+                let changed = self.settings.locale != locale;
+                self.settings.locale = locale;
+                if changed {
+                    // Transient status copy is stored as a formatted string in the
+                    // language that produced it; drop it instead of mixing locales.
+                    self.library_message = None;
+                }
+                self.persist_settings();
+            }
+            PlaybackCommand::SetAppearance(appearance) => {
+                self.settings.appearance = appearance;
+                self.persist_settings();
+            }
+            PlaybackCommand::SetAdvanceMode(mode) => {
+                self.settings.advance_mode = mode;
+                self.persist_settings();
             }
         }
 

@@ -45,6 +45,11 @@ pub(crate) fn create_mpv() -> Result<Mpv, EngineError> {
         // Embedded wid window should not steal focus or create a top-level chrome.
         init.set_option("force-window", "no")?;
         init.set_option("input-cursor", "no")?;
+        // HWND covers the full GPUI stage; mpv letterboxes/pillarboxes centered
+        // inside it so fullscreen / maximize do not morph from the top-left.
+        init.set_option("keepaspect", "yes")?;
+        init.set_option("video-align-x", 0.0)?;
+        init.set_option("video-align-y", 0.0)?;
         // The app renders its own cover art from lofty metadata. Never let mpv
         // select embedded/sidecar cover art as a "video track" (otherwise an
         // ordinary audio file with cover.png would enter the HWND video path).
@@ -76,6 +81,10 @@ pub(crate) fn attach_video_target(mpv: &Mpv, window_handle: u64) -> Result<(), E
         }
         return Err(map_mpv_error("set vo=gpu", error));
     }
+    // Re-assert centering after VO switch — some gpu paths reset align/aspect.
+    let _ = mpv.set_property("keepaspect", "yes");
+    let _ = mpv.set_property("video-align-x", 0.0);
+    let _ = mpv.set_property("video-align-y", 0.0);
     Ok(())
 }
 

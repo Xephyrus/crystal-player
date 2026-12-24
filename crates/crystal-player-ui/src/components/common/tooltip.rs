@@ -19,7 +19,7 @@ impl TextTooltip {
 
 impl Render for TextTooltip {
     fn render(&mut self, _window: &mut Window, _cx: &mut gpui::Context<Self>) -> impl IntoElement {
-        let theme = Theme;
+        let theme = Theme::current();
         div()
             .px(space(SPACE_3))
             .py(space(SPACE_2))

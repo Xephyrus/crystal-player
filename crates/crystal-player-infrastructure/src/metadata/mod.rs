@@ -1,17 +1,19 @@
-//! Media metadata helpers (cover art resolution for Phase 3.3).
+//! Media metadata helpers (cover art resolution).
 //!
-//! Sidecar images and embedded audio pictures are supported. Full FFmpeg
-//! probing / video-frame covers remain deferred to a later phase.
+//! Sidecar images, embedded audio pictures, and video-frame covers.
 
 use lofty::file::TaggedFileExt;
 use lofty::picture::{MimeType, PictureType};
 use lofty::probe::Probe;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 use std::time::SystemTime;
 use tracing::debug;
 
 use crate::platform::app_data_dir;
+use crate::scanner::has_video_extension;
 
 const SIDECAR_NAMES: &[&str] = &[
     "cover.jpg",
@@ -30,6 +32,8 @@ const STEM_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp"];
 /// Lookup order:
 /// 1. Sidecar files next to the media (`cover.*`, `folder.*`, or same stem).
 /// 2. Embedded pictures extracted via `lofty` into the app cover cache.
+/// 3. For video files: a still frame via `ffmpeg` when available on PATH.
+/// 4. Windows fallback: Explorer's Shell thumbnail provider (BMP cache).
 pub fn resolve_cover_path(media_path: &Path) -> Option<PathBuf> {
     if !media_path.is_file() {
         return None;
@@ -40,16 +44,24 @@ pub fn resolve_cover_path(media_path: &Path) -> Option<PathBuf> {
         return Some(sidecar);
     }
 
-    match extract_embedded_cover(media_path) {
-        Some(path) => {
-            debug!(path = %path.display(), "resolved embedded cover cache");
-            Some(path)
+    if let Some(path) = extract_embedded_cover(media_path) {
+        debug!(path = %path.display(), "resolved embedded cover cache");
+        return Some(path);
+    }
+
+    if has_video_extension(media_path) {
+        if let Some(path) = extract_video_frame_cover(media_path) {
+            debug!(path = %path.display(), "resolved video frame cover");
+            return Some(path);
         }
-        None => {
-            debug!(path = %media_path.display(), "no cover art found");
-            None
+        if let Some(path) = extract_shell_video_cover(media_path) {
+            debug!(path = %path.display(), "resolved Shell video thumbnail");
+            return Some(path);
         }
     }
+
+    debug!(path = %media_path.display(), "no cover art found");
+    None
 }
 
 fn find_sidecar_cover(media_path: &Path) -> Option<PathBuf> {
@@ -130,6 +142,104 @@ fn extract_embedded_cover(media_path: &Path) -> Option<PathBuf> {
 
     fs::write(&out_path, data).ok()?;
     Some(out_path)
+}
+
+/// Grabs one still (~1s) via ffmpeg for queue / library thumbnails.
+fn extract_video_frame_cover(media_path: &Path) -> Option<PathBuf> {
+    let ffmpeg = ffmpeg_binary()?;
+    let cache_dir = cover_cache_dir()?;
+    fs::create_dir_all(&cache_dir).ok()?;
+
+    let out_path = cache_dir.join(format!("{}.jpg", cover_cache_key(media_path)?));
+    if out_path.is_file() {
+        return Some(out_path);
+    }
+
+    // Write to a temp name then rename so a failed run never leaves a partial cache hit.
+    let tmp_path = cache_dir.join(format!("{}.part.jpg", cover_cache_key(media_path)?));
+    let _ = fs::remove_file(&tmp_path);
+
+    let status = Command::new(ffmpeg)
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-ss", "1", "-i"])
+        .arg(media_path)
+        .args(["-frames:v", "1", "-q:v", "4", "-vf", "scale=320:-1"])
+        .arg(&tmp_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .ok()?;
+
+    if !status.success() || !tmp_path.is_file() {
+        let _ = fs::remove_file(&tmp_path);
+        // Retry from the start for very short clips.
+        let status = Command::new(ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+            .arg(media_path)
+            .args(["-frames:v", "1", "-q:v", "4", "-vf", "scale=320:-1"])
+            .arg(&tmp_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .ok()?;
+        if !status.success() || !tmp_path.is_file() {
+            let _ = fs::remove_file(&tmp_path);
+            return None;
+        }
+    }
+
+    fs::rename(&tmp_path, &out_path).ok()?;
+    Some(out_path)
+}
+
+#[cfg(target_os = "windows")]
+fn extract_shell_video_cover(media_path: &Path) -> Option<PathBuf> {
+    let cache_dir = cover_cache_dir()?;
+    fs::create_dir_all(&cache_dir).ok()?;
+    let out_path = cache_dir.join(format!("{}.shell.bmp", cover_cache_key(media_path)?));
+    if out_path.is_file() {
+        return Some(out_path);
+    }
+    crate::platform::windows_thumbnail::save_thumbnail(media_path, &out_path).then_some(out_path)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn extract_shell_video_cover(_media_path: &Path) -> Option<PathBuf> {
+    None
+}
+
+fn ffmpeg_binary() -> Option<&'static Path> {
+    static FFMPEG: OnceLock<Option<PathBuf>> = OnceLock::new();
+    FFMPEG
+        .get_or_init(|| {
+            which_ffmpeg().inspect(|path| {
+                debug!(path = %path.display(), "located ffmpeg for video covers");
+            })
+        })
+        .as_deref()
+}
+
+fn which_ffmpeg() -> Option<PathBuf> {
+    if let Ok(path) = std::env::var("FFMPEG_PATH") {
+        let candidate = PathBuf::from(path);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    // Prefer PATH lookup via a dry `ffmpeg -version`.
+    let ok = Command::new("ffmpeg")
+        .arg("-version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .ok()
+        .is_some_and(|status| status.success());
+    if ok {
+        return Some(PathBuf::from("ffmpeg"));
+    }
+    None
 }
 
 fn cover_cache_dir() -> Option<PathBuf> {

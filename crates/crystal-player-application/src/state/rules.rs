@@ -92,9 +92,15 @@ pub(super) fn looks_like_url_key(path: &Path) -> bool {
 }
 
 /// Whether two media sources refer to the same location.
+///
+/// File paths use separator / case-insensitive keys so Open Files and SQLite
+/// history rows for the same clip still match on Windows.
 pub(super) fn sources_match(left: &MediaSource, right: &MediaSource) -> bool {
     match (left, right) {
-        (MediaSource::File(a), MediaSource::File(b)) => a == b,
+        (MediaSource::File(a), MediaSource::File(b)) => {
+            crystal_player_infrastructure::normalize_library_path(a)
+                == crystal_player_infrastructure::normalize_library_path(b)
+        }
         (MediaSource::Url(a), MediaSource::Url(b)) => a == b,
         _ => false,
     }

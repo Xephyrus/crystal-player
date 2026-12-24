@@ -2,8 +2,9 @@
 
 use super::IdClickHandler;
 use super::library::library_row;
+use crate::i18n;
 use crate::theme::{
-    FONT_BRAND, FONT_CAPTION, SPACE_1, SPACE_2, SPACE_4, SPACE_6, Theme, font_size, space,
+    FONT_BRAND, FONT_CAPTION, SPACE_1, SPACE_2, SPACE_4, SPACE_6, Theme, font_size, size_px, space,
 };
 use crystal_player_application::PlaybackSnapshot;
 use gpui::{IntoElement, SharedString, div, prelude::*};
@@ -14,14 +15,14 @@ pub fn favorites_view(
     on_play_library: IdClickHandler,
     on_toggle_favorite: IdClickHandler,
 ) -> impl IntoElement {
-    let theme = Theme;
+    let theme = Theme::current();
     let favorites: Vec<_> = snapshot
         .library
         .iter()
         .filter(|entry| entry.is_favorite)
         .collect();
     let count = favorites.len();
-    let heading: SharedString = format!("Favorites ({count})").into();
+    let heading: SharedString = format!("{} ({count})", i18n::PAGE_FAVORITES()).into();
 
     let body = if count == 0 {
         div()
@@ -35,13 +36,13 @@ pub fn favorites_view(
                 div()
                     .text_size(font_size(FONT_BRAND))
                     .text_color(theme.text_primary())
-                    .child("No favorites yet"),
+                    .child(i18n::FAVORITES_EMPTY_TITLE()),
             )
             .child(
                 div()
                     .text_size(font_size(FONT_CAPTION))
                     .text_color(theme.text_muted())
-                    .child("Use the ☆ button on a Library row to add an item here."),
+                    .child(i18n::FAVORITES_EMPTY_BODY()),
             )
             .into_any_element()
     } else {
@@ -50,9 +51,13 @@ pub fn favorites_view(
             .map(|entry| library_row(entry, on_play_library.clone(), on_toggle_favorite.clone()))
             .collect::<Vec<_>>();
         div()
+            .id("favorites-scroll")
             .flex()
             .flex_col()
+            .flex_1()
+            .min_h(size_px(0.0))
             .gap(space(SPACE_1))
+            .overflow_y_scroll()
             .children(rows)
             .into_any_element()
     };
@@ -73,7 +78,7 @@ pub fn favorites_view(
             div()
                 .text_size(font_size(FONT_CAPTION))
                 .text_color(theme.text_muted())
-                .child("Click a row to play it; the star removes it from favorites."),
+                .child(i18n::FAVORITES_HINT()),
         )
         .child(body)
 }

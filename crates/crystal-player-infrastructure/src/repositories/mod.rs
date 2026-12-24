@@ -241,6 +241,26 @@ impl MediaLibrary for SqliteMediaLibrary {
         Ok(fingerprints)
     }
 
+    fn update_thumbnail_path(
+        &self,
+        source_path: &Path,
+        thumbnail: Option<&Path>,
+    ) -> Result<(), LibraryError> {
+        let connection = self.lock()?;
+        connection
+            .execute(
+                "UPDATE media_items SET thumbnail_path = ?2, updated_at_ms = ?3 \
+                 WHERE source_path = ?1",
+                params![
+                    path_to_db_string(source_path),
+                    thumbnail.map(path_to_db_string),
+                    now_ms(),
+                ],
+            )
+            .map_err(storage_error)?;
+        Ok(())
+    }
+
     fn prune_missing_under(
         &self,
         root: &Path,
@@ -303,6 +323,25 @@ impl MediaLibrary for SqliteMediaLibrary {
             )
             .map_err(storage_error)?;
         Ok(())
+    }
+
+    fn delete_history_entry(&self, id: i64) -> Result<bool, LibraryError> {
+        let connection = self.lock()?;
+        let deleted = connection
+            .execute(
+                "DELETE FROM playback_history_entries WHERE id = ?1",
+                params![id],
+            )
+            .map_err(storage_error)?;
+        Ok(deleted > 0)
+    }
+
+    fn clear_history(&self) -> Result<usize, LibraryError> {
+        let connection = self.lock()?;
+        let deleted = connection
+            .execute("DELETE FROM playback_history_entries", [])
+            .map_err(storage_error)?;
+        Ok(deleted)
     }
 
     fn resume_position(&self, source_path: &Path) -> Result<Option<Duration>, LibraryError> {

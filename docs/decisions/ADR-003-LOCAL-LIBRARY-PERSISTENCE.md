@@ -95,7 +95,12 @@ must not touch SQLite directly and that scanning must not block the UI thread.
   roots are rejected; Choose Folder is blocked while a scan is already running.
 - Phase 5.1 adds `session_queue_entries` / `session_state` (migration 0003) so
   the in-memory queue restores across restarts without autoplay; progress and
-  session writes are asynchronous through `crystal-library-io`; http(s) URLs
+  session writes are asynchronous through `crystal-library-io`. Since the audio
+  and video queue lanes are separate, `session_queue_snapshot` flattens the
+  active lane first and the inactive lane second in the existing entry list;
+  restore re-splits entries by source classification and uses
+  `session_state.current_index` to re-select the saved active item (no schema
+  change needed). http(s) URLs
   share the history key space and surface light Stream chrome in Player /
   History (not a full streaming console). Schemes are normalized lowercase,
   hosts are required, control characters are rejected, unknown-duration

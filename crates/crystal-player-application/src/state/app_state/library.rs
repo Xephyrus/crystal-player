@@ -8,16 +8,20 @@ impl AppState {
         self.library_cache
             .iter()
             .map(|media| {
+                // Never hardcode chrome language here — empty subtitle lets the
+                // UI layer pick a localized audio/video kind label.
                 let subtitle = match (&media.artist, &media.album) {
                     (Some(artist), Some(album)) => format!("{artist} · {album}"),
                     (Some(artist), None) => artist.clone(),
                     (None, Some(album)) => album.clone(),
-                    (None, None) => "Local audio".to_owned(),
+                    (None, None) => String::new(),
                 };
                 LibraryEntryView {
                     id: media.id,
                     title: media.title.clone(),
                     subtitle,
+                    is_video: has_video_extension(&media.source_path),
+                    thumbnail: media.thumbnail.clone(),
                     duration_label: media
                         .duration
                         .map(format_clock)
@@ -29,20 +33,49 @@ impl AppState {
     }
 
     pub(super) fn history_views(&self) -> Vec<HistoryEntryView> {
+        let thumbnails = self.library_thumbnail_lookup();
         self.history_cache
             .iter()
-            .map(|entry| HistoryEntryView {
-                id: entry.id,
-                title: entry.title.clone(),
-                progress_label: format!(
-                    "{} / {}",
-                    format_clock(entry.position),
-                    entry
-                        .duration
-                        .map(format_clock)
-                        .unwrap_or_else(|| "--:--".to_owned())
-                ),
-                is_stream: looks_like_url_key(&entry.source_path),
+            .map(|entry| {
+                let is_stream = looks_like_url_key(&entry.source_path);
+                let is_video = !is_stream && has_video_extension(&entry.source_path);
+                let thumbnail = (!is_stream)
+                    .then(|| {
+                        thumbnails
+                            .get(&normalize_library_path(&entry.source_path))
+                            .cloned()
+                            .flatten()
+                    })
+                    .flatten();
+                HistoryEntryView {
+                    id: entry.id,
+                    title: entry.title.clone(),
+                    progress_label: format!(
+                        "{} / {}",
+                        format_clock(entry.position),
+                        entry
+                            .duration
+                            .map(format_clock)
+                            .unwrap_or_else(|| "--:--".to_owned())
+                    ),
+                    is_stream,
+                    is_video,
+                    thumbnail,
+                }
+            })
+            .collect()
+    }
+
+    /// Builds one normalized-path → thumbnail map per snapshot so history and
+    /// queue views do not linearly scan the whole library for every row.
+    pub(super) fn library_thumbnail_lookup(&self) -> HashMap<String, Option<PathBuf>> {
+        self.library_cache
+            .iter()
+            .map(|media| {
+                (
+                    normalize_library_path(&media.source_path),
+                    media.thumbnail.clone(),
+                )
             })
             .collect()
     }
@@ -82,6 +115,7 @@ impl AppState {
 
         let (sender, receiver) = mpsc::channel();
         let thread_root = root.clone();
+        let locale = self.settings.locale;
         std::thread::Builder::new()
             .name("crystal-library-scan".into())
             .spawn(move || {
@@ -102,29 +136,10 @@ impl AppState {
                         library.prune_missing_under(&thread_root, &report.seen_paths)
                     })?;
                     let library_rows = library.list_library()?;
-                    let mut details = Vec::new();
-                    if !report.errors.is_empty() {
-                        details.push(format!("{} error(s)", report.errors.len()));
-                    }
-                    if !report.inventory_complete {
-                        details.push("prune skipped (incomplete folder walk)".into());
-                    }
-                    let details = if details.is_empty() {
-                        String::new()
-                    } else {
-                        format!(", {}", details.join(", "))
-                    };
                     Ok(ScanCompletion {
                         library: library_rows,
-                        message: format!(
-                            "Scanned {} file(s): imported/updated {}, unchanged {}, \
-                             skipped {}, pruned {}{}",
-                            report.scanned_files,
-                            imported,
-                            report.unchanged_files,
-                            report.skipped_files,
-                            pruned,
-                            details
+                        message: crate::status_messages::scan_complete(
+                            locale, &report, imported, pruned,
                         ),
                     })
                 })();
@@ -135,7 +150,7 @@ impl AppState {
             })?;
 
         self.scan_receiver = Some(receiver);
-        self.library_message = Some(format!("Scanning {} ...", root.display()));
+        self.library_message = Some(crate::status_messages::scanning(locale, root.display()));
         Ok(())
     }
 
@@ -181,8 +196,9 @@ impl AppState {
             }
             Err(error) => {
                 warn!(%error, "library scan failed");
-                self.library_message = Some(format!("Library scan failed: {error}"));
-                self.status_message = Some(format!("Library scan failed: {error}"));
+                let message = crate::status_messages::scan_failed(self.settings.locale, &error);
+                self.library_message = Some(message.clone());
+                self.status_message = Some(message);
             }
         }
     }
@@ -212,11 +228,10 @@ impl AppState {
             item.duration = entry.duration;
             item
         } else {
-            match self
-                .library_cache
-                .iter()
-                .find(|media| media.source_path == entry.source_path)
-            {
+            match self.library_cache.iter().find(|media| {
+                normalize_library_path(&media.source_path)
+                    == normalize_library_path(&entry.source_path)
+            }) {
                 Some(row) => row.to_media_item(),
                 None => {
                     let mut item = MediaItem::from_file_path(&entry.source_path);
@@ -293,12 +308,47 @@ impl AppState {
         }
         if is_favorite {
             self.favorite_ids.insert(id);
-            self.library_message = Some("Added to favorites".into());
+            self.library_message =
+                Some(crate::status_messages::favorite_added(self.settings.locale));
         } else {
             self.favorite_ids.remove(&id);
-            self.library_message = Some("Removed from favorites".into());
+            self.library_message = Some(crate::status_messages::favorite_removed(
+                self.settings.locale,
+            ));
         }
         self.refresh_library_view_cache();
+        Ok(())
+    }
+
+    pub(super) fn delete_history_item(&mut self, id: i64) -> Result<(), PlaybackCommandError> {
+        self.require_library()?;
+        let Some(entry) = self.history_cache.iter().find(|entry| entry.id == id) else {
+            return Err(LibraryError::NotFound(id).into());
+        };
+        let key = resume_key(&entry.source_path);
+        if let Some(io) = self.library_io.as_ref() {
+            io.enqueue_delete_history(id);
+        }
+        self.history_cache.retain(|entry| entry.id != id);
+        self.resume_positions.remove(&key);
+        self.refresh_history_view_cache();
+        self.library_message = Some(crate::status_messages::history_deleted(
+            self.settings.locale,
+        ));
+        Ok(())
+    }
+
+    pub(super) fn clear_history(&mut self) -> Result<(), PlaybackCommandError> {
+        self.require_library()?;
+        if let Some(io) = self.library_io.as_ref() {
+            io.enqueue_clear_history();
+        }
+        self.history_cache.clear();
+        self.resume_positions.clear();
+        self.refresh_history_view_cache();
+        self.library_message = Some(crate::status_messages::history_cleared(
+            self.settings.locale,
+        ));
         Ok(())
     }
 
@@ -413,99 +463,6 @@ impl AppState {
         self.persist_current_progress();
         self.last_progress_autosave = Some(Instant::now());
         self.last_autosaved_position = Some(position);
-    }
-
-    pub(super) fn restore_session_queue(&mut self) {
-        let Some(io) = self.library_io.as_ref() else {
-            return;
-        };
-        let session = match io.load_session_and_wait() {
-            Ok(session) => session,
-            Err(error) => {
-                warn!(%error, "failed to restore session queue");
-                return;
-            }
-        };
-        if session.entries.is_empty() {
-            return;
-        }
-        let desired_current = session.current_index;
-        let original_len = session.entries.len();
-        let mut restored_current = None;
-        self.queue.clear();
-        for (original_index, entry) in session.entries.into_iter().enumerate() {
-            let mut item = match entry.source {
-                MediaSource::File(path) => {
-                    let path = absolute_library_path(&path);
-                    if !path.is_file() {
-                        warn!(
-                            path = %path.display(),
-                            "skipping missing local file from session queue"
-                        );
-                        continue;
-                    }
-                    MediaItem::from_file_path(path)
-                }
-                MediaSource::Url(url) => MediaItem::from_url(url),
-            };
-            item.title = entry.title;
-            let new_index = self.queue.push(item, false);
-            if desired_current == Some(original_index) {
-                restored_current = Some(new_index);
-            }
-        }
-        if let Some(index) = restored_current {
-            let _ = self.queue.select(index);
-        } else if !self.queue.items().is_empty() {
-            let _ = self.queue.select(0);
-        }
-        // Persist a cleaned queue when missing files were dropped.
-        if self.queue.items().len() != original_len {
-            self.persist_session_queue_async();
-        }
-        // Do not auto-play on launch.
-    }
-
-    pub(super) fn poll_library_changes(&mut self) {
-        let dirty = self
-            .library_io
-            .as_ref()
-            .is_some_and(LibraryIoQueue::take_cache_dirty);
-        if dirty {
-            // Coalesced async refresh: replacing cache_reload_rx drops older
-            // responses, so a previously requested snapshot can never overwrite
-            // the newer history/library state (including progress writes).
-            self.reload_library_cache_async();
-        }
-    }
-
-    pub(super) fn persist_session_queue_async(&self) {
-        let Some(io) = self.library_io.as_ref() else {
-            return;
-        };
-        io.enqueue_session(self.session_queue_snapshot());
-    }
-
-    pub(super) fn persist_session_queue_sync(&self) {
-        let Some(io) = self.library_io.as_ref() else {
-            return;
-        };
-        io.write_session_and_wait(self.session_queue_snapshot());
-    }
-
-    pub(super) fn session_queue_snapshot(&self) -> SessionQueue {
-        SessionQueue {
-            entries: self
-                .queue
-                .items()
-                .iter()
-                .map(|item| SessionQueueEntry {
-                    source: item.source.clone(),
-                    title: item.title.clone(),
-                })
-                .collect(),
-            current_index: self.queue.current_index(),
-        }
     }
 }
 

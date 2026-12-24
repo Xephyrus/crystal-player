@@ -1,6 +1,7 @@
 //! Video host orchestration for AppShell (async attach/detach, bounds, fallback).
 
 use super::*;
+use crate::platform::OVERLAY_CUTOUT_LOGICAL;
 
 impl AppShell {
     /// Records Player video-host layout bounds; notifies only when they change.
@@ -9,6 +10,37 @@ impl AppShell {
             return;
         }
         self.video_host_bounds = Some(bounds);
+        cx.notify();
+    }
+
+    /// Hides the embed plate and drops cached bounds when the window chrome
+    /// jumps (fullscreen / maximize). Several frames stay hidden so the next
+    /// show uses the settled stage rect instead of morphing from the top-left.
+    pub(super) fn note_window_geometry(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let fullscreen = window.is_fullscreen();
+        let size = window.bounds().size;
+        let size_key = (f32::from(size.width), f32::from(size.height));
+        let fullscreen_changed = self.last_window_fullscreen != Some(fullscreen);
+        let size_changed = self
+            .last_window_size
+            .is_some_and(|(w, h)| (w - size_key.0).abs() > 2.0 || (h - size_key.1).abs() > 2.0);
+        self.last_window_fullscreen = Some(fullscreen);
+        if self.last_window_size.is_none() {
+            self.last_window_size = Some(size_key);
+            return;
+        }
+        if !fullscreen_changed && !size_changed {
+            return;
+        }
+        self.last_window_size = Some(size_key);
+        // Drop stale geometry and keep the plate hidden while layout reflows.
+        // Four frames covers maximize/fullscreen intermediate sizes before
+        // MoveWindow sees the settled stage rect (avoids top-left morph).
+        self.video_host_bounds = None;
+        self.video_geometry_settle = 4;
+        if let Some(host) = self.video_host.as_mut() {
+            host.prepare_for_geometry_jump();
+        }
         cx.notify();
     }
 
@@ -28,8 +60,12 @@ impl AppShell {
             }
             (VideoTargetRequest::Attach(_), Err(error)) => {
                 warn!(%error, "SetVideoTarget failed");
-                self.state
-                    .set_library_message(format!("Video embed failed: {error}"));
+                self.state.set_library_message(
+                    crystal_player_application::status_messages::video_embed_failed(
+                        crate::i18n::locale(),
+                        error,
+                    ),
+                );
                 self.video_target_attached = false;
                 self.video_attached_hwnd = None;
                 self.video_attach_latched_failure = true;
@@ -67,8 +103,12 @@ impl AppShell {
             warn!(%error, "begin video target update failed");
             match request {
                 VideoTargetRequest::Attach(_) => {
-                    self.state
-                        .set_library_message(format!("Video embed failed: {error}"));
+                    self.state.set_library_message(
+                        crystal_player_application::status_messages::video_embed_failed(
+                            crate::i18n::locale(),
+                            error,
+                        ),
+                    );
                     self.video_target_attached = false;
                     self.video_attached_hwnd = None;
                     self.video_attach_latched_failure = true;
@@ -99,10 +139,19 @@ impl AppShell {
         &mut self,
         window: &Window,
         has_video: bool,
+        load_pending: bool,
         cx: &mut Context<Self>,
     ) {
         let on_player = self.state.current_section() == NavigationSection::Player;
         let scale = window.scale_factor();
+        // While a load is pending, keep the HWND hidden so the GPUI spinner
+        // overlay is not covered by libmpv paint (HWND_TOP).
+        let show_host = !load_pending;
+        let cutout = if show_host {
+            OVERLAY_CUTOUT_LOGICAL
+        } else {
+            0.0
+        };
         if !has_video {
             self.video_attach_latched_failure = false;
             if self.video_target_request.is_none()
@@ -120,7 +169,7 @@ impl AppShell {
                 (self.video_host.as_mut(), self.video_host_bounds)
             {
                 // A pending / failed detach must never cover other pages.
-                if let Err(error) = host.set_bounds(bounds, scale, false) {
+                if let Err(error) = host.set_bounds(bounds, scale, false, 0.0) {
                     warn!(%error, "failed to hide video host during detach");
                 }
             }
@@ -131,7 +180,7 @@ impl AppShell {
             // so returning can show the same video surface without re-init.
             self.video_attach_latched_failure = false;
             if let (Some(host), Some(bounds)) = (self.video_host.as_mut(), self.video_host_bounds) {
-                if let Err(error) = host.set_bounds(bounds, scale, false) {
+                if let Err(error) = host.set_bounds(bounds, scale, false, 0.0) {
                     warn!(%error, "failed to hide video host");
                 }
             }
@@ -146,7 +195,7 @@ impl AppShell {
         if self.video_target_request.is_some() {
             // Keep a pending attach host geometry in sync without another RPC.
             if let (Some(host), Some(bounds)) = (self.video_host.as_mut(), self.video_host_bounds) {
-                if let Err(error) = host.set_bounds(bounds, scale, true) {
+                if let Err(error) = host.set_bounds(bounds, scale, show_host, cutout) {
                     warn!(%error, "failed to show pending video host");
                 }
             }
@@ -157,11 +206,25 @@ impl AppShell {
             return;
         };
 
+        // After fullscreen/maximize, wait a few frames so intermediate layout
+        // sizes never reach MoveWindow (avoids a top-left → center morph).
+        if self.video_geometry_settle > 0 {
+            self.video_geometry_settle = self.video_geometry_settle.saturating_sub(1);
+            if let Some(host) = self.video_host.as_mut() {
+                let _ = host.set_bounds(bounds, scale, false, 0.0);
+            }
+            cx.notify();
+            return;
+        }
+
         let Some(parent) = parent_hwnd_from_window(window) else {
             if !self.video_attach_latched_failure {
                 warn!("could not read parent HWND for video host");
-                self.state
-                    .set_library_message("Video embed unavailable: no window handle.");
+                self.state.set_library_message(
+                    crystal_player_application::status_messages::video_embed_unavailable(
+                        crate::i18n::locale(),
+                    ),
+                );
                 self.video_attach_latched_failure = true;
                 cx.notify();
             }
@@ -194,8 +257,12 @@ impl AppShell {
                 Err(error) => {
                     if !self.video_attach_latched_failure {
                         warn!(%error, "failed to create video host");
-                        self.state
-                            .set_library_message(format!("Video host failed: {error}"));
+                        self.state.set_library_message(
+                            crystal_player_application::status_messages::video_host_failed(
+                                crate::i18n::locale(),
+                                error,
+                            ),
+                        );
                         self.video_attach_latched_failure = true;
                         cx.notify();
                     }
@@ -208,7 +275,7 @@ impl AppShell {
             let Some(host) = self.video_host.as_mut() else {
                 return;
             };
-            match host.set_bounds(bounds, scale, true) {
+            match host.set_bounds(bounds, scale, show_host, cutout) {
                 Ok(_) => host.hwnd_u64(),
                 Err(error) => {
                     warn!(%error, "failed to show video host");

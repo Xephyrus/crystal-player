@@ -1,6 +1,7 @@
 //! In-memory playback queue.
 
-use crate::media::MediaItem;
+use crate::media::{MediaItem, MediaSource};
+use std::path::Path;
 
 /// Ordered list of media items with a current play index.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -18,6 +19,16 @@ impl PlaybackQueue {
     /// Returns all queued items.
     pub fn items(&self) -> &[MediaItem] {
         &self.items
+    }
+
+    /// Updates cover paths for every queue row that points at `path`.
+    pub fn set_thumbnail_for_file(&mut self, path: &Path, thumbnail: Option<std::path::PathBuf>) {
+        for item in &mut self.items {
+            if matches!(&item.source, MediaSource::File(existing) if path_keys_equal(existing, path))
+            {
+                item.thumbnail = thumbnail.clone();
+            }
+        }
     }
 
     /// Returns the number of items in the queue.
@@ -54,6 +65,35 @@ impl PlaybackQueue {
             self.current = Some(index);
         }
         index
+    }
+
+    /// Replaces an existing row with the same media location, or appends.
+    ///
+    /// Replaying the same file/URL updates metadata in place instead of
+    /// duplicating the queue entry (covers "open again" / library resume).
+    /// File paths are compared with a separator/case-insensitive key so
+    /// Windows dialog vs DB path variants still match.
+    pub fn upsert(&mut self, item: MediaItem, select: bool) -> usize {
+        if let Some(index) = self
+            .items
+            .iter()
+            .position(|existing| sources_equivalent(&existing.source, &item.source))
+        {
+            self.items[index] = item;
+            if select || self.current.is_none() {
+                self.current = Some(index);
+            }
+            index
+        } else {
+            self.push(item, select)
+        }
+    }
+
+    /// Finds the index of an item with an equivalent source, if any.
+    pub fn index_of_source(&self, source: &MediaSource) -> Option<usize> {
+        self.items
+            .iter()
+            .position(|existing| sources_equivalent(&existing.source, source))
     }
 
     /// Selects an existing index as current.
@@ -119,6 +159,31 @@ impl PlaybackQueue {
     }
 }
 
+/// Whether two sources refer to the same playable location.
+fn sources_equivalent(left: &MediaSource, right: &MediaSource) -> bool {
+    match (left, right) {
+        (MediaSource::File(a), MediaSource::File(b)) => path_keys_equal(a, b),
+        (MediaSource::Url(a), MediaSource::Url(b)) => a == b,
+        _ => false,
+    }
+}
+
+fn path_keys_equal(left: &Path, right: &Path) -> bool {
+    path_key(left) == path_key(right)
+}
+
+fn path_key(path: &Path) -> String {
+    let mut key = path.to_string_lossy().replace('\\', "/");
+    while key.len() > 1 && key.ends_with('/') {
+        key.pop();
+    }
+    #[cfg(windows)]
+    {
+        key.make_ascii_lowercase();
+    }
+    key
+}
+
 /// Errors produced while navigating a playback queue.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum QueueError {
@@ -172,5 +237,47 @@ mod tests {
         queue.select_previous().expect("prev");
         assert_eq!(queue.current().map(|m| m.title.as_str()), Some("a"));
         assert!(!queue.has_previous());
+    }
+
+    #[test]
+    fn should_upsert_same_source_instead_of_duplicating() {
+        let mut queue = PlaybackQueue::new();
+        queue.push(item("track"), true);
+        queue.push(item("other"), false);
+        let mut again = item("track");
+        again.title = "Track Updated".into();
+        let index = queue.upsert(again, true);
+        assert_eq!(index, 0);
+        assert_eq!(queue.len(), 2);
+        assert_eq!(queue.current_index(), Some(0));
+        assert_eq!(queue.items()[0].title, "Track Updated");
+    }
+
+    #[test]
+    fn should_upsert_file_paths_ignoring_separator_and_case() {
+        let mut queue = PlaybackQueue::new();
+        queue.push(
+            MediaItem {
+                id: "a".into(),
+                source: MediaSource::from_file(r"F:\Videos\Clip.mp4"),
+                title: "Clip".into(),
+                duration: None,
+                thumbnail: None,
+            },
+            true,
+        );
+        let index = queue.upsert(
+            MediaItem {
+                id: "b".into(),
+                source: MediaSource::from_file("f:/videos/clip.mp4"),
+                title: "Clip Again".into(),
+                duration: None,
+                thumbnail: None,
+            },
+            true,
+        );
+        assert_eq!(index, 0);
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue.items()[0].title, "Clip Again");
     }
 }

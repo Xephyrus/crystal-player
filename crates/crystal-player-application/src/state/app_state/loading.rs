@@ -61,7 +61,7 @@ impl AppState {
             return;
         };
         if pending.cancelled && result.is_err() {
-            self.status_message = Some("Load canceled.".into());
+            self.status_message = Some(crate::status_messages::load_canceled(self.settings.locale));
         } else if let Err(error) = self.finish_pending_load(pending, result) {
             self.status_message = Some(error.to_string());
             if matches!(error, PlaybackCommandError::Library(_)) {
@@ -134,6 +134,26 @@ impl AppState {
         self.last_autosaved_position = None;
         self.apply_saved_resume_position();
 
+        // Keep navigation-within-queue on the current lane; new media switches
+        // to the audio or video playlist so shuffle never crosses kinds.
+        let stays_on_lane = matches!(
+            action,
+            PendingLoadAction::PlayQueueIndex { .. }
+                | PendingLoadAction::PlayAdjacent { .. }
+                | PendingLoadAction::AutoAdvance
+                | PendingLoadAction::PlayCurrent { .. }
+        );
+        if !stays_on_lane {
+            let loaded_lane = match &action {
+                // Demo is defined as audio media (its queue row is looked up on
+                // that lane before loading), so it must not depend on a transient
+                // engine video flag.
+                PendingLoadAction::LoadDemo { .. } => Self::lane_for_source(&item.source),
+                _ => self.lane_for_engine(),
+            };
+            self.activate_lane(loaded_lane);
+        }
+
         match action {
             PendingLoadAction::LoadDemo {
                 existing_index,
@@ -148,7 +168,7 @@ impl AppState {
                     }
                     self.engine.play()?;
                 } else {
-                    self.queue.push(item, true);
+                    self.queue.upsert(item, true);
                 }
                 self.auto_advanced_from = None;
                 self.persist_session_queue_async();
@@ -184,20 +204,19 @@ impl AppState {
                 }
             }
             PendingLoadAction::PlayLibraryItem | PendingLoadAction::PlayHistoryItem => {
-                self.queue.push(item, true);
+                self.queue.upsert(item, true);
                 self.auto_advanced_from = None;
                 self.engine.play()?;
                 self.persist_session_queue_async();
                 self.navigate_to(NavigationSection::Player);
             }
             PendingLoadAction::OpenUrl => {
-                self.queue.push(item, true);
+                self.queue.upsert(item, true);
                 self.auto_advanced_from = None;
                 self.engine.play()?;
                 self.persist_session_queue_async();
-                self.library_message = Some(
-                    "Streaming http(s) via mpv — resume applies when duration is known.".into(),
-                );
+                self.library_message =
+                    Some(crate::status_messages::stream_opened(self.settings.locale));
                 self.navigate_to(NavigationSection::Player);
             }
             PendingLoadAction::AutoAdvance => {
@@ -214,12 +233,12 @@ impl AppState {
                 skipped,
                 last_error,
             } => {
-                self.queue.push(item, true);
+                self.queue.upsert(item, true);
                 self.auto_advanced_from = None;
                 accepted.push(current_path);
                 for path in remaining {
-                    self.queue
-                        .push(MediaItem::from_file_path(path.clone()), false);
+                    let lane = Self::lane_for_source(&MediaSource::File(path.clone()));
+                    self.push_on_lane(lane, MediaItem::from_file_path(path.clone()), false);
                     accepted.push(path);
                 }
                 self.engine.play()?;
@@ -228,11 +247,10 @@ impl AppState {
                     io.enqueue_upsert_paths(accepted);
                 }
                 if skipped > 0 {
-                    let detail = last_error
-                        .map(|error| format!(" ({error})"))
-                        .unwrap_or_default();
-                    self.library_message = Some(format!(
-                        "Opened selection; skipped {skipped} unplayable or non-media file(s).{detail}"
+                    self.library_message = Some(crate::status_messages::open_paths_skipped(
+                        self.settings.locale,
+                        skipped,
+                        last_error.as_ref(),
                     ));
                 }
                 self.navigate_to(NavigationSection::Player);
@@ -271,7 +289,10 @@ impl AppState {
                 Err(error)
             }
             PendingLoadAction::OpenUrl => {
-                self.library_message = Some(format!("Failed to open stream: {error}"));
+                self.library_message = Some(crate::status_messages::stream_failed(
+                    self.settings.locale,
+                    &error,
+                ));
                 Err(error)
             }
             _ => Err(error),

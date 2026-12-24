@@ -179,6 +179,15 @@ pub trait MediaLibrary: Send + Sync {
     fn set_favorite(&self, media_id: i64, is_favorite: bool) -> Result<(), LibraryError>;
     /// Inserts or refreshes scanned media rows and returns how many items were written.
     fn upsert_scanned_media(&self, items: &[ScannedMedia]) -> Result<usize, LibraryError>;
+    /// Updates only the cached cover/frame thumbnail path of an existing row.
+    ///
+    /// Used by the background thumbnail backfill without re-probing metadata
+    /// (which would erase a known duration for video containers).
+    fn update_thumbnail_path(
+        &self,
+        source_path: &Path,
+        thumbnail: Option<&Path>,
+    ) -> Result<(), LibraryError>;
     /// Lists stored file fingerprints for media rows under `root` (inclusive prefix).
     ///
     /// Missing fingerprint columns are returned as `None` so the scanner re-probes
@@ -194,6 +203,10 @@ pub trait MediaLibrary: Send + Sync {
     ) -> Result<usize, LibraryError>;
     /// Records (or updates) the last known playback progress for a source path.
     fn record_progress(&self, progress: &PlaybackProgress) -> Result<(), LibraryError>;
+    /// Deletes one history row by id (also clears its resume position).
+    fn delete_history_entry(&self, id: i64) -> Result<bool, LibraryError>;
+    /// Deletes every playback history row.
+    fn clear_history(&self) -> Result<usize, LibraryError>;
     /// Returns the saved position for a source path, if any.
     fn resume_position(&self, source_path: &Path) -> Result<Option<Duration>, LibraryError>;
     /// Lists every saved resume position keyed by source path (URL keys included).

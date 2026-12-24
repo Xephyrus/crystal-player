@@ -11,9 +11,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
+/// Audio-only containers. Keep these disjoint from [`VIDEO_EXTENSIONS`] so
+/// `probe_local_media` / library kind badges do not mis-classify video files
+/// (e.g. `.mp4` / `.webm`) as audio when lofty probing fails.
 const AUDIO_EXTENSIONS: &[&str] = &[
-    "mp3", "flac", "wav", "m4a", "m4b", "mp4", "aac", "ogg", "opus", "wma", "aiff", "aif", "ape",
-    "mka", "webm",
+    "mp3", "flac", "wav", "m4a", "m4b", "aac", "ogg", "opus", "wma", "aiff", "aif", "ape", "mka",
 ];
 /// Common video containers accepted by Open Files (engine still validates).
 /// Library folder scans remain audio-only via [`has_audio_extension`].
@@ -175,6 +177,46 @@ pub fn probe_local_audio(path: &Path) -> Option<ScannedMedia> {
     let path_key = normalize_library_path(path);
     let (size, mtime_ms) = read_file_fingerprint(path)?;
     probe_audio_file(path, &path_key, size, mtime_ms)
+}
+
+/// Probes a local audio or video file for library upsert / cover resolution.
+///
+/// Videos skip lofty and rely on stem title + [`resolve_cover_path`] (sidecar /
+/// ffmpeg frame). Returns `None` for missing paths or unrecognized containers.
+pub fn probe_local_media(path: &Path) -> Option<ScannedMedia> {
+    if !path.is_file() {
+        return None;
+    }
+    // Prefer the video lane for video extensions so covers/ffmpeg frames run
+    // even when the container could also look like an audio file to lofty.
+    if has_video_extension(path) {
+        return probe_local_video(path);
+    }
+    if has_audio_extension(path) {
+        return probe_local_audio(path);
+    }
+    None
+}
+
+fn probe_local_video(path: &Path) -> Option<ScannedMedia> {
+    let path_key = normalize_library_path(path);
+    let (size, mtime_ms) = read_file_fingerprint(path)?;
+    let title = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or("video")
+        .to_owned();
+    Some(ScannedMedia {
+        source_path: PathBuf::from(path_key),
+        title,
+        artist: None,
+        album: None,
+        duration: None,
+        thumbnail: resolve_cover_path(path),
+        file_size_bytes: Some(size),
+        mtime_ms: Some(mtime_ms),
+    })
 }
 
 fn read_file_fingerprint(path: &Path) -> Option<(u64, i64)> {

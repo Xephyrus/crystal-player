@@ -15,7 +15,16 @@ actions!(
         PlayNext,
         PlayPrevious,
         ToggleFullscreen,
+        /// Exit fullscreen only (Escape); no-op when already windowed.
+        ExitFullscreen,
         CycleSpeedForward,
         CycleSpeedBackward,
+        GoHome,
+        GoPlayer,
+        GoLibrary,
+        GoPlaylist,
+        GoHistory,
+        GoFavorites,
+        GoSettings,
     ]
 );

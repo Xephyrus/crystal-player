@@ -1,12 +1,15 @@
 //! Root application state.
 
-use crystal_player_common::{cycle_playback_speed, resolve_demo_media_path};
+use crystal_player_common::{
+    cycle_playback_speed, resolve_demo_cover_path, resolve_demo_media_path,
+};
 use crystal_player_domain::{
     LibraryError, LibraryMedia, MediaItem, MediaLibrary, MediaSource, PlaybackHistoryEntry,
     PlaybackProgress, PlaybackQueue, PlaybackState, QueueError, SessionQueue, SessionQueueEntry,
 };
 use crystal_player_engine::{EngineError, MediaEngine, VideoTarget, create_default_engine};
 use crystal_player_infrastructure::absolute_library_path;
+use crystal_player_infrastructure::has_video_extension;
 use crystal_player_infrastructure::is_filesystem_root;
 use crystal_player_infrastructure::is_non_media_extension;
 use crystal_player_infrastructure::normalize_library_path;
@@ -27,20 +30,31 @@ use super::rules::{
 };
 use super::{
     HistoryEntryView, LibraryEntryView, NavigationSection, NavigationState, PlaybackSnapshot,
-    QueueEntryView, format_clock,
+    QueueEntryView, QueueLane, format_clock,
 };
 use crate::commands::{LibraryScanScope, PlaybackCommand, PlaybackCommandError};
+use crate::settings::{AppSettings, PlaybackAdvanceMode};
 
 mod commands;
 mod library;
 mod loading;
+mod queue;
+mod session;
 use self::loading::{PendingLoad, PendingLoadAction};
+#[cfg(test)]
+use self::queue::shuffled_next_index;
+use self::queue::{count_file_names, display_title_for_source};
 
 /// Coordinates navigation and playback for the desktop shell.
 pub struct AppState {
     navigation: NavigationState,
     engine: Box<dyn MediaEngine>,
+    /// Active playlist (audio or video). The other lane lives in [`Self::stashed_queue`].
     queue: PlaybackQueue,
+    /// Inactive playlist lane (swapped with [`Self::queue`] when the media kind changes).
+    stashed_queue: PlaybackQueue,
+    /// Whether [`Self::queue`] currently holds the video lane.
+    active_lane: QueueLane,
     status_message: Option<String>,
     /// Prevents repeatedly auto-advancing from the same ended index.
     auto_advanced_from: Option<usize>,
@@ -77,6 +91,8 @@ pub struct AppState {
     video_target_result: Option<Result<(), String>>,
     /// In-flight non-blocking media load plus the action to finish on success.
     pending_load: Option<PendingLoad>,
+    /// User preferences (locale / appearance / advance modes).
+    settings: AppSettings,
 }
 
 struct ScanCompletion {
@@ -96,6 +112,7 @@ impl std::fmt::Debug for AppState {
             .field("navigation", &self.navigation)
             .field("status_message", &self.status_message)
             .field("queue_len", &self.queue.len())
+            .field("active_lane", &self.active_lane)
             .field("playback", &self.engine.get_state())
             .field("library_len", &self.library_cache.len())
             .field("is_scanning", &self.scan_receiver.is_some())
@@ -108,6 +125,7 @@ impl AppState {
     pub fn new() -> Self {
         let created = create_default_engine();
         let mut state = Self::with_engine(created.engine);
+        state.settings = AppSettings::load();
         if let Some(notice) = created.startup_notice {
             state.status_message = Some(notice);
         }
@@ -119,11 +137,15 @@ impl AppState {
         ) {
             (Ok(library), Ok(upsert_library)) => {
                 state.attach_library_lanes(Arc::new(library), Arc::new(upsert_library));
+                state.enqueue_missing_video_thumbnails();
             }
             (Err(error), _) | (_, Err(error)) => {
                 warn!(%error, "media library unavailable at startup");
                 if state.status_message.is_none() {
-                    state.status_message = Some(format!("media library unavailable: {error}"));
+                    state.status_message = Some(crate::status_messages::library_unavailable(
+                        state.settings.locale,
+                        error,
+                    ));
                 }
             }
         }
@@ -137,6 +159,8 @@ impl AppState {
             navigation: NavigationState::new(),
             engine,
             queue: PlaybackQueue::new(),
+            stashed_queue: PlaybackQueue::new(),
+            active_lane: QueueLane::Audio,
             status_message: None,
             auto_advanced_from: None,
             playing_item: None,
@@ -156,6 +180,18 @@ impl AppState {
             video_target_pending: false,
             video_target_result: None,
             pending_load: None,
+            settings: AppSettings::default(),
+        }
+    }
+
+    /// Returns a copy of the current user settings.
+    pub fn settings(&self) -> &AppSettings {
+        &self.settings
+    }
+
+    fn persist_settings(&self) {
+        if let Err(error) = self.settings.save() {
+            warn!(%error, "failed to persist settings");
         }
     }
 
@@ -188,10 +224,49 @@ impl AppState {
         self.restore_session_queue();
     }
 
+    /// Existing video rows may predate thumbnail extraction (or their cached
+    /// frame file may have been removed). Resolve only the missing thumbnails
+    /// on the slow background lane; metadata and durations stay untouched.
+    fn enqueue_missing_video_thumbnails(&self) {
+        let Some(io) = self.library_io.as_ref() else {
+            return;
+        };
+        let paths: Vec<PathBuf> = self
+            .library_cache
+            .iter()
+            .filter(|media| has_video_extension(&media.source_path))
+            .filter(|media| !media.thumbnail.as_ref().is_some_and(|path| path.is_file()))
+            .filter(|media| media.source_path.is_file())
+            .map(|media| media.source_path.clone())
+            .collect();
+        for path in paths {
+            io.enqueue_refresh_thumbnail(path);
+        }
+    }
+
     /// Updates the sticky playing-item cover after a background resolve.
     pub fn set_playing_thumbnail(&mut self, thumbnail: Option<PathBuf>) {
         if let Some(item) = self.playing_item.as_mut() {
-            item.thumbnail = thumbnail;
+            item.thumbnail = thumbnail.clone();
+        }
+        // Keep matching queue / library / history rows in sync so list thumbs
+        // update as soon as the background cover resolve finishes.
+        if let Some(path) = self.playing_file_path() {
+            self.queue.set_thumbnail_for_file(&path, thumbnail.clone());
+            self.stashed_queue
+                .set_thumbnail_for_file(&path, thumbnail.clone());
+            let key = normalize_library_path(&path);
+            let mut library_changed = false;
+            for media in &mut self.library_cache {
+                if normalize_library_path(&media.source_path) == key {
+                    media.thumbnail = thumbnail.clone();
+                    library_changed = true;
+                }
+            }
+            if library_changed {
+                self.refresh_library_view_cache();
+                self.refresh_history_view_cache();
+            }
         }
     }
 
@@ -382,7 +457,10 @@ impl AppState {
                 Ok(()) => self.video_target_result = Some(Ok(())),
                 Err(error) => {
                     warn!(%error, "video target update failed");
-                    self.status_message = Some(format!("Video target update failed: {error}"));
+                    self.status_message = Some(crate::status_messages::video_embed_failed(
+                        self.settings.locale,
+                        &error,
+                    ));
                     self.video_target_result = Some(Err(error.to_string()));
                 }
             }
@@ -402,6 +480,9 @@ impl AppState {
             speed: self.engine.get_speed(),
             is_muted: self.engine.is_muted(),
             queue: self.queue_views(),
+            queue_lane: self.active_lane,
+            audio_queue_len: self.lane_len(QueueLane::Audio),
+            video_queue_len: self.lane_len(QueueLane::Video),
             has_previous: self.queue.has_previous(),
             has_next: self.queue.has_next(),
             library: self.library_view_cache.clone(),
@@ -418,7 +499,18 @@ impl AppState {
             video_size: self.engine.video_size(),
             has_video_track: self.engine.has_video_track(),
             is_load_pending: self.pending_load.is_some(),
+            settings: self.settings.clone(),
+            display_title: self.current_display_title(),
         }
+    }
+
+    fn current_display_title(&self) -> String {
+        let Some(media) = self.current_media_with_cover() else {
+            return String::new();
+        };
+        // Count unique queue paths only — do not double-count the current media.
+        let name_counts = count_file_names(self.queue.items().iter().map(|item| &item.source));
+        display_title_for_source(&media.source, &media.title, &name_counts)
     }
 
     fn play_adjacent(&mut self, forward: bool) -> Result<(), PlaybackCommandError> {
@@ -445,44 +537,6 @@ impl AppState {
             }
         }
         Some(media)
-    }
-
-    fn queue_views(&self) -> Vec<QueueEntryView> {
-        let current = self.queue.current_index();
-        self.queue
-            .items()
-            .iter()
-            .enumerate()
-            .map(|(index, item)| QueueEntryView {
-                index,
-                title: item.title.clone(),
-                is_current: current == Some(index),
-            })
-            .collect()
-    }
-
-    fn maybe_auto_advance(&mut self) {
-        if self.pending_load.is_some() {
-            return;
-        }
-        if self.engine.get_state() != PlaybackState::Ended {
-            return;
-        }
-        let Some(index) = self.queue.current_index() else {
-            return;
-        };
-        if self.auto_advanced_from == Some(index) {
-            return;
-        }
-        let Ok(item) = self.queue.peek_next().cloned() else {
-            return;
-        };
-
-        // Remember the attempt so a failing next track does not spin forever.
-        self.auto_advanced_from = Some(index);
-        if let Err(error) = self.begin_media_load(item, PendingLoadAction::AutoAdvance) {
-            self.status_message = Some(error.to_string());
-        }
     }
 }
 

@@ -4,6 +4,9 @@ use crystal_player_common::CONFIG_DIR_NAME;
 use std::env;
 use std::path::PathBuf;
 
+#[cfg(target_os = "windows")]
+pub mod windows_thumbnail;
+
 /// Returns the per-user application data directory.
 ///
 /// Windows: `%APPDATA%\crystal-player`; macOS:

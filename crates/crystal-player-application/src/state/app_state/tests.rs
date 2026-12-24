@@ -32,7 +32,8 @@ fn open_two_demo_tracks(state: &mut AppState) -> PathBuf {
     ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("temp dir");
-    let second = dir.join("second.wav");
+    let ext = demo.extension().and_then(|e| e.to_str()).unwrap_or("wav");
+    let second = dir.join(format!("second.{ext}"));
     fs::copy(&demo, &second).expect("copy demo");
     state
         .execute_playback(PlaybackCommand::OpenPaths(vec![demo, second]))
@@ -229,8 +230,14 @@ fn should_scan_folder_in_background_and_show_library_in_snapshot() {
     let dir = temp_test_dir("scan-flow");
     let album = dir.join("album");
     fs::create_dir_all(&album).expect("create album folder");
-    let sample = fs::read(resolve_demo_media_path().expect("resolve demo WAV"))
-        .expect("read demo WAV fixture");
+    // Prefer the committed WAV fixture — preferred demo may be an MP3 whose
+    // bytes must not be written under a `.wav` extension (lofty would skip).
+    let sample = fs::read(
+        crystal_player_common::resolve_demo_media_fallback_path()
+            .or_else(resolve_demo_media_path)
+            .expect("resolve demo WAV"),
+    )
+    .expect("read demo WAV fixture");
     fs::write(album.join("Scan Song.wav"), sample).expect("write audio fixture");
     fs::write(dir.join("readme.txt"), b"not audio").expect("write non-audio fixture");
 
@@ -246,12 +253,11 @@ fn should_scan_folder_in_background_and_show_library_in_snapshot() {
     let snapshot = wait_for_scan(&mut state);
     assert_eq!(snapshot.library.len(), 1, "{snapshot:?}");
     assert_eq!(snapshot.library[0].title, "Scan Song");
-    assert_eq!(snapshot.library[0].subtitle, "Local audio");
+    assert!(snapshot.library[0].subtitle.is_empty());
+    assert!(!snapshot.library[0].is_video);
     assert!(
         snapshot.library_message.as_deref().is_some_and(|message| {
-            message.starts_with(
-                "Scanned 1 file(s): imported/updated 1, unchanged 0, skipped 0, pruned 0",
-            )
+            message.starts_with("已扫描 1 个文件：导入/更新 1，未变 0，跳过 0，清理 0")
         }),
         "unexpected scan message: {:?}",
         snapshot.library_message
@@ -267,9 +273,9 @@ fn should_scan_folder_in_background_and_show_library_in_snapshot() {
     assert_eq!(rescan.library.len(), 1);
     assert!(
         rescan.library_message.as_deref().is_some_and(|message| {
-            message.contains("imported/updated 0")
-                && message.contains("unchanged 1")
-                && message.contains("pruned 0")
+            message.contains("导入/更新 0")
+                && message.contains("未变 1")
+                && message.contains("清理 0")
         }),
         "unexpected rescan message: {:?}",
         rescan.library_message
@@ -286,7 +292,7 @@ fn should_scan_folder_in_background_and_show_library_in_snapshot() {
     assert!(pruned.library.is_empty(), "{pruned:?}");
     assert!(
         pruned.library_message.as_deref().is_some_and(|message| {
-            message.contains("imported/updated 0") && message.contains("pruned 1")
+            message.contains("导入/更新 0") && message.contains("清理 1")
         }),
         "unexpected prune message: {:?}",
         pruned.library_message
@@ -323,7 +329,14 @@ fn should_persist_progress_and_resume_library_item_and_history_entry() {
         .expect("play library item");
     let playing = state.playback_snapshot();
     assert_eq!(playing.state, PlaybackState::Playing);
-    assert_eq!(playing.title(), "Song Title");
+    // Chrome titles prefer the file name (with extension). Library paths are
+    // normalized to lowercase on Windows, so the casing follows the stored path.
+    assert_eq!(playing.title(), "song.wav");
+    assert_eq!(
+        playing.current_media.as_ref().map(|m| m.title.as_str()),
+        Some("Song Title"),
+        "tagged library title still overlays MediaItem metadata"
+    );
     assert!(playing.position < Duration::from_secs(1));
 
     state
@@ -331,7 +344,16 @@ fn should_persist_progress_and_resume_library_item_and_history_entry() {
         .expect("clear queue");
     assert_eq!(
         state.playback_snapshot().title(),
-        "Song Title",
+        "song.wav",
+        "display title keeps the file name after ClearQueue"
+    );
+    assert_eq!(
+        state
+            .playback_snapshot()
+            .current_media
+            .as_ref()
+            .map(|m| m.title.as_str()),
+        Some("Song Title"),
         "metadata overlay should survive ClearQueue"
     );
 
@@ -385,6 +407,7 @@ fn should_persist_progress_and_resume_library_item_and_history_entry() {
         .expect("play history entry");
     let from_history_snapshot = from_history.playback_snapshot();
     assert_eq!(from_history_snapshot.state, PlaybackState::Playing);
-    assert_eq!(from_history_snapshot.title(), "Song Title");
+    // Local files prefer the on-disk name (with extension) for chrome titles.
+    assert_eq!(from_history_snapshot.title(), "song.wav");
     assert!(from_history_snapshot.position >= Duration::from_secs(42));
 }

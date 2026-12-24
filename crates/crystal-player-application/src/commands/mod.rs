@@ -1,5 +1,7 @@
 //! Application command types.
 
+use crate::settings::{PlaybackAdvanceMode, UiAppearance, UiLocale};
+use crate::state::QueueLane;
 use crystal_player_domain::{LibraryError, QueueError};
 use crystal_player_engine::{EngineError, VideoTarget};
 use std::path::PathBuf;
@@ -68,10 +70,22 @@ pub enum PlaybackCommand {
     PlayLibraryItem(i64),
     /// Load and play a playback-history row by id.
     PlayHistoryItem(i64),
+    /// Delete one playback-history row by id.
+    DeleteHistoryItem(i64),
+    /// Clear all playback history.
+    ClearHistory,
     /// Add or remove a library item from favorites by id.
     ToggleFavorite(i64),
     /// Bind or clear the native video embed host (Windows HWND child).
     SetVideoTarget(Option<VideoTarget>),
+    /// Switch the viewed / active audio-video queue lane without loading media.
+    SelectQueueLane(QueueLane),
+    /// Update the UI language.
+    SetLocale(UiLocale),
+    /// Update dark / light / system appearance.
+    SetAppearance(UiAppearance),
+    /// Update the unified end-of-item advance mode.
+    SetAdvanceMode(PlaybackAdvanceMode),
 }
 
 /// Errors returned while handling playback commands.

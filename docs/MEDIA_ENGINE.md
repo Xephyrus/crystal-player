@@ -8,8 +8,8 @@ Playback is owned by **libmpv**. FFmpeg is auxiliary (probe / covers), not a sec
 |---------|-------|
 | Decode + A/V output + tracks/subs/speed | libmpv via `MpvEngine` |
 | Engine port for app/UI | `MediaEngine` trait |
-| Offline probe / video-frame covers | FFmpeg helpers in infrastructure (later) |
-| Cover art | sidecar lookup + lofty embedded-picture extraction/cache (`infrastructure::resolve_cover_path`, Phase 3.3) |
+| Offline probe / video-frame covers | optional ffmpeg helpers in infrastructure; Windows Shell thumbnail fallback when ffmpeg is absent |
+| Cover art / thumbnails | sidecar → lofty embedded picture → ffmpeg frame → Windows Shell BMP cache (`infrastructure::resolve_cover_path`) |
 | Persistence of history / library / session queue | `infrastructure::SqliteMediaLibrary` + migrations (Phase 4 / 4.1 / 5.1); not an engine concern |
 | URL / stream load | `MediaSource::Url` via mpv `loadfile` (http/https from UI); light Stream badge / host title (no HLS chrome) |
 
@@ -46,7 +46,7 @@ Implemented in `crates/crystal-player-engine`:
 - Position updates throttled (~100ms); event queue bounded (drop on overflow); `Refresh` coalesced
 - `poll` requests refresh + drains events; `take_runtime_error` feeds `AppState.status_message`
 - `create_default_engine()` falls back to Mock on init failure and may set a startup notice
-- Demo path: `resolve_demo_media_path()` → `resources/demo/sample.wav`
+- Demo path: `resolve_demo_media_path()` prefers `resources/audio/Sia-Unstoppable.mp3` (optional, not committed), then falls back to `resources/demo/sample.wav`
 
 Enable locally (Windows):
 
@@ -63,7 +63,7 @@ cargo run -p crystal-player-app --features mpv
 
 ### Real mpv smoke test
 
-With DLL + `mpv.lib` available and the `mpv` feature enabled, the opt-in integration tests drive the real backend (or run `pwsh -File .\scripts\check.ps1 -MpvSmoke` for the default gate plus all real-smoke suites):
+With DLL + `mpv.lib` available and the `mpv` feature enabled, the opt-in integration tests drive the real backend. Run `pwsh -File .\scripts\check.ps1 -MpvSmoke` for the default gate plus headless application smoke; the real GPU UI embedding smoke is manual `pwsh -File .\scripts\check.ps1 -UiSmoke` (save work first — see warning below).
 
 ```powershell
 . .\scripts\setup-mpv-windows.ps1
@@ -72,7 +72,7 @@ cargo test -p crystal-player-application --features crystal-player-engine/mpv --
 cargo test -p crystal-player-ui --features crystal-player-engine/mpv --test video_runtime_smoke -- --nocapture
 ```
 
-Application smoke generates a 4-second WAV/cover fixture and covers position advance, natural EOF → `Ended` (the `eof-reached` path), replay from `Ended`, `Stopped` persistence, queue auto-advance, sidecar-cover exclusion, and lavfi video-track detection. UI smoke creates a real `VideoHost` child HWND and covers non-blocking video-target attach/poll, frame size, and detach. Without `CRYSTAL_MPV_SMOKE=1` they are skipped; CI only runs the non-linking `--features crystal-player-app/mpv` clippy check.
+Application smoke generates a 4-second WAV/cover fixture and covers position advance, natural EOF → `Ended` (the `eof-reached` path), replay from `Ended`, `Stopped` persistence, queue auto-advance, sidecar-cover exclusion, and lavfi video-track detection. UI smoke creates a real `VideoHost` child HWND under a hidden/off-screen test parent and covers non-blocking video-target attach/poll, frame size, and detach. On some Windows GPU drivers this GPU video-surface path has caused DWM thumbnail / taskbar composition anomalies (`预览无法开始`, taskbar window paints in PrintWindow but is not composited on screen; Explorer restart may not recover) — it is therefore explicit `-UiSmoke` only, not part of `-MpvSmoke`. Recovery: `Win+Ctrl+Shift+B` graphics reset; if the taskbar is back but window ghosts / other DWM composition artifacts remain, `Win+L` lock then unlock (rebuilds DWM composition without closing apps); otherwise sign out / restart. A small black rectangle seen only when minimizing DeepSeek Harness is a separate DeepSeek/Chromium window-rendering issue and does not indicate unrecovered DWM state. Smoke runs have process-tree timeouts. Without `CRYSTAL_MPV_SMOKE=1` they are skipped; CI only runs the non-linking `--features crystal-player-app/mpv` clippy check.
 
 ## Threading model
 

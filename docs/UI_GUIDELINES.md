@@ -2,29 +2,34 @@
 
 GPUI is the only desktop UI framework. Theme and layout tokens must stay centralized under `crates/crystal-player-ui/src/theme/`. Full agent rules: [AGENTS.md](../AGENTS.md) §5.
 
+## Locale and branding
+
+- **Default chrome language is Simplified Chinese.** Visible labels/tooltips live in `crystal-player-ui::i18n` (`i18n/zh.rs`). Domain `PlaybackState::label()` / `NavigationSection::label()` stay English for tests and logs; UI maps them through `i18n::playback_state_label` / `nav_label`.
+- **Brand**: sidebar shows `resources/images/logo.png` (via `resolve_brand_logo_path`) plus「水晶播放器」; OS title bar uses `APP_WINDOW_TITLE`（水晶播放器）.
+- **Icons**: transport / nav / favorites / window chrome use vendored Lucide SVG paths under `components/icons/` (ISC-style), rendered with GPUI `svg().data` via `Icon` / `IconButton`. Do not add npm/icon-font frameworks. Control-bar transport keys are **icon + Chinese tooltip**; sidebar is **icon + short Chinese label**. Favorites use Lucide **star** / **star-filled** / **star-off** (never heart glyphs). **Do not use plain text characters as icons** (`☆` / `★` / emoji / ASCII art) — if an action needs a glyph, vendor a Lucide path and expose it through `IconName`. Labels next to icons are fine; text must not *replace* the icon.
+
 ## Shell layout
 
 ```text
 ┌────────────────────────────────────────────────┐
-│ Brand / current section                        │
+│ 水晶播放器（拖拽区）          ─  □  ×（深色 Tooltip） │
 ├────────────┬───────────────────────────────────┤
-│ Sidebar    │ Main view / Player artwork        │
-│ Home       │                                   │
-│ Player     │                                   │
-│ Library    │                                   │
-│ ...        │                                   │
+│ 侧栏图标导航 │ 主视图 / Player 视频舞台              │
+│ 首页 …     │ （HWND 铺满舞台 + keepaspect；右下全屏） │
 ├────────────┴───────────────────────────────────┤
-│ position ████████░░░░ duration                 │
-│ title · state · errors                         │
-│ Load Demo / ±10s / Stop / Play · Mute · volume │
+│ 进度轨 · 图标传输键 · 音量轨（中文 Tooltip）         │
 └────────────────────────────────────────────────┘
 ```
 
+Transparent titlebar (`appears_transparent`) draws client caption buttons (min / max·restore / close). Caption hit targets **omit** `WindowControlArea` so Windows does not stack a second system (white) tooltip on top of our dark `TextTooltip`. Caption glyph box is 16px inside the 46px hit target (the 24-unit viewBox uses a 14-unit optical box, so glyphs read ~9.5px like native captions). Close uses idle `#E81123` with a white glyph; min/max stay theme-colored. Settings: centered choice labels; appearance is **icon buttons** (Sun / Moon / Monitor / Sparkles → light / dark / system / default). Playback advance mode is a **single** setting; audio and video keep **separate** in-memory queues (`QueueLane`) so shuffle never mixes lanes.
+
 Pages: Home, Player, Library, Playlist, History, Favorites, Settings — each under `views/<name>/` (or a single module per page while thin).
 
-Phase 3.1–3.3 control bar: progress/volume tracks, stop/mute/seek/prev/next, speed cycle button, and `status_message` for failures. Action buttons get explicit stable IDs from the caller (`control_button(id, label, …)`) so Play/Pause, Mute/Unmute and speed label changes never change element identity or collide with sibling buttons. When `PlaybackSnapshot::is_load_pending` is true, the state reads `Loading…` and a `Cancel Load` button (`ctrl-cancel-load`, `PlaybackCommand::CancelLoad`) appears before Load Demo; canceling returns to the prior playback state with `Load canceled.`. Progress/volume tracks support mouse-down and drag scrub (Phase 5.1; seek throttled). Player shows cover art via GPUI `img` when `MediaItem.thumbnail` is set; Playlist shows the session-restored in-memory queue. Global shortcuts on `AppShell`: `Space` / arrows / `M` / `S` / `N` / `P` / `F` (fullscreen) / `[` `]` (speed).
+Phase 3.1–3.3 control bar: progress/volume tracks, stop/mute/seek/prev/next, speed cycle button, and `status_message` for failures. Action buttons get explicit stable IDs from the caller so Play/Pause, Mute/Unmute and speed label changes never change element identity or collide with sibling buttons. When `PlaybackSnapshot::is_load_pending` is true, the state reads「加载中…」and a cancel icon (`ctrl-cancel-load`, `PlaybackCommand::CancelLoad`) appears before「加载演示」. Progress/volume tracks support mouse-down and drag scrub (Phase 5.1; seek throttled). Player uses a flexible **video stage**: the embed HWND matches the full stage; mpv `keepaspect` + centered `video-align` letterboxes inside. A bottom-right window-region hole exposes the GPUI fullscreen control above libmpv pixels. Fullscreen/maximize hides the plate for a few settle frames so intermediate layout sizes never morph from the top-left. Audio keeps cover art (`resources/images/sound.png` when no embedded/sidecar art). Stage click toggles play/pause. Playlist shows the session-restored in-memory queue (path-key upsert collapses duplicates on restore). True window fullscreen jumps to Player, hides the client title bar / sidebar / queue / stage transport strip (edge-to-edge stage; Esc or corner control exits); keyboard shortcuts still work. Global shortcuts on `AppShell`: `Space` / arrows / `M` / `S` / `N` / `P` / `F` (toggle fullscreen) / `Esc` (exit fullscreen) / `[` `]` (speed); `Alt+1`…`Alt+7` navigate Home / Player / Library / Playlist / History / Favorites / Settings (leaving immersive fullscreen first for non-Player pages).
 
-Library (Phase 4 / 5.1) shows the SQLite-backed local catalog with `Open Files` / `Scan Music Folder` / `Scan Demo` / `Choose Folder`, plus a stream URL row (`Paste URL` / `Play Stream`; the URL area is a static paste preview, not an editable text input). Scan status text includes imported/unchanged/skipped/pruned counts (incomplete walks note that prune was skipped). Rows split into a clickable play area (`library-play-{id}`) plus a sibling ☆/★ favorite toggle (`library-favorite-{id}`). Folder scan buttons disable while scanning; `Choose Folder` is blocked during a scan and drive roots are refused. `Open Files` uses a multi-file picker; Playlist also exposes Open Files. Progress and volume tracks support click and drag scrub; if mouse-up is missed the drag ends at the last held-pointer position (never a later hover position). Covers are cached per path (including misses) for the app session. Player shows a Stream badge and raw URL for http(s) sources. History shows recent progress rows (`history-{id}`) with a Stream marker for URL keys, refreshed asynchronously after progress saves; Favorites filters by `LibraryEntryView.is_favorite`. Messages live in `PlaybackSnapshot.library_message`.
+Library (Phase 4 / 5.1) shows the SQLite-backed local catalog with open/scan/folder actions plus a stream URL row (paste preview, not an editable text input). Scan status text includes imported/unchanged/skipped/pruned counts. Rows split into a clickable play area (`library-play-{id}`) plus a sibling Lucide star favorite toggle (`library-favorite-{id}`). Folder scan buttons disable while scanning; drive roots are refused. History / Favorites / empty states use Chinese copy from `i18n`. Messages live in `PlaybackSnapshot.library_message`.
+
+Row types: Library / History / Home / queue render localized audio / video / stream badges (`is_video` comes from the shared extension classifier, `is_stream` from `MediaSource::Url`). List/queue/history/home thumbnails share `media_thumb`: sidecar → embedded cover → ffmpeg frame → Windows Shell thumbnail fallback, then `sound.png` for local audio or a Lucide type icon for video/stream. The slow lane backfills missing video thumbnails at startup without re-probing durations; queue rows hydrate missing artwork from the library cache. Audio and video queues are separate lanes but both are persisted in the session snapshot (active lane first; restore re-splits and re-selects the saved current item). Application-generated status copy uses `crystal-player-application::status_messages` with the active `UiLocale`; switching locale clears stale transient copy. Do not hardcode visible English / Chinese in views.
 
 ## Design tokens
 
@@ -55,20 +60,24 @@ Known debt: a few controls still use raw pixel literals (e.g. `px(10.0)`, `size_
 ```text
 crystal-player-ui/src/
 ├── theme/
+├── i18n/
+├── layout/          # video contain helpers
 ├── shell/
 ├── views/
 └── components/
+    ├── icons/       # Lucide SVG path vendors
     ├── navigation/
     ├── player/
-    ├── media/
-    └── common/
+    └── common/      # empty_state, icon_button, tooltip
 ```
 
-Component names: `IconButton`, `PlaybackControls`, `MediaCard` — never `MyButton` / `ButtonNew`.
+Component names: `icon_button`, `playback_controls` — never `MyButton` / `ButtonNew`.
 
-Interaction states to cover: default, hover, active, focused, disabled, loading (when async). Empty lists need empty states; icon buttons need tooltips.
+Interaction states to cover: default, hover, active, focused, disabled, loading (when async). Empty lists need empty states; icon buttons need Chinese tooltips.
 
-Control-bar text buttons now expose hover tooltips (shortcut hints) and an active press opacity; focused ring styling is still minimal and should be filled in to match the states above.
+Control-bar icon/text controls expose hover tooltips (shortcut hints) and an active press opacity; focused ring styling is still minimal and should be filled in to match the states above.
+
+Long lists scroll: Library, History, Favorites, Home recent, Player/Playlist queue, and Settings use `overflow_y_scroll` inside a `flex_1` + `min_h(0)` bounded container (stable element id). Primary text buttons get a hover + active opacity press state. Playlist has two localized lane tabs with counts (`playlist-lane-audio` / `playlist-lane-video`) that switch the active queue view without loading media; Player's queue heading follows the active lane. If the active lane differs from the playing media's lane, EOF auto-advance is suppressed until the user switches back, so viewing another lane cannot start an unrelated item.
 
 ## State
 
@@ -81,6 +90,6 @@ Control-bar text buttons now expose hover tooltips (shortcut hints) and an activ
 ## Known limitations (current)
 
 - Letter shortcuts are global with no text-input context isolation yet (settings/search inputs will need to be excluded).
-- Windows video surface (Phase 5.2): Player artwork region hosts a child HWND when `PlaybackSnapshot::has_video()`; otherwise cover art. See ADR-002.
+- Windows video surface (Phase 5.2): Player stage hosts a full-stage child HWND; mpv `keepaspect` letterboxes; overlay cutout via `SetWindowRgn`. See ADR-002. `layout::contain_video_bounds` remains available for non-HWND layout math.
 - Cover resolution runs on the GPUI background executor for the current track (and on the scan/upsert background lanes for library work); results are cached per path for the app session.
 - Library scanning currently covers local audio containers supported by lofty; control-bar Tooltip/Active are in place, Focus ring visuals are still incomplete.

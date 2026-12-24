@@ -544,6 +544,15 @@ cargo test --workspace
 
 远程 CI 使用 GitHub Actions（`.github/workflows/ci.yml`）：`fmt` 与编译检查并行；Clippy 与 Test 在同一 job 内顺序执行并启用 Cargo 缓存以复用 `target/`。CI 使用 `--locked`，提交前保持 `Cargo.lock` 与清单一致。
 
+### 12.1 Windows 真实 GPU 视频冒烟与 DWM（经验教训）
+
+- `scripts/check.ps1 -MpvSmoke` 只允许运行无头 `vo=null` 的应用冒烟；不得把打开真实 GPU 视频面的 UI 嵌入冒烟加入默认质量门或自动验证流程。
+- `video_runtime_smoke` 只能通过显式手动 `pwsh -File .\scripts\check.ps1 -UiSmoke` 运行；运行前必须提示先保存工作并告知可能触发 Windows DWM / 任务栏异常。测试必须使用进程私有的隐藏或离屏父窗口，不得挂到 `GetDesktopWindow()`，真实冒烟必须带进程树超时。
+- 已观察到的故障：Windows 任务栏窗口自身的 `PrintWindow` 内容正常，但屏幕没有合成它（任务栏不可见 / 透明）；悬停时出现黑块、闪烁刷新或“预览无法开始”，重启 Explorer 可能无效。这是真实 GPU 视频面触发 DWM 缩略图 / 任务栏合成异常的表现。
+- 恢复优先级：先保存工作，按 `Win+Ctrl+Shift+B` 重置显卡驱动；若任务栏恢复但仍有窗口抽影或其他 DWM 合成残留，按 `Win+L` 锁定后立即解锁（不关闭程序，安全桌面切换会重建 DWM 合成）；仍无效则注销并重新登录或重启。不要把这种情况误判为普通 Explorer 窗口残留。
+- **单独现象（不要混淆）**：锁定解锁恢复 DWM 后，单独最小化 DeepSeek Harness 仍可能在左下角出现一个小黑块，但不影响任务栏和正常使用。这属于 DeepSeek Harness / Chromium 窗口最小化渲染的独立问题（或与显卡驱动的局部兼容问题），不是本项目的 GPU 冒烟残留，也不是 DWM 全局故障。
+- 修改视频输出路径（`vo` / GPU API / HWND attach）时必须先小范围验证，禁止在用户桌面自动创建真实 GPU 视频面。
+
 ---
 
 # 13. 性能与资源管理规范

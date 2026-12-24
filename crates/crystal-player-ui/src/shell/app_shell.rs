@@ -6,8 +6,10 @@ use crate::platform::{VideoHost, parent_hwnd_from_window};
 use crate::theme::Theme;
 use crate::views::{ContentHandlers, render_section};
 use crystal_player_application::{
-    AppState, LibraryScanScope, NavigationSection, PlaybackCommand, VideoTarget, resolve_cover_path,
+    AppState, LibraryScanScope, NavigationSection, PlaybackCommand, QueueLane, VideoTarget,
+    has_video_extension, resolve_cover_path,
 };
+use crystal_player_common::resolve_demo_cover_path;
 use gpui::{
     Bounds, ClickEvent, Context, FocusHandle, Focusable, IntoElement, KeyBinding, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point, Render,
@@ -19,7 +21,8 @@ use std::time::{Duration, Instant};
 use tracing::warn;
 
 use super::shortcuts::{
-    CycleSpeedBackward, CycleSpeedForward, PlayNext, PlayPrevious, SeekBackward, SeekForward,
+    CycleSpeedBackward, CycleSpeedForward, ExitFullscreen, GoFavorites, GoHistory, GoHome,
+    GoLibrary, GoPlayer, GoPlaylist, GoSettings, PlayNext, PlayPrevious, SeekBackward, SeekForward,
     StopPlayback, ToggleFullscreen, ToggleMute, TogglePlayPause, VolumeDown, VolumeUp,
 };
 
@@ -72,6 +75,13 @@ pub struct AppShell {
     video_target_request: Option<VideoTargetRequest>,
     /// After a failed detach, skip retries until Player is shown again.
     video_detach_latched_failure: bool,
+    /// Last observed fullscreen flag — used to hide the HWND during jumps.
+    last_window_fullscreen: Option<bool>,
+    /// Last observed window size (logical) — same purpose for maximize/restore.
+    last_window_size: Option<(f32, f32)>,
+    /// Frames to keep the embed plate hidden after a chrome size jump so the
+    /// next show lands on the settled stage rect (no top-left morph).
+    video_geometry_settle: u8,
 }
 
 impl AppShell {
@@ -102,6 +112,9 @@ impl AppShell {
             video_attach_latched_failure: false,
             video_target_request: None,
             video_detach_latched_failure: false,
+            last_window_fullscreen: None,
+            last_window_size: None,
+            video_geometry_settle: 0,
         }
     }
 
@@ -118,8 +131,16 @@ impl AppShell {
             KeyBinding::new("n", PlayNext, None),
             KeyBinding::new("p", PlayPrevious, None),
             KeyBinding::new("f", ToggleFullscreen, None),
+            KeyBinding::new("escape", ExitFullscreen, None),
             KeyBinding::new("]", CycleSpeedForward, None),
             KeyBinding::new("[", CycleSpeedBackward, None),
+            KeyBinding::new("alt-1", GoHome, None),
+            KeyBinding::new("alt-2", GoPlayer, None),
+            KeyBinding::new("alt-3", GoLibrary, None),
+            KeyBinding::new("alt-4", GoPlaylist, None),
+            KeyBinding::new("alt-5", GoHistory, None),
+            KeyBinding::new("alt-6", GoFavorites, None),
+            KeyBinding::new("alt-7", GoSettings, None),
         ]);
     }
 
@@ -128,7 +149,11 @@ impl AppShell {
             return;
         }
         let snapshot = self.state.playback_snapshot();
-        if !snapshot.is_playing() && !snapshot.is_scanning && !snapshot.is_refreshing {
+        if !snapshot.is_playing()
+            && !snapshot.is_scanning
+            && !snapshot.is_refreshing
+            && !snapshot.is_load_pending
+        {
             return;
         }
 
@@ -145,8 +170,10 @@ impl AppShell {
                         // Auto-advance happens inside playback_snapshot; re-arm
                         // cover resolve for the newly selected local file.
                         this.schedule_cover_resolve(cx);
-                        let keep_going =
-                            snapshot.is_playing() || snapshot.is_scanning || snapshot.is_refreshing;
+                        let keep_going = snapshot.is_playing()
+                            || snapshot.is_scanning
+                            || snapshot.is_refreshing
+                            || snapshot.is_load_pending;
                         if !keep_going {
                             this.progress_pump_active = false;
                         }
@@ -211,7 +238,18 @@ impl AppShell {
             let path_for_work = path.clone();
             let thumbnail = cx
                 .background_executor()
-                .spawn(async move { resolve_cover_path(&path_for_work) })
+                .spawn(async move {
+                    let resolved = resolve_cover_path(&path_for_work);
+                    if resolved.is_some() {
+                        return resolved;
+                    }
+                    // Audio without embedded/sidecar art uses the branded sound cover.
+                    if !has_video_extension(&path_for_work) {
+                        resolve_demo_cover_path()
+                    } else {
+                        None
+                    }
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.cover_cache.insert(path.clone(), thumbnail.clone());
@@ -290,7 +328,7 @@ impl AppShell {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some(SharedString::from("Open media files")),
+            prompt: Some(SharedString::from(crate::i18n::PROMPT_OPEN_FILES())),
         });
         self._file_pick_task = cx.spawn(async move |this, cx| {
             let outcome = receiver.await;
@@ -301,7 +339,7 @@ impl AppShell {
                 Ok(Ok(None)) => {}
                 Ok(Err(error)) => {
                     this.state
-                        .set_library_message(format!("File picker failed: {error}"));
+                        .set_library_message(crate::i18n::file_picker_failed(error));
                     cx.notify();
                 }
                 Err(_canceled) => {}
@@ -312,7 +350,7 @@ impl AppShell {
     fn begin_choose_folder(&mut self, cx: &mut Context<Self>) {
         if this_is_scanning(&mut self.state) {
             self.state
-                .set_library_message("A library scan is already running.");
+                .set_library_message(crate::i18n::scan_already_running());
             cx.notify();
             return;
         }
@@ -320,7 +358,7 @@ impl AppShell {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some(SharedString::from("Choose a folder to scan")),
+            prompt: Some(SharedString::from(crate::i18n::PROMPT_CHOOSE_FOLDER())),
         });
         self._folder_pick_task = cx.spawn(async move |this, cx| {
             let outcome = receiver.await;
@@ -373,6 +411,7 @@ impl Drop for AppShell {
     }
 }
 
+mod chrome;
 mod render;
 mod video;
 

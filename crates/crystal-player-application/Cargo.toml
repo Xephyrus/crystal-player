@@ -11,6 +11,8 @@ crystal-player-common = { workspace = true }
 crystal-player-domain = { workspace = true }
 crystal-player-engine = { workspace = true }
 crystal-player-infrastructure = { workspace = true }
+serde = { workspace = true }
+toml = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 

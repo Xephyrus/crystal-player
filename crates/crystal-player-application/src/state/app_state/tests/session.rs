@@ -48,6 +48,8 @@ fn should_open_https_url_into_queue() {
     assert_eq!(snapshot.queue.len(), 1);
     assert_eq!(snapshot.state, PlaybackState::Playing);
     assert!(snapshot.is_streaming());
+    assert!(snapshot.queue[0].is_stream);
+    assert!(!snapshot.queue[0].is_video);
     assert!(snapshot.title().contains("example.com"));
 }
 
@@ -63,7 +65,7 @@ fn should_report_failed_stream_load_without_polluting_queue() {
     let snapshot = state.playback_snapshot();
     assert!(snapshot.queue.is_empty());
     let message = snapshot.library_message.expect("library message");
-    assert!(message.contains("Failed to open stream"), "{message}");
+    assert!(message.contains("打开流媒体失败"), "{message}");
     assert!(!message.contains("Opening stream"), "{message}");
 }
 
@@ -92,6 +94,92 @@ fn should_restore_session_queue_without_autoplay() {
     assert!(!snapshot.is_playing());
     assert_eq!(snapshot.state, PlaybackState::Idle);
     assert!(snapshot.queue[1].is_current);
+}
+
+#[test]
+fn should_hydrate_restored_queue_thumbnail_from_library() {
+    let dir = temp_test_dir("queue-thumbnail-hydration");
+    let path = dir.join("clip.mp4");
+    fs::write(&path, b"mp4").expect("write clip");
+    let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
+    library
+        .upsert_scanned_media(&[ScannedMedia {
+            source_path: path.clone(),
+            title: "Clip".into(),
+            artist: None,
+            album: None,
+            duration: Some(Duration::from_secs(42)),
+            thumbnail: Some(PathBuf::from("F:/covers/clip.jpg")),
+            file_size_bytes: None,
+            mtime_ms: None,
+        }])
+        .expect("seed library");
+    library
+        .save_session_queue(&SessionQueue {
+            entries: vec![SessionQueueEntry {
+                source: MediaSource::File(path),
+                title: "Clip".into(),
+            }],
+            current_index: Some(0),
+        })
+        .expect("save session");
+
+    let mut state = AppState::with_engine_and_library(Box::new(MockEngine::new()), library);
+    let snapshot = state.playback_snapshot();
+    assert_eq!(snapshot.queue.len(), 1);
+    assert_eq!(
+        snapshot.queue[0].thumbnail.as_deref(),
+        Some(Path::new("F:/covers/clip.jpg"))
+    );
+    assert!(snapshot.queue[0].is_video);
+    assert!(!snapshot.queue[0].is_stream);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn should_persist_and_restore_both_queue_lanes() {
+    let dir = temp_test_dir("dual-lane-session");
+    let audio = dir.join("audio.wav");
+    let video = dir.join("video.mp4");
+    fs::write(&audio, b"audio").expect("write audio");
+    fs::write(&video, b"video").expect("write video");
+    let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
+
+    let mut first = AppState::with_engine_and_library(Box::new(MockEngine::new()), library.clone());
+    first.push_on_lane(
+        QueueLane::Audio,
+        MediaItem::from_file_path(audio.clone()),
+        true,
+    );
+    first.push_on_lane(
+        QueueLane::Video,
+        MediaItem::from_file_path(video.clone()),
+        true,
+    );
+    assert_eq!(first.active_lane(), QueueLane::Video);
+
+    let session = first.session_queue_snapshot();
+    assert_eq!(session.entries.len(), 2, "both lanes must be saved");
+    let saved_current = session.current_index;
+    assert_eq!(saved_current, Some(0), "active video lane comes first");
+    library.save_session_queue(&session).expect("save session");
+
+    let mut restored = AppState::with_engine_and_library(Box::new(MockEngine::new()), library);
+    let video_view = restored.playback_snapshot();
+    assert_eq!(video_view.queue_lane, QueueLane::Video);
+    assert_eq!(video_view.queue.len(), 1);
+    assert!(video_view.queue[0].is_current);
+    assert!(video_view.queue[0].is_video);
+
+    restored.activate_lane(QueueLane::Audio);
+    let audio_view = restored.playback_snapshot();
+    assert_eq!(audio_view.queue_lane, QueueLane::Audio);
+    assert_eq!(audio_view.queue.len(), 1);
+    assert!(audio_view.queue[0].is_current);
+    assert!(!audio_view.queue[0].is_video);
+
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]

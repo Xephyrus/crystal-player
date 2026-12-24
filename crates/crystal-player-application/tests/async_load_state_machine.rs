@@ -186,7 +186,7 @@ fn should_cancel_pending_load_without_running_its_action() {
     assert!(!cancelled.is_load_pending);
     assert!(cancelled.queue.is_empty());
     assert_eq!(state.current_section(), NavigationSection::Home);
-    assert_eq!(state.status_message(), Some("Load canceled."));
+    assert_eq!(state.status_message(), Some("已取消加载。"));
     assert_eq!(control.lock().expect("control").requests.len(), 1);
 }
 
@@ -236,7 +236,7 @@ fn should_try_next_open_paths_candidate_after_async_load_failure() {
         finished
             .library_message
             .as_deref()
-            .is_some_and(|message| message.contains("skipped 1"))
+            .is_some_and(|message| message.contains("跳过 1"))
     );
 
     let _ = fs::remove_dir_all(&dir);
@@ -263,6 +263,6 @@ fn should_report_async_stream_load_failure_without_polluting_queue() {
         failed
             .library_message
             .as_deref()
-            .is_some_and(|message| message.contains("Failed to open stream"))
+            .is_some_and(|message| message.contains("打开流媒体失败"))
     );
 }

@@ -67,6 +67,39 @@ fn should_upsert_and_update_library_media() {
 }
 
 #[test]
+fn should_update_only_thumbnail_path_preserving_metadata() {
+    let library = SqliteMediaLibrary::open_in_memory().expect("in-memory library");
+    library
+        .upsert_scanned_media(&[scanned("F:/music/a.wav", "Alpha", 12)])
+        .expect("seed");
+
+    library
+        .update_thumbnail_path(
+            Path::new("F:/music/a.wav"),
+            Some(Path::new("F:/covers/a.jpg")),
+        )
+        .expect("set thumbnail");
+    let item = library
+        .find_media_by_path(Path::new("F:/music/a.wav"))
+        .expect("find")
+        .expect("row");
+    assert_eq!(item.thumbnail, Some(PathBuf::from("F:/covers/a.jpg")));
+    assert_eq!(item.title, "Alpha");
+    assert_eq!(item.artist.as_deref(), Some("Artist"));
+    assert_eq!(item.duration, Some(Duration::from_secs(12)));
+
+    library
+        .update_thumbnail_path(Path::new("F:/music/a.wav"), None)
+        .expect("clear thumbnail");
+    let item = library
+        .find_media_by_path(Path::new("F:/music/a.wav"))
+        .expect("find")
+        .expect("row");
+    assert!(item.thumbnail.is_none());
+    assert_eq!(item.duration, Some(Duration::from_secs(12)));
+}
+
+#[test]
 fn should_record_progress_and_keep_one_history_row_per_path() {
     let library = SqliteMediaLibrary::open_in_memory().expect("in-memory library");
     let path = Path::new("F:/music/a.wav");

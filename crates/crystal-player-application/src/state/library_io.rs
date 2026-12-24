@@ -5,7 +5,7 @@ use crystal_player_domain::{
     LibraryError, LibraryMedia, MediaLibrary, PlaybackHistoryEntry, PlaybackProgress, ScannedMedia,
     SessionQueue,
 };
-use crystal_player_infrastructure::probe_local_audio;
+use crystal_player_infrastructure::probe_local_media;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -42,12 +42,25 @@ enum LibraryIoJob {
         media_id: i64,
         is_favorite: bool,
     },
+    /// Delete one history row by id.
+    DeleteHistory {
+        id: i64,
+    },
+    /// Delete every history row.
+    ClearHistory,
     /// Load library / history / favorites lists for UI caches.
     LoadCaches(Sender<LibraryCacheSnapshot>),
     /// Load the persisted session queue.
     LoadSession(Sender<Result<SessionQueue, LibraryError>>),
     /// Blocks the caller until previously queued jobs have finished.
     Barrier(Sender<()>),
+}
+
+enum LibraryUpsertJob {
+    /// Probe metadata and upsert opened media.
+    Upsert(Vec<PathBuf>),
+    /// Resolve only a missing video thumbnail for an existing row.
+    RefreshThumbnail(PathBuf),
 }
 
 /// Fast-lane worker for progress, session, favorites and cache reads.
@@ -59,7 +72,7 @@ pub(crate) struct LibraryIoQueue {
     tx: Sender<LibraryIoJob>,
     /// Slow probing / cover extraction / upsert lane, isolated from progress
     /// and session flushes so UI-visible flushes never wait for file probing.
-    upsert_tx: Sender<Vec<PathBuf>>,
+    upsert_tx: Sender<LibraryUpsertJob>,
     library_dirty: Arc<AtomicBool>,
     pending_upserts: Arc<AtomicUsize>,
     /// Favorite toggles still in the fast-lane queue or executing. While > 0,
@@ -117,6 +130,16 @@ impl LibraryIoQueue {
                             // Success or failure: refresh caches so the UI reflects DB truth.
                             dirty.store(true, Ordering::Release);
                         }
+                        LibraryIoJob::DeleteHistory { id } => {
+                            match library.delete_history_entry(id) {
+                                Ok(_) => dirty.store(true, Ordering::Release),
+                                Err(error) => warn!(%error, id, "failed to delete history entry"),
+                            }
+                        }
+                        LibraryIoJob::ClearHistory => match library.clear_history() {
+                            Ok(_) => dirty.store(true, Ordering::Release),
+                            Err(error) => warn!(%error, "failed to clear history"),
+                        },
                         LibraryIoJob::LoadCaches(reply) => {
                             let _ = reply.send(load_cache_snapshot(library.as_ref()));
                         }
@@ -136,23 +159,43 @@ impl LibraryIoQueue {
         // Slow lane: lofty probe + cover extraction + SQLite upsert. Keeping
         // this off the fast lane is what stops a pause/stop/next action from
         // waiting for all newly opened files to be probed.
-        let (upsert_tx, upsert_rx) = mpsc::channel::<Vec<PathBuf>>();
+        let (upsert_tx, upsert_rx) = mpsc::channel::<LibraryUpsertJob>();
         let upsert_dirty = Arc::clone(&library_dirty);
         let pending_upserts = Arc::new(AtomicUsize::new(0));
         let upsert_pending = Arc::clone(&pending_upserts);
         if let Err(error) = std::thread::Builder::new()
             .name("crystal-library-upsert".into())
             .spawn(move || {
-                while let Ok(paths) = upsert_rx.recv() {
-                    let items: Vec<ScannedMedia> = paths
-                        .iter()
-                        .filter_map(|path| probe_local_audio(path))
-                        .collect();
-                    if !items.is_empty() {
-                        match upsert_library.upsert_scanned_media(&items) {
-                            Ok(_) => upsert_dirty.store(true, Ordering::Release),
-                            Err(error) => {
-                                warn!(%error, "failed to upsert opened media into library")
+                while let Ok(job) = upsert_rx.recv() {
+                    match job {
+                        LibraryUpsertJob::Upsert(paths) => {
+                            let items: Vec<ScannedMedia> = paths
+                                .iter()
+                                .filter_map(|path| probe_local_media(path))
+                                .collect();
+                            if !items.is_empty() {
+                                match upsert_library.upsert_scanned_media(&items) {
+                                    Ok(_) => upsert_dirty.store(true, Ordering::Release),
+                                    Err(error) => {
+                                        warn!(%error, "failed to upsert opened media into library")
+                                    }
+                                }
+                            }
+                        }
+                        LibraryUpsertJob::RefreshThumbnail(path) => {
+                            let Some(thumbnail) =
+                                crystal_player_infrastructure::resolve_cover_path(&path)
+                            else {
+                                // Keep the icon placeholder; the next startup may retry
+                                // (for example after a codec or Shell provider is installed).
+                                upsert_pending.fetch_sub(1, Ordering::AcqRel);
+                                continue;
+                            };
+                            match upsert_library.update_thumbnail_path(&path, Some(&thumbnail)) {
+                                Ok(()) => upsert_dirty.store(true, Ordering::Release),
+                                Err(error) => {
+                                    warn!(%error, "failed to update cached video thumbnail")
+                                }
                             }
                         }
                     }
@@ -189,9 +232,26 @@ impl LibraryIoQueue {
             return;
         }
         self.pending_upserts.fetch_add(1, Ordering::AcqRel);
-        if self.upsert_tx.send(paths).is_err() {
+        if self
+            .upsert_tx
+            .send(LibraryUpsertJob::Upsert(paths))
+            .is_err()
+        {
             self.pending_upserts.fetch_sub(1, Ordering::AcqRel);
             warn!("library IO worker is not accepting upsert jobs");
+        }
+    }
+
+    /// Queues a background thumbnail refresh for one existing video row.
+    pub(crate) fn enqueue_refresh_thumbnail(&self, path: PathBuf) {
+        self.pending_upserts.fetch_add(1, Ordering::AcqRel);
+        if self
+            .upsert_tx
+            .send(LibraryUpsertJob::RefreshThumbnail(path))
+            .is_err()
+        {
+            self.pending_upserts.fetch_sub(1, Ordering::AcqRel);
+            warn!("library IO worker is not accepting thumbnail refresh jobs");
         }
     }
 
@@ -215,6 +275,20 @@ impl LibraryIoQueue {
         {
             self.pending_favorite_writes.fetch_sub(1, Ordering::AcqRel);
             warn!("library IO worker is not accepting favorite writes");
+        }
+    }
+
+    /// Queues deletion of one history row (callers update caches optimistically).
+    pub(crate) fn enqueue_delete_history(&self, id: i64) {
+        if self.tx.send(LibraryIoJob::DeleteHistory { id }).is_err() {
+            warn!("library IO worker is not accepting history deletes");
+        }
+    }
+
+    /// Queues clearing of the entire playback history.
+    pub(crate) fn enqueue_clear_history(&self) {
+        if self.tx.send(LibraryIoJob::ClearHistory).is_err() {
+            warn!("library IO worker is not accepting clear-history");
         }
     }
 

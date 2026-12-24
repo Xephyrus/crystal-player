@@ -8,7 +8,7 @@ mod player;
 mod playlist;
 mod settings;
 
-use crystal_player_application::{NavigationSection, PlaybackSnapshot};
+use crystal_player_application::{NavigationSection, PlaybackCommand, PlaybackSnapshot, QueueLane};
 use gpui::{AnyElement, App, Bounds, ClickEvent, IntoElement, Pixels, Window};
 use std::rc::Rc;
 
@@ -19,8 +19,12 @@ use self::{
     library::{LibraryViewHandlers, library_view},
     player::player_view,
     playlist::playlist_view,
-    settings::settings_view,
+    settings::{SettingsHandlers, settings_view},
 };
+
+use crate::components::player::PlaybackControlHandlers;
+pub use history::HistoryHandlers;
+pub use home::HomeHandlers;
 
 /// Simple click callback shared by library/history page actions.
 pub type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
@@ -28,8 +32,15 @@ pub type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>
 /// Click callback that carries a stable library/history row id.
 pub type IdClickHandler = Rc<dyn Fn(i64, &ClickEvent, &mut Window, &mut App) + 'static>;
 
+/// Click callback that carries the queue lane to select.
+pub type LaneClickHandler = Rc<dyn Fn(QueueLane, &ClickEvent, &mut Window, &mut App) + 'static>;
+
 /// Layout bounds callback for the Player video host region.
 pub type BoundsHandler = Rc<dyn Fn(Bounds<Pixels>, &mut Window, &mut App) + 'static>;
+
+/// Settings page callback that dispatches a [`PlaybackCommand`].
+pub type SettingsCommandHandler =
+    Rc<dyn Fn(PlaybackCommand, &ClickEvent, &mut Window, &mut App) + 'static>;
 
 /// Queue / page actions wired by the shell into the content views.
 pub struct ContentHandlers<Select, Clear, Fullscreen> {
@@ -37,12 +48,18 @@ pub struct ContentHandlers<Select, Clear, Fullscreen> {
     pub on_queue_select: Select,
     /// Clear the in-memory queue.
     pub on_clear_queue: Clear,
+    /// Switch the active audio / video queue lane.
+    pub on_select_queue_lane: LaneClickHandler,
     /// Toggle window fullscreen.
     pub on_toggle_fullscreen: Fullscreen,
+    /// Whether the OS window is currently fullscreen (immersive chrome).
+    pub is_fullscreen: bool,
     /// Report the Player artwork / video host layout bounds.
     pub on_video_bounds: BoundsHandler,
     /// Whether video-host attach failed and the Player should fall back to cover art.
     pub video_fallback: bool,
+    /// Toggle play/pause (stage click).
+    pub on_toggle_play: ClickHandler,
     /// Scan the platform Music folder.
     pub on_scan_music: ClickHandler,
     /// Scan the bundled demo folder.
@@ -61,8 +78,22 @@ pub struct ContentHandlers<Select, Clear, Fullscreen> {
     pub on_play_library: IdClickHandler,
     /// Play/resume a history row by id.
     pub on_play_history: IdClickHandler,
+    /// Delete one history row by id.
+    pub on_delete_history: IdClickHandler,
+    /// Clear all history rows.
+    pub on_clear_history: ClickHandler,
     /// Toggle favorite state for a library row by id.
     pub on_toggle_favorite: IdClickHandler,
+    /// Dispatch a settings-related playback command.
+    pub on_settings_command: SettingsCommandHandler,
+    /// Navigate to the Player page (Home shortcut).
+    pub on_go_player: ClickHandler,
+    /// Navigate to the Library page (Home shortcut).
+    pub on_go_library: ClickHandler,
+    /// Navigate to the History page (Home shortcut).
+    pub on_go_history: ClickHandler,
+    /// Load the demo track (Home shortcut).
+    pub on_load_demo: ClickHandler,
 }
 
 /// Renders the main content area for the active navigation section.
@@ -70,6 +101,7 @@ pub fn render_section<Select, Clear, Fullscreen>(
     section: NavigationSection,
     snapshot: &PlaybackSnapshot,
     handlers: ContentHandlers<Select, Clear, Fullscreen>,
+    transport: &PlaybackControlHandlers,
 ) -> AnyElement
 where
     Select: Fn(usize, &ClickEvent, &mut Window, &mut App) + Clone + 'static,
@@ -77,8 +109,19 @@ where
     Fullscreen: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 {
     match section {
-        NavigationSection::Home => home_view().into_any_element(),
-        NavigationSection::Player => player_view(snapshot, handlers).into_any_element(),
+        NavigationSection::Home => home_view(
+            snapshot,
+            HomeHandlers {
+                on_open_files: handlers.on_open_files.clone(),
+                on_load_demo: handlers.on_load_demo,
+                on_go_player: handlers.on_go_player,
+                on_go_library: handlers.on_go_library,
+                on_go_history: handlers.on_go_history,
+                on_play_history: handlers.on_play_history.clone(),
+            },
+        )
+        .into_any_element(),
+        NavigationSection::Player => player_view(snapshot, handlers, transport).into_any_element(),
         NavigationSection::Library => library_view(
             snapshot,
             LibraryViewHandlers {
@@ -95,15 +138,27 @@ where
         )
         .into_any_element(),
         NavigationSection::Playlist => playlist_view(snapshot, handlers).into_any_element(),
-        NavigationSection::History => {
-            history_view(snapshot, handlers.on_play_history).into_any_element()
-        }
+        NavigationSection::History => history_view(
+            snapshot,
+            HistoryHandlers {
+                on_play_history: handlers.on_play_history,
+                on_delete_history: handlers.on_delete_history,
+                on_clear_history: handlers.on_clear_history,
+            },
+        )
+        .into_any_element(),
         NavigationSection::Favorites => favorites_view(
             snapshot,
             handlers.on_play_library,
             handlers.on_toggle_favorite,
         )
         .into_any_element(),
-        NavigationSection::Settings => settings_view().into_any_element(),
+        NavigationSection::Settings => settings_view(
+            &snapshot.settings,
+            SettingsHandlers {
+                on_command: handlers.on_settings_command,
+            },
+        )
+        .into_any_element(),
     }
 }

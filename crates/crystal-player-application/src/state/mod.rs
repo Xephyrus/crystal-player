@@ -9,5 +9,5 @@ mod rules;
 pub use app_state::AppState;
 pub use navigation::{NavigationSection, NavigationState};
 pub use playback_snapshot::{
-    HistoryEntryView, LibraryEntryView, PlaybackSnapshot, QueueEntryView, format_clock,
+    HistoryEntryView, LibraryEntryView, PlaybackSnapshot, QueueEntryView, QueueLane, format_clock,
 };

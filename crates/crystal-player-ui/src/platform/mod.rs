@@ -4,10 +4,10 @@
 mod video_host;
 
 #[cfg(windows)]
-pub use video_host::{VideoHost, parent_hwnd_from_window};
+pub use video_host::{OVERLAY_CUTOUT_LOGICAL, VideoHost, parent_hwnd_from_window};
 
 #[cfg(not(windows))]
 mod video_host_stub;
 
 #[cfg(not(windows))]
-pub use video_host_stub::{VideoHost, parent_hwnd_from_window};
+pub use video_host_stub::{OVERLAY_CUTOUT_LOGICAL, VideoHost, parent_hwnd_from_window};

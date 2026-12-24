@@ -1,6 +1,45 @@
 use super::*;
 
 #[test]
+fn should_shuffle_to_a_different_in_bounds_queue_index() {
+    for len in 2..=8 {
+        for current in 0..len {
+            for seed in [0u128, 1, 12_345_678, u128::MAX] {
+                let next = shuffled_next_index(len, current, seed);
+                assert!(next < len);
+                assert_ne!(next, current);
+            }
+        }
+    }
+}
+
+#[test]
+fn should_keep_current_lane_when_demo_load_fails() {
+    let mut state = AppState::with_engine(Box::new(FailingLoadEngine::always_fail()));
+    state.push_on_lane(
+        QueueLane::Video,
+        MediaItem::from_file_path(PathBuf::from("F:/clips/clip.mp4")),
+        true,
+    );
+    assert_eq!(state.active_lane(), QueueLane::Video);
+
+    let error = state
+        .execute_playback(PlaybackCommand::LoadDemo)
+        .expect_err("demo load should fail");
+    assert!(matches!(error, PlaybackCommandError::Engine(_)));
+    assert_eq!(
+        state.active_lane(),
+        QueueLane::Video,
+        "failed LoadDemo must not swap lanes"
+    );
+    let snapshot = state.playback_snapshot();
+    assert_eq!(snapshot.queue_lane, QueueLane::Video);
+    assert_eq!(snapshot.queue.len(), 1);
+    assert!(snapshot.queue[0].is_video);
+    assert!(snapshot.queue[0].is_current);
+}
+
+#[test]
 fn should_load_demo_and_navigate_to_player() {
     let mut state = test_state();
     state
@@ -20,8 +59,8 @@ fn should_load_demo_and_navigate_to_player() {
             .current_media
             .as_ref()
             .and_then(|media| media.thumbnail.as_ref())
-            .is_none(),
-        "LoadDemo leaves cover to the shell background resolver"
+            .is_some(),
+        "LoadDemo stamps resources/images/sound.png as the audio cover"
     );
 }
 
@@ -143,6 +182,71 @@ fn should_not_duplicate_demo_in_queue_on_reload() {
         "Load Demo must reuse the existing demo queue row"
     );
     assert_eq!(state.playback_snapshot().state, PlaybackState::Playing);
+}
+
+#[test]
+fn should_reuse_demo_row_on_stashed_audio_lane_and_switch_lanes() {
+    let demo = resolve_demo_media_path().expect("demo path");
+    let demo_item = MediaItem::from_file_path(absolute_library_path(&demo));
+    let mut state = test_state();
+    // Start on a video queue; put the demo row into the inactive audio lane.
+    state.push_on_lane(
+        QueueLane::Video,
+        MediaItem::from_file_path(PathBuf::from("F:/clips/clip.mp4")),
+        true,
+    );
+    state.push_on_lane(QueueLane::Audio, demo_item, false);
+    assert_eq!(state.active_lane(), QueueLane::Video);
+
+    state
+        .execute_playback(PlaybackCommand::LoadDemo)
+        .expect("load demo from inactive lane");
+    let snapshot = state.playback_snapshot();
+    assert_eq!(snapshot.queue_lane, QueueLane::Audio);
+    assert_eq!(snapshot.queue.len(), 1, "demo row must be reused");
+    assert!(snapshot.queue[0].is_current);
+    assert_eq!(snapshot.state, PlaybackState::Playing);
+
+    state.activate_lane(QueueLane::Video);
+    let video = state.playback_snapshot();
+    assert_eq!(video.queue_lane, QueueLane::Video);
+    assert_eq!(video.queue.len(), 1, "inactive video lane must survive");
+}
+
+#[test]
+fn should_switch_viewed_queue_lane_without_losing_either_lane() {
+    let mut state = test_state();
+    state.push_on_lane(
+        QueueLane::Audio,
+        MediaItem::from_file_path(PathBuf::from("F:/music/song.wav")),
+        true,
+    );
+    state.push_on_lane(
+        QueueLane::Video,
+        MediaItem::from_file_path(PathBuf::from("F:/clips/clip.mp4")),
+        true,
+    );
+    assert_eq!(state.active_lane(), QueueLane::Video);
+
+    state
+        .execute_playback(PlaybackCommand::SelectQueueLane(QueueLane::Audio))
+        .expect("switch view to audio lane");
+    let audio = state.playback_snapshot();
+    assert_eq!(audio.queue_lane, QueueLane::Audio);
+    assert_eq!(audio.queue.len(), 1);
+    assert_eq!(audio.audio_queue_len, 1);
+    assert_eq!(audio.video_queue_len, 1);
+    assert!(!audio.queue[0].is_video);
+
+    state
+        .execute_playback(PlaybackCommand::SelectQueueLane(QueueLane::Video))
+        .expect("switch view back to video lane");
+    let video = state.playback_snapshot();
+    assert_eq!(video.queue_lane, QueueLane::Video);
+    assert_eq!(video.queue.len(), 1);
+    assert!(video.queue[0].is_video);
+    assert_eq!(video.audio_queue_len, 1);
+    assert_eq!(video.video_queue_len, 1);
 }
 
 #[test]

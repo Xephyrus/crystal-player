@@ -13,7 +13,52 @@ use gpui::{bounds, point, px, size};
 use std::env;
 use std::thread;
 use std::time::{Duration, Instant};
-use windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow;
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DestroyWindow, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+};
+use windows::core::w;
+
+/// Private off-screen parent for the test child HWND.
+///
+/// Do not attach the video host to the real desktop window: if a smoke run is
+/// interrupted while libmpv is initializing, a visible desktop child would
+/// remain on screen and can confuse Explorer's taskbar rendering. This hidden
+/// popup is owned by the test process and disappears with it.
+struct SmokeParent(HWND);
+
+impl Drop for SmokeParent {
+    fn drop(&mut self) {
+        if !self.0.0.is_null() {
+            // SAFETY: `self.0` is the test-owned window created below.
+            unsafe {
+                let _ = DestroyWindow(self.0);
+            }
+        }
+    }
+}
+
+fn create_smoke_parent() -> windows::core::Result<SmokeParent> {
+    // SAFETY: all string/pointer parameters are static or null; the returned
+    // HWND is owned by the guard and destroyed on drop.
+    let hwnd = unsafe {
+        CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            w!("STATIC"),
+            w!("Crystal Player video smoke"),
+            WS_POPUP,
+            -32000,
+            -32000,
+            320,
+            180,
+            None,
+            None,
+            None,
+            None,
+        )?
+    };
+    Ok(SmokeParent(hwnd))
+}
 
 #[test]
 fn should_embed_real_mpv_video_into_video_host_hwnd() {
@@ -31,11 +76,11 @@ fn should_embed_real_mpv_video_into_video_host_hwnd() {
         created.startup_notice
     );
 
-    let parent = unsafe { GetDesktopWindow() };
-    let mut host = VideoHost::create(parent.0 as u64).expect("create video host child");
+    let parent = create_smoke_parent().expect("create hidden smoke-test parent window");
+    let mut host = VideoHost::create(parent.0.0 as u64).expect("create video host child");
     let host_bounds = bounds(point(px(0.0), px(0.0)), size(px(320.0), px(180.0)));
     assert!(
-        host.set_bounds(host_bounds, 1.0, true)
+        host.set_bounds(host_bounds, 1.0, true, 0.0)
             .expect("show video host")
     );
 
@@ -107,7 +152,7 @@ fn should_embed_real_mpv_video_into_video_host_hwnd() {
     engine.stop().expect("stop lavfi video");
 
     assert!(
-        host.set_bounds(host_bounds, 1.0, false)
+        host.set_bounds(host_bounds, 1.0, false, 0.0)
             .expect("hide video host")
     );
     drop(host);

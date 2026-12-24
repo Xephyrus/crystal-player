@@ -186,7 +186,7 @@ fn should_skip_leading_unplayable_file_and_open_next() {
     assert_eq!(snapshot.state, PlaybackState::Playing);
     assert!(snapshot.queue[0].is_current);
     let message = snapshot.library_message.expect("skip notice");
-    assert!(message.contains("skipped"), "{message}");
+    assert!(message.contains("跳过"), "{message}");
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -302,7 +302,7 @@ fn should_skip_leading_audio_file_when_engine_load_fails() {
     assert_eq!(snapshot.queue.len(), 1);
     assert_eq!(snapshot.state, PlaybackState::Playing);
     let message = snapshot.library_message.expect("skip notice");
-    assert!(message.contains("skipped"), "{message}");
+    assert!(message.contains("跳过"), "{message}");
 
     let _ = fs::remove_dir_all(&dir);
 }

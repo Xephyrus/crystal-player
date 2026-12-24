@@ -8,7 +8,7 @@ pub fn empty_state(
     title: impl Into<SharedString>,
     description: impl Into<SharedString>,
 ) -> impl IntoElement {
-    let theme = Theme;
+    let theme = Theme::current();
 
     div()
         .flex()

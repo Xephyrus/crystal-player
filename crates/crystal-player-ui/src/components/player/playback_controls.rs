@@ -1,9 +1,12 @@
-//! Bottom playback control bar (Phase 3.1).
+//! Bottom / stage playback control bar — icon transport + tooltips.
 
-use crate::components::common::TextTooltip;
+use crate::components::common::{TextTooltip, icon_button};
+use crate::components::icons::IconName;
+use crate::i18n;
 use crate::theme::{
-    FONT_BODY, FONT_CAPTION, PLAYBACK_BAR_HEIGHT, RADIUS_MD, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3,
-    SPACE_4, Theme, font_size, radius, size_px, space,
+    CONTROL_HIT, FONT_BODY, FONT_CAPTION, PLAYBACK_BAR_HEIGHT, RADIUS_MD, RADIUS_SM, SPACE_1,
+    SPACE_2, SPACE_3, SPACE_4, TRACK_HEIGHT_PROGRESS, TRACK_HEIGHT_VOLUME, Theme, font_size,
+    radius, size_px, space,
 };
 use crystal_player_application::PlaybackSnapshot;
 use gpui::{
@@ -12,126 +15,303 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// Callbacks wired by the shell into the control bar.
-#[allow(clippy::type_complexity)]
-pub struct PlaybackControlHandlers<
-    Toggle,
-    Stop,
-    Load,
-    Prev,
-    Next,
-    SeekBack,
-    SeekFwd,
-    Mute,
-    VolDown,
-    VolUp,
-    CycleSpeed,
-    ProgDown,
-    VolTrackDown,
-    ProgBounds,
-    VolBounds,
-> {
-    pub on_toggle: Toggle,
-    pub on_stop: Stop,
-    pub on_load_demo: Load,
-    pub on_previous: Prev,
-    pub on_next: Next,
-    pub on_seek_back: SeekBack,
-    pub on_seek_forward: SeekFwd,
-    pub on_toggle_mute: Mute,
-    pub on_volume_down: VolDown,
-    pub on_volume_up: VolUp,
-    pub on_cycle_speed: CycleSpeed,
-    pub on_progress_down: ProgDown,
-    pub on_volume_track_down: VolTrackDown,
-    pub on_progress_bounds: ProgBounds,
-    pub on_volume_bounds: VolBounds,
-    /// Cancels an in-flight non-blocking media load.
-    pub on_cancel_load: Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
+/// Simple click callback shared by transport controls.
+pub type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+/// Layout bounds callback for scrubber tracks.
+pub type BoundsHandler = Rc<dyn Fn(Bounds<Pixels>, &mut Window, &mut App) + 'static>;
+/// Mouse-down callback shared by scrubber tracks.
+pub type TrackDownHandler = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>;
+
+/// Callbacks wired by the shell into the control bar / stage strip.
+pub struct PlaybackControlHandlers {
+    pub on_toggle: ClickHandler,
+    pub on_stop: ClickHandler,
+    pub on_load_demo: ClickHandler,
+    pub on_previous: ClickHandler,
+    pub on_next: ClickHandler,
+    pub on_seek_back: ClickHandler,
+    pub on_seek_forward: ClickHandler,
+    pub on_toggle_mute: ClickHandler,
+    pub on_volume_down: ClickHandler,
+    pub on_volume_up: ClickHandler,
+    pub on_cycle_speed: ClickHandler,
+    pub on_progress_down: TrackDownHandler,
+    pub on_volume_track_down: TrackDownHandler,
+    pub on_progress_bounds: BoundsHandler,
+    pub on_volume_bounds: BoundsHandler,
+    pub on_cancel_load: ClickHandler,
+}
+
+/// Layout style for the shared transport chrome.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ControlsLayout {
+    /// Global bottom bar (title + transport + volume).
+    BottomBar,
+    /// Compact strip under the Player stage (no side title column).
+    StageStrip,
 }
 
 /// Renders the bottom playback controls bar with progress and volume tracks.
-#[allow(clippy::type_complexity)]
-pub fn playback_controls<
-    Toggle,
-    Stop,
-    Load,
-    Prev,
-    Next,
-    SeekBack,
-    SeekFwd,
-    Mute,
-    VolDown,
-    VolUp,
-    CycleSpeed,
-    ProgDown,
-    VolTrackDown,
-    ProgBounds,
-    VolBounds,
->(
+pub fn playback_controls(
     snapshot: &PlaybackSnapshot,
     status_message: Option<&str>,
-    handlers: PlaybackControlHandlers<
-        Toggle,
-        Stop,
-        Load,
-        Prev,
-        Next,
-        SeekBack,
-        SeekFwd,
-        Mute,
-        VolDown,
-        VolUp,
-        CycleSpeed,
-        ProgDown,
-        VolTrackDown,
-        ProgBounds,
-        VolBounds,
-    >,
-) -> impl IntoElement
-where
-    Toggle: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    Stop: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    Load: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    Prev: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    Next: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    SeekBack: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    SeekFwd: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    Mute: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    VolDown: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    VolUp: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    CycleSpeed: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ProgDown: Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
-    VolTrackDown: Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
-    ProgBounds: Fn(Bounds<Pixels>, &mut Window, &mut App) + 'static,
-    VolBounds: Fn(Bounds<Pixels>, &mut Window, &mut App) + 'static,
-{
-    let theme = Theme;
-    let title: SharedString = snapshot.title().into();
-    let state_label: SharedString = if snapshot.is_load_pending {
-        "Loading…".into()
+    handlers: &PlaybackControlHandlers,
+) -> impl IntoElement {
+    playback_controls_layout(
+        snapshot,
+        status_message,
+        ControlsLayout::BottomBar,
+        handlers,
+    )
+}
+
+/// Stage-local transport used under the Player artwork / video host.
+pub fn stage_playback_controls(
+    snapshot: &PlaybackSnapshot,
+    handlers: &PlaybackControlHandlers,
+) -> impl IntoElement {
+    playback_controls_layout(snapshot, None, ControlsLayout::StageStrip, handlers)
+}
+
+fn playback_controls_layout(
+    snapshot: &PlaybackSnapshot,
+    status_message: Option<&str>,
+    layout: ControlsLayout,
+    handlers: &PlaybackControlHandlers,
+) -> gpui::AnyElement {
+    let theme = Theme::current();
+    let title: SharedString = if snapshot.current_media.is_some() {
+        snapshot.title().into()
     } else {
-        snapshot.state_label().into()
+        i18n::NO_MEDIA().into()
     };
+    let state_label: SharedString = i18n::snapshot_state_label(snapshot).into();
     let position_label: SharedString = snapshot.position_label().into();
     let duration_label: SharedString = snapshot.duration_label().into();
     let status: Option<SharedString> = status_message.map(SharedString::from);
-    let play_label: SharedString = if snapshot.is_playing() {
-        "Pause".into()
+    let play_icon = if snapshot.is_playing() {
+        IconName::Pause
     } else {
-        "Play".into()
+        IconName::Play
     };
-    let mute_label: SharedString = if snapshot.is_muted {
-        "Unmute".into()
+    let mute_icon = if snapshot.is_muted {
+        IconName::VolumeX
     } else {
-        "Mute".into()
+        IconName::Volume2
     };
     let volume_label: SharedString = format!("{:.0}%", snapshot.volume * 100.0).into();
     let speed_label: SharedString = format!("{:.2}x", snapshot.speed).into();
     let progress = snapshot.progress_ratio();
     let volume = snapshot.volume.clamp(0.0, 1.0);
     let can_seek = snapshot.duration.is_some() && snapshot.current_media.is_some();
+    let is_stage = layout == ControlsLayout::StageStrip;
+
+    let on_toggle = handlers.on_toggle.clone();
+    let on_stop = handlers.on_stop.clone();
+    let on_load_demo = handlers.on_load_demo.clone();
+    let on_previous = handlers.on_previous.clone();
+    let on_next = handlers.on_next.clone();
+    let on_seek_back = handlers.on_seek_back.clone();
+    let on_seek_forward = handlers.on_seek_forward.clone();
+    let on_toggle_mute = handlers.on_toggle_mute.clone();
+    let on_volume_down = handlers.on_volume_down.clone();
+    let on_volume_up = handlers.on_volume_up.clone();
+    let on_cycle_speed = handlers.on_cycle_speed.clone();
+    let on_progress_down = handlers.on_progress_down.clone();
+    let on_volume_track_down = handlers.on_volume_track_down.clone();
+    let on_progress_bounds = handlers.on_progress_bounds.clone();
+    let on_volume_bounds = handlers.on_volume_bounds.clone();
     let on_cancel_load = handlers.on_cancel_load.clone();
+
+    let progress_row = div()
+        .flex()
+        .items_center()
+        .gap(space(SPACE_3))
+        .child(
+            div()
+                .text_size(font_size(FONT_CAPTION))
+                .text_color(theme.text_muted())
+                .min_w(size_px(52.0))
+                .child(position_label),
+        )
+        .child(progress_track(
+            progress,
+            can_seek,
+            theme,
+            on_progress_down,
+            on_progress_bounds,
+        ))
+        .child(
+            div()
+                .text_size(font_size(FONT_CAPTION))
+                .text_color(theme.text_muted())
+                .min_w(size_px(52.0))
+                .child(duration_label),
+        );
+
+    // Fixed-width cancel slot so pending-load does not shift the transport row.
+    let cancel_slot = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .w(size_px(CONTROL_HIT))
+        .h(size_px(CONTROL_HIT))
+        .when(snapshot.is_load_pending, {
+            let on_cancel_load = on_cancel_load.clone();
+            move |slot| {
+                slot.child(icon_button(
+                    "ctrl-cancel-load",
+                    IconName::X,
+                    i18n::TIP_CANCEL_LOAD(),
+                    theme.bg_tertiary(),
+                    true,
+                    move |event, window, app| on_cancel_load(event, window, app),
+                ))
+            }
+        });
+
+    let transport = div()
+        .flex()
+        .items_center()
+        .gap(space(SPACE_2))
+        .child(cancel_slot)
+        // Stage strip stays stable — load demo lives on Home / bottom bar only.
+        .when(!is_stage, |row| {
+            row.child(text_control_button(
+                "ctrl-load-demo",
+                i18n::BTN_LOAD_DEMO(),
+                i18n::TIP_LOAD_DEMO(),
+                theme.bg_tertiary(),
+                true,
+                move |e, w, a| on_load_demo(e, w, a),
+            ))
+        })
+        .child(icon_button(
+            "ctrl-prev",
+            IconName::SkipBack,
+            i18n::TIP_PREV(),
+            theme.bg_tertiary(),
+            snapshot.has_previous,
+            move |e, w, a| on_previous(e, w, a),
+        ))
+        .child(icon_button(
+            "ctrl-seek-back",
+            IconName::Rewind,
+            i18n::TIP_SEEK_BACK(),
+            theme.bg_tertiary(),
+            true,
+            move |e, w, a| on_seek_back(e, w, a),
+        ))
+        .child(icon_button(
+            "ctrl-stop",
+            IconName::Square,
+            i18n::TIP_STOP(),
+            theme.bg_tertiary(),
+            true,
+            move |e, w, a| on_stop(e, w, a),
+        ))
+        .child(icon_button(
+            "ctrl-play",
+            play_icon,
+            i18n::TIP_PLAY_PAUSE(),
+            theme.accent(),
+            true,
+            move |e, w, a| on_toggle(e, w, a),
+        ))
+        .child(icon_button(
+            "ctrl-seek-forward",
+            IconName::FastForward,
+            i18n::TIP_SEEK_FORWARD(),
+            theme.bg_tertiary(),
+            true,
+            move |e, w, a| on_seek_forward(e, w, a),
+        ))
+        .child(icon_button(
+            "ctrl-next",
+            IconName::SkipForward,
+            i18n::TIP_NEXT(),
+            theme.bg_tertiary(),
+            snapshot.has_next,
+            move |e, w, a| on_next(e, w, a),
+        ))
+        .child(text_control_button(
+            "ctrl-speed",
+            speed_label,
+            i18n::TIP_CYCLE_SPEED(),
+            theme.bg_tertiary(),
+            true,
+            move |e, w, a| on_cycle_speed(e, w, a),
+        ));
+
+    let volume_row = div()
+        .flex()
+        .items_center()
+        .gap(space(SPACE_2))
+        .min_w(size_px(200.0))
+        .child(icon_button(
+            "ctrl-mute",
+            mute_icon,
+            i18n::TIP_MUTE(),
+            theme.bg_tertiary(),
+            true,
+            move |e, w, a| on_toggle_mute(e, w, a),
+        ))
+        .child(icon_button(
+            "ctrl-volume-down",
+            IconName::Minus,
+            i18n::TIP_VOLUME_DOWN(),
+            theme.bg_tertiary(),
+            true,
+            move |e, w, a| on_volume_down(e, w, a),
+        ))
+        .child(volume_track(
+            volume,
+            theme,
+            on_volume_track_down,
+            on_volume_bounds,
+        ))
+        .child(icon_button(
+            "ctrl-volume-up",
+            IconName::Plus,
+            i18n::TIP_VOLUME_UP(),
+            theme.bg_tertiary(),
+            true,
+            move |e, w, a| on_volume_up(e, w, a),
+        ))
+        .child(
+            div()
+                .text_size(font_size(FONT_CAPTION))
+                .text_color(theme.text_secondary())
+                .min_w(size_px(36.0))
+                .child(volume_label),
+        );
+
+    if is_stage {
+        return div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .gap(space(SPACE_2))
+            .px(space(SPACE_2))
+            .py(space(SPACE_2))
+            .rounded(radius(RADIUS_MD))
+            .bg(theme.bg_secondary())
+            .border_1()
+            .border_color(theme.border())
+            .child(progress_row)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .w_full()
+                    .gap(space(SPACE_3))
+                    .child(transport)
+                    .child(volume_row),
+            )
+            .into_any_element();
+    }
 
     div()
         .flex()
@@ -145,33 +325,7 @@ where
         .bg(theme.bg_secondary())
         .border_t_1()
         .border_color(theme.border())
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(space(SPACE_3))
-                .child(
-                    div()
-                        .text_size(font_size(FONT_CAPTION))
-                        .text_color(theme.text_muted())
-                        .min_w(size_px(44.0))
-                        .child(position_label),
-                )
-                .child(progress_track(
-                    progress,
-                    can_seek,
-                    theme,
-                    handlers.on_progress_down,
-                    handlers.on_progress_bounds,
-                ))
-                .child(
-                    div()
-                        .text_size(font_size(FONT_CAPTION))
-                        .text_color(theme.text_muted())
-                        .min_w(size_px(44.0))
-                        .child(duration_label),
-                ),
-        )
+        .child(progress_row)
         .child(
             div()
                 .flex()
@@ -207,140 +361,18 @@ where
                             )
                         }),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(space(SPACE_2))
-                        .when(snapshot.is_load_pending, move |row| {
-                            let on_cancel_load = on_cancel_load.clone();
-                            row.child(control_button(
-                                "ctrl-cancel-load",
-                                "Cancel Load",
-                                "Cancel in-flight media load",
-                                theme.bg_tertiary(),
-                                true,
-                                move |event, window, app| on_cancel_load(event, window, app),
-                            ))
-                        })
-                        .child(control_button(
-                            "ctrl-load-demo",
-                            "Load Demo",
-                            "Load bundled demo track",
-                            theme.bg_tertiary(),
-                            true,
-                            handlers.on_load_demo,
-                        ))
-                        .child(control_button(
-                            "ctrl-prev",
-                            "Prev",
-                            "Previous track (P)",
-                            theme.bg_tertiary(),
-                            snapshot.has_previous,
-                            handlers.on_previous,
-                        ))
-                        .child(control_button(
-                            "ctrl-seek-back",
-                            "-10s",
-                            "Seek back 10 seconds (←)",
-                            theme.bg_tertiary(),
-                            true,
-                            handlers.on_seek_back,
-                        ))
-                        .child(control_button(
-                            "ctrl-stop",
-                            "Stop",
-                            "Stop playback (S)",
-                            theme.bg_tertiary(),
-                            true,
-                            handlers.on_stop,
-                        ))
-                        .child(control_button(
-                            "ctrl-play",
-                            play_label,
-                            "Play / Pause (Space)",
-                            theme.accent(),
-                            true,
-                            handlers.on_toggle,
-                        ))
-                        .child(control_button(
-                            "ctrl-seek-forward",
-                            "+10s",
-                            "Seek forward 10 seconds (→)",
-                            theme.bg_tertiary(),
-                            true,
-                            handlers.on_seek_forward,
-                        ))
-                        .child(control_button(
-                            "ctrl-next",
-                            "Next",
-                            "Next track (N)",
-                            theme.bg_tertiary(),
-                            snapshot.has_next,
-                            handlers.on_next,
-                        ))
-                        .child(control_button(
-                            "ctrl-speed",
-                            speed_label,
-                            "Cycle playback speed ([ / ])",
-                            theme.bg_tertiary(),
-                            true,
-                            handlers.on_cycle_speed,
-                        )),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(space(SPACE_2))
-                        .min_w(size_px(220.0))
-                        .child(control_button(
-                            "ctrl-mute",
-                            mute_label,
-                            "Mute / Unmute (M)",
-                            theme.bg_tertiary(),
-                            true,
-                            handlers.on_toggle_mute,
-                        ))
-                        .child(control_button(
-                            "ctrl-volume-down",
-                            "−",
-                            "Volume down (↓)",
-                            theme.bg_tertiary(),
-                            true,
-                            handlers.on_volume_down,
-                        ))
-                        .child(volume_track(
-                            volume,
-                            theme,
-                            handlers.on_volume_track_down,
-                            handlers.on_volume_bounds,
-                        ))
-                        .child(control_button(
-                            "ctrl-volume-up",
-                            "+",
-                            "Volume up (↑)",
-                            theme.bg_tertiary(),
-                            true,
-                            handlers.on_volume_up,
-                        ))
-                        .child(
-                            div()
-                                .text_size(font_size(FONT_CAPTION))
-                                .text_color(theme.text_secondary())
-                                .min_w(size_px(36.0))
-                                .child(volume_label),
-                        ),
-                ),
+                .child(transport)
+                .child(volume_row),
         )
+        .into_any_element()
 }
 
 fn progress_track(
     progress: f32,
     interactive: bool,
     theme: Theme,
-    on_down: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
-    on_bounds: impl Fn(Bounds<Pixels>, &mut Window, &mut App) + 'static,
+    on_down: TrackDownHandler,
+    on_bounds: BoundsHandler,
 ) -> impl IntoElement {
     let fill = progress.clamp(0.0, 1.0);
 
@@ -348,40 +380,49 @@ fn progress_track(
         .id("progress-track")
         .relative()
         .flex_1()
-        .h(px(10.0))
-        .rounded(radius(RADIUS_SM))
-        .bg(theme.bg_tertiary())
-        .overflow_hidden()
+        // Larger hit area; visual track stays TRACK_HEIGHT_PROGRESS via inner fill row.
+        .h(px(14.0))
+        .flex()
+        .items_center()
+        .cursor_pointer()
         .when(interactive, |this| {
-            this.cursor_pointer()
-                .on_mouse_down(MouseButton::Left, on_down)
+            this.on_mouse_down(MouseButton::Left, move |e, w, a| on_down(e, w, a))
         })
         .child(
             div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .h_full()
-                .w(relative(fill))
-                .bg(theme.accent()),
-        )
-        .child(
-            canvas(
-                move |bounds, window, cx| {
-                    on_bounds(bounds, window, cx);
-                },
-                |_bounds, (), _window, _cx| {},
-            )
-            .absolute()
-            .size_full(),
+                .relative()
+                .w_full()
+                .h(px(TRACK_HEIGHT_PROGRESS))
+                .rounded(radius(RADIUS_SM))
+                .bg(theme.bg_tertiary())
+                .overflow_hidden()
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .h_full()
+                        .w(relative(fill))
+                        .bg(theme.accent()),
+                )
+                .child(
+                    canvas(
+                        move |bounds, window, cx| {
+                            on_bounds(bounds, window, cx);
+                        },
+                        |_bounds, (), _window, _cx| {},
+                    )
+                    .absolute()
+                    .size_full(),
+                ),
         )
 }
 
 fn volume_track(
     volume: f32,
     theme: Theme,
-    on_down: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
-    on_bounds: impl Fn(Bounds<Pixels>, &mut Window, &mut App) + 'static,
+    on_down: TrackDownHandler,
+    on_bounds: BoundsHandler,
 ) -> impl IntoElement {
     let fill = volume.clamp(0.0, 1.0);
 
@@ -389,34 +430,42 @@ fn volume_track(
         .id("volume-track")
         .relative()
         .w(size_px(88.0))
-        .h(px(8.0))
-        .rounded(radius(RADIUS_SM))
-        .bg(theme.bg_tertiary())
-        .overflow_hidden()
+        .h(px(14.0))
+        .flex()
+        .items_center()
         .cursor_pointer()
-        .on_mouse_down(MouseButton::Left, on_down)
+        .on_mouse_down(MouseButton::Left, move |e, w, a| on_down(e, w, a))
         .child(
             div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .h_full()
-                .w(relative(fill))
-                .bg(theme.success()),
-        )
-        .child(
-            canvas(
-                move |bounds, window, cx| {
-                    on_bounds(bounds, window, cx);
-                },
-                |_bounds, (), _window, _cx| {},
-            )
-            .absolute()
-            .size_full(),
+                .relative()
+                .w_full()
+                .h(px(TRACK_HEIGHT_VOLUME))
+                .rounded(radius(RADIUS_SM))
+                .bg(theme.bg_tertiary())
+                .overflow_hidden()
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .h_full()
+                        .w(relative(fill))
+                        .bg(theme.accent()),
+                )
+                .child(
+                    canvas(
+                        move |bounds, window, cx| {
+                            on_bounds(bounds, window, cx);
+                        },
+                        |_bounds, (), _window, _cx| {},
+                    )
+                    .absolute()
+                    .size_full(),
+                ),
         )
 }
 
-fn control_button(
+fn text_control_button(
     id: &'static str,
     label: impl Into<SharedString>,
     tooltip: impl Into<SharedString>,
@@ -424,13 +473,11 @@ fn control_button(
     enabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let theme = Theme;
+    let theme = Theme::current();
     let label = label.into();
     let tooltip = tooltip.into();
 
     div()
-        // Callers pass a stable, unique id so changing the label (Play/Pause,
-        // Mute/Unmute, speed) does not remount state or collide with siblings.
         .id(id)
         .px(space(SPACE_3))
         .py(space(SPACE_2))

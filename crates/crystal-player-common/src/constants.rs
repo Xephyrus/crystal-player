@@ -52,11 +52,20 @@ pub fn cycle_playback_speed(current: f64, forward: bool) -> f64 {
     presets[next]
 }
 
-/// Product display name.
+/// Product display name (logs / identity; UI chrome uses Chinese via `crystal-player-ui::i18n`).
 pub const APP_NAME: &str = "Crystal Player";
 
-/// Application window title.
-pub const APP_WINDOW_TITLE: &str = "Crystal Player";
+/// Application window title shown in the OS title bar.
+pub const APP_WINDOW_TITLE: &str = "水晶播放器";
+
+/// Brand logo path relative to the workspace / process working directory.
+pub const BRAND_LOGO_RELATIVE_PATH: &str = "resources/images/logo.png";
+
+/// Windows application icon (embedded into the exe via `crystal-player-app` build.rs).
+pub const APP_ICON_RELATIVE_PATH: &str = "resources/icons/app.ico";
+
+/// User settings file name under the config directory.
+pub const SETTINGS_FILE_NAME: &str = "settings.toml";
 
 /// Reverse-DNS application identifier.
 pub const APP_ID: &str = "com.crystalplayer.app";
@@ -67,13 +76,14 @@ pub const CONFIG_DIR_NAME: &str = "crystal-player";
 /// SQLite database file name stored under the config directory.
 pub const DATABASE_FILE_NAME: &str = "crystal_player.db";
 
-/// Demo media path relative to the workspace / process working directory.
-///
-/// Place a local audio file here for `Load Demo` with the real mpv backend.
-pub const DEMO_MEDIA_RELATIVE_PATH: &str = "resources/demo/sample.wav";
+/// Preferred demo media (hosted outside git; see `resources/audio/README.md`).
+pub const DEMO_MEDIA_RELATIVE_PATH: &str = "resources/audio/Sia-Unstoppable.mp3";
 
-/// Demo cover art path relative to the workspace / process working directory.
-pub const DEMO_COVER_RELATIVE_PATH: &str = "resources/demo/cover.png";
+/// Offline / CI fallback when the preferred demo MP3 is not present.
+pub const DEMO_MEDIA_FALLBACK_RELATIVE_PATH: &str = "resources/demo/sample.wav";
+
+/// Default audio cover art (optimized PNG under `resources/images/`).
+pub const DEMO_COVER_RELATIVE_PATH: &str = "resources/images/sound.png";
 
 #[cfg(test)]
 mod tests {

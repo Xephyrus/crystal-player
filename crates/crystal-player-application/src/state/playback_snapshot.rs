@@ -1,8 +1,19 @@
 //! Read-only playback snapshot for UI consumption.
 
+use crate::settings::AppSettings;
 use crystal_player_domain::{MediaItem, MediaSource, PlaybackState};
 use std::sync::Arc;
 use std::time::Duration;
+
+/// Which playlist lane is currently active (audio and video stay separate).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum QueueLane {
+    /// Local audio / streams without a video track.
+    #[default]
+    Audio,
+    /// Local video (and streams that expose a video track).
+    Video,
+}
 
 /// One row in the UI-facing playback queue.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,6 +24,12 @@ pub struct QueueEntryView {
     pub title: String,
     /// Whether this entry is the current selection.
     pub is_current: bool,
+    /// Whether this row is a video container (by extension / URL lane hint).
+    pub is_video: bool,
+    /// Whether this row is an http(s) stream rather than a local file.
+    pub is_stream: bool,
+    /// Optional cover / video-frame thumbnail on disk.
+    pub thumbnail: Option<std::path::PathBuf>,
 }
 
 /// One row in the Library page.
@@ -22,8 +39,12 @@ pub struct LibraryEntryView {
     pub id: i64,
     /// Display title.
     pub title: String,
-    /// Artist / album subtitle, or a placeholder when untagged.
+    /// Artist / album subtitle when tagged; empty when untagged (UI fills kind label).
     pub subtitle: String,
+    /// Whether this row is a video container (by extension); UI localizes the kind.
+    pub is_video: bool,
+    /// Optional on-disk cover / video-frame thumbnail.
+    pub thumbnail: Option<std::path::PathBuf>,
     /// Preformatted duration clock.
     pub duration_label: String,
     /// Whether this row is favorited.
@@ -41,6 +62,10 @@ pub struct HistoryEntryView {
     pub progress_label: String,
     /// Whether this row is an http(s) stream rather than a local file.
     pub is_stream: bool,
+    /// Whether the local source is a video container (by extension).
+    pub is_video: bool,
+    /// Optional cover / video-frame thumbnail when known from the library cache.
+    pub thumbnail: Option<std::path::PathBuf>,
 }
 
 /// Immutable view of playback state used by the presentation layer.
@@ -60,8 +85,14 @@ pub struct PlaybackSnapshot {
     pub speed: f64,
     /// Whether audio is muted.
     pub is_muted: bool,
-    /// Queue rows for the Player / Playlist pages.
+    /// Queue rows for the Player / Playlist pages (active lane only).
     pub queue: Vec<QueueEntryView>,
+    /// Whether the active queue is the audio or video playlist.
+    pub queue_lane: QueueLane,
+    /// Number of rows in the audio queue lane, active or stashed.
+    pub audio_queue_len: usize,
+    /// Number of rows in the video queue lane, active or stashed.
+    pub video_queue_len: usize,
     /// Whether previous track is available.
     pub has_previous: bool,
     /// Whether next track is available.
@@ -82,6 +113,10 @@ pub struct PlaybackSnapshot {
     pub video_size: Option<(u32, u32)>,
     /// Whether a video track is selected (may be true before frame size is known).
     pub has_video_track: bool,
+    /// User preferences mirrored for the UI shell.
+    pub settings: AppSettings,
+    /// UI title with extension / parent disambiguation when needed.
+    pub display_title: String,
 }
 
 impl Default for PlaybackSnapshot {
@@ -95,6 +130,9 @@ impl Default for PlaybackSnapshot {
             speed: crystal_player_common::DEFAULT_PLAYBACK_SPEED,
             is_muted: false,
             queue: Vec::new(),
+            queue_lane: QueueLane::Audio,
+            audio_queue_len: 0,
+            video_queue_len: 0,
             has_previous: false,
             has_next: false,
             library: Arc::from([]),
@@ -105,6 +143,8 @@ impl Default for PlaybackSnapshot {
             is_load_pending: false,
             video_size: None,
             has_video_track: false,
+            settings: AppSettings::default(),
+            display_title: String::new(),
         }
     }
 }
@@ -141,6 +181,9 @@ impl PlaybackSnapshot {
 
     /// Returns a title suitable for the control bar.
     pub fn title(&self) -> &str {
+        if !self.display_title.is_empty() {
+            return self.display_title.as_str();
+        }
         self.current_media
             .as_ref()
             .map(|media| media.title.as_str())
@@ -157,9 +200,12 @@ impl PlaybackSnapshot {
 
     /// Formats `position / duration` for the control bar.
     pub fn progress_label(&self) -> String {
-        let position = format_clock(self.position);
+        let use_hours = needs_hours(self.position, self.duration);
+        let position = format_clock_hours(self.position, use_hours);
         match self.duration {
-            Some(duration) => format!("{position} / {}", format_clock(duration)),
+            Some(duration) => {
+                format!("{position} / {}", format_clock_hours(duration, use_hours))
+            }
             None => format!("{position} / --:--"),
         }
     }
@@ -175,23 +221,40 @@ impl PlaybackSnapshot {
 
     /// Formats the current position clock.
     pub fn position_label(&self) -> String {
-        format_clock(self.position)
+        format_clock_hours(self.position, needs_hours(self.position, self.duration))
     }
 
     /// Formats the duration clock, or a placeholder.
     pub fn duration_label(&self) -> String {
-        self.duration
-            .map(format_clock)
-            .unwrap_or_else(|| "--:--".to_owned())
+        match self.duration {
+            Some(duration) => {
+                format_clock_hours(duration, needs_hours(self.position, self.duration))
+            }
+            None => "--:--".to_owned(),
+        }
     }
 }
 
-/// Formats a duration as `m:ss` for UI chrome.
+fn needs_hours(position: Duration, duration: Option<Duration>) -> bool {
+    position.as_secs() >= 3600 || duration.is_some_and(|d| d.as_secs() >= 3600)
+}
+
+/// Formats a duration as `m:ss`, or `h:mm:ss` when ≥ 1 hour.
 pub fn format_clock(duration: Duration) -> String {
+    format_clock_hours(duration, duration.as_secs() >= 3600)
+}
+
+fn format_clock_hours(duration: Duration, use_hours: bool) -> String {
     let total_seconds = duration.as_secs();
-    let minutes = total_seconds / 60;
     let seconds = total_seconds % 60;
-    format!("{minutes}:{seconds:02}")
+    if use_hours {
+        let hours = total_seconds / 3600;
+        let minutes = (total_seconds % 3600) / 60;
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        let minutes = total_seconds / 60;
+        format!("{minutes}:{seconds:02}")
+    }
 }
 
 #[cfg(test)]

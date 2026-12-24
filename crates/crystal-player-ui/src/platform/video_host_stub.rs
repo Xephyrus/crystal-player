@@ -6,11 +6,17 @@ use gpui::{Bounds, Pixels, Window};
 #[derive(Debug, Default)]
 pub struct VideoHost;
 
+/// Bottom-right overlay reservation (logical px); unused on stubs.
+pub const OVERLAY_CUTOUT_LOGICAL: f32 = 48.0;
+
 impl VideoHost {
     /// Always fails outside Windows.
     pub fn create(_parent: u64) -> Result<Self, String> {
         Err("video embedding is only supported on Windows".into())
     }
+
+    /// No-op.
+    pub fn prepare_for_geometry_jump(&mut self) {}
 
     /// No-op; returns `false` (nothing changed).
     pub fn set_bounds(
@@ -18,6 +24,7 @@ impl VideoHost {
         _bounds: Bounds<Pixels>,
         _scale_factor: f32,
         _visible: bool,
+        _overlay_cutout: f32,
     ) -> Result<bool, String> {
         Ok(false)
     }

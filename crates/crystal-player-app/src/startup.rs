@@ -19,15 +19,23 @@ pub fn open_main_window(cx: &mut App) {
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(gpui::TitlebarOptions {
-                title: Some(APP_WINDOW_TITLE.into()),
-                appears_transparent: false,
+                // Client-drawn caption strip owns brand + min/max/close; leaving
+                // `title` unset avoids an empty OS caption region on Windows.
+                title: None,
+                appears_transparent: true,
                 traffic_light_position: Some(point(px(9.), px(9.))),
             }),
+            // Prefer client-side chrome so our caption strip is the only source of
+            // minimize / maximize / close (system buttons stay hidden on Windows).
+            window_decorations: Some(gpui::WindowDecorations::Client),
             focus: true,
             show: true,
+            is_minimizable: true,
+            is_resizable: true,
             ..Default::default()
         },
         |window, cx| {
+            window.set_window_title(APP_WINDOW_TITLE);
             cx.new(|cx| {
                 let shell = AppShell::new(cx);
                 shell.focus_handle(cx).focus(window, cx);

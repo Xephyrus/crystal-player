@@ -1,12 +1,15 @@
 //! Library page: local media rows plus background folder scanning actions.
 
 use super::{ClickHandler, IdClickHandler};
+use crate::components::common::{TextTooltip, ThumbSpec, loading_inline, media_thumb};
+use crate::components::icons::{ICON_SIZE, IconName, icon};
+use crate::i18n;
 use crate::theme::{
     FONT_BODY, FONT_BRAND, FONT_CAPTION, RADIUS_MD, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_6,
-    Theme, font_size, radius, space,
+    Theme, font_size, radius, size_px, space,
 };
 use crystal_player_application::{LibraryEntryView, PlaybackSnapshot};
-use gpui::{AnyElement, IntoElement, SharedString, div, prelude::*};
+use gpui::{AnyElement, IntoElement, SharedString, StatefulInteractiveElement, div, prelude::*};
 
 /// Page actions supplied by the shell to the Library view.
 pub struct LibraryViewHandlers {
@@ -46,17 +49,14 @@ pub fn library_view(
         on_play_library,
         on_toggle_favorite,
     } = handlers;
-    let theme = Theme;
+    let theme = Theme::current();
     let count = snapshot.library.len();
-    let heading: SharedString = format!("Library ({count})").into();
+    let heading: SharedString = format!("{} ({count})", i18n::PAGE_LIBRARY()).into();
     let scanning = snapshot.is_scanning;
     let status: SharedString = snapshot
         .library_message
         .clone()
-        .unwrap_or_else(|| {
-            "Scan folders, open files, or paste an http(s) stream URL to build your library and queue."
-                .into()
-        })
+        .unwrap_or_else(|| i18n::LIBRARY_DEFAULT_HINT().into())
         .into();
     let status_color = if scanning {
         theme.accent()
@@ -64,7 +64,7 @@ pub fn library_view(
         theme.text_muted()
     };
     let url_label: SharedString = if url_draft.is_empty() {
-        "No URL pasted — use Paste URL, then Play Stream".into()
+        i18n::LIBRARY_URL_EMPTY().into()
     } else {
         url_draft.clone().into()
     };
@@ -92,20 +92,24 @@ pub fn library_view(
                 div()
                     .text_size(font_size(FONT_BRAND))
                     .text_color(theme.text_primary())
-                    .child("No library items yet"),
+                    .child(i18n::LIBRARY_EMPTY_TITLE()),
             )
             .child(
                 div()
                     .text_size(font_size(FONT_CAPTION))
                     .text_color(theme.text_muted())
-                    .child("Use Scan, Choose Folder, or Open Files to import local audio."),
+                    .child(i18n::LIBRARY_EMPTY_BODY()),
             )
             .into_any_element()
     } else {
         div()
+            .id("library-scroll")
             .flex()
             .flex_col()
+            .flex_1()
+            .min_h(size_px(0.0))
             .gap(space(SPACE_1))
+            .overflow_y_scroll()
             .children(rows)
             .into_any_element()
     };
@@ -134,28 +138,28 @@ pub fn library_view(
                         .gap(space(SPACE_2))
                         .child(scan_button(
                             "library-open-files",
-                            "Open Files",
+                            i18n::BTN_OPEN_FILES(),
                             true,
                             theme,
                             on_open_files,
                         ))
                         .child(scan_button(
                             "library-scan-music",
-                            "Scan Music Folder",
+                            i18n::BTN_SCAN_MUSIC(),
                             !scanning,
                             theme,
                             on_scan_music,
                         ))
                         .child(scan_button(
                             "library-scan-demo",
-                            "Scan Demo",
+                            i18n::BTN_SCAN_DEMO(),
                             !scanning,
                             theme,
                             on_scan_demo,
                         ))
                         .child(scan_button(
                             "library-choose-folder",
-                            "Choose Folder",
+                            i18n::BTN_CHOOSE_FOLDER(),
                             !scanning,
                             theme,
                             on_choose_folder,
@@ -183,14 +187,14 @@ pub fn library_view(
                 )
                 .child(scan_button(
                     "library-paste-url",
-                    "Paste URL",
+                    i18n::BTN_PASTE_URL(),
                     true,
                     theme,
                     on_paste_url,
                 ))
                 .child(scan_button(
                     "library-play-url",
-                    "Play Stream",
+                    i18n::BTN_PLAY_STREAM(),
                     !url_draft.trim().is_empty(),
                     theme,
                     on_play_url,
@@ -198,9 +202,18 @@ pub fn library_view(
         )
         .child(
             div()
-                .text_size(font_size(FONT_CAPTION))
-                .text_color(status_color)
-                .child(status),
+                .flex()
+                .items_center()
+                .gap(space(SPACE_2))
+                .child(
+                    div()
+                        .text_size(font_size(FONT_CAPTION))
+                        .text_color(status_color)
+                        .child(status),
+                )
+                .when(scanning, |row| {
+                    row.child(loading_inline(theme, ICON_SIZE - 2.0))
+                }),
         )
         .child(body)
 }
@@ -212,24 +225,67 @@ pub(super) fn library_row(
     on_play: IdClickHandler,
     on_toggle_favorite: IdClickHandler,
 ) -> AnyElement {
-    let theme = Theme;
+    let theme = Theme::current();
     let id = entry.id;
     let title: SharedString = entry.title.clone().into();
-    let subtitle: SharedString = entry.subtitle.clone().into();
+    // Artist/album when tagged; otherwise a localized kind line (never English
+    // hard-coded in the application layer).
+    let subtitle: SharedString = if !entry.subtitle.trim().is_empty() {
+        entry.subtitle.clone().into()
+    } else if entry.is_video {
+        i18n::LIBRARY_KIND_VIDEO().into()
+    } else {
+        i18n::LIBRARY_KIND_AUDIO().into()
+    };
+    let kind_badge: SharedString = if entry.is_video {
+        i18n::BADGE_VIDEO().into()
+    } else {
+        i18n::BADGE_AUDIO().into()
+    };
     let duration: SharedString = entry.duration_label.clone().into();
     let is_favorite = entry.is_favorite;
+    let is_video = entry.is_video;
     let play_id = SharedString::from(format!("library-play-{id}"));
     let favorite_id = SharedString::from(format!("library-favorite-{id}"));
-    let star: SharedString = if is_favorite {
-        "★".into()
+    let star_group = SharedString::from(format!("favorite-star-{id}"));
+    // Idle: outline / filled. Hover previews the opposite Lucide glyph
+    // (StarFilled to add, StarOff to remove) — never text stand-ins.
+    let idle_icon = if is_favorite {
+        IconName::StarFilled
     } else {
-        "☆".into()
+        IconName::Star
     };
-    let star_color = if is_favorite {
+    let hover_icon = if is_favorite {
+        IconName::StarOff
+    } else {
+        IconName::StarFilled
+    };
+    let idle_color = if is_favorite {
         theme.accent()
     } else {
         theme.text_muted()
     };
+    let hover_color = if is_favorite {
+        theme.text_muted()
+    } else {
+        theme.text_primary()
+    };
+    let star_tip: SharedString = if is_favorite {
+        i18n::TIP_UNFAVORITE().into()
+    } else {
+        i18n::TIP_FAVORITE().into()
+    };
+
+    let thumb_el = media_thumb(
+        ThumbSpec {
+            thumbnail: entry.thumbnail.as_deref(),
+            size: 56.0,
+            is_video,
+            border: theme.border(),
+            ..Default::default()
+        },
+        theme,
+    );
 
     div()
         .flex()
@@ -241,23 +297,51 @@ pub(super) fn library_row(
                 .flex()
                 .flex_1()
                 .items_center()
-                .justify_between()
+                .gap(space(SPACE_3))
                 .px(space(SPACE_3))
                 .py(space(SPACE_2))
                 .rounded(radius(RADIUS_MD))
                 .bg(theme.bg_secondary())
                 .hover(|style| style.bg(theme.bg_tertiary()))
                 .cursor_pointer()
+                .child(thumb_el)
                 .child(
                     div()
                         .flex()
                         .flex_col()
+                        .flex_1()
+                        .min_w(size_px(0.0))
                         .gap(space(SPACE_1))
                         .child(
                             div()
-                                .text_size(font_size(FONT_BODY))
-                                .text_color(theme.text_primary())
-                                .child(title),
+                                .flex()
+                                .items_center()
+                                .gap(space(SPACE_2))
+                                .min_w(size_px(0.0))
+                                .child(
+                                    div()
+                                        .text_size(font_size(FONT_BODY))
+                                        .text_color(theme.text_primary())
+                                        .whitespace_nowrap()
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .child(title),
+                                )
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .px(space(SPACE_2))
+                                        .py(space(SPACE_1))
+                                        .rounded(radius(RADIUS_MD))
+                                        .bg(theme.bg_tertiary())
+                                        .text_size(font_size(FONT_CAPTION))
+                                        .text_color(if is_video {
+                                            theme.accent()
+                                        } else {
+                                            theme.text_secondary()
+                                        })
+                                        .child(kind_badge),
+                                ),
                         )
                         .child(
                             div()
@@ -280,15 +364,44 @@ pub(super) fn library_row(
         .child(
             div()
                 .id(favorite_id)
-                .px(space(SPACE_2))
-                .py(space(SPACE_2))
+                .group(star_group.clone())
+                .relative()
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(space(SPACE_6))
+                .h(space(SPACE_6))
                 .rounded(radius(RADIUS_MD))
                 .bg(theme.bg_tertiary())
-                .text_size(font_size(FONT_BODY))
-                .text_color(star_color)
-                .hover(|style| style.opacity(0.9))
+                .tooltip(move |_, cx| TextTooltip::view(star_tip.clone(), cx))
+                .hover(|style| {
+                    if is_favorite {
+                        style.bg(theme.bg_secondary())
+                    } else {
+                        style.bg(theme.accent())
+                    }
+                })
+                .active(|style| style.opacity(0.75))
                 .cursor_pointer()
-                .child(star)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .group_hover(star_group.clone(), |style| style.invisible())
+                        .child(icon(idle_icon, idle_color, ICON_SIZE)),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .invisible()
+                        .group_hover(star_group, |style| style.visible())
+                        .child(icon(hover_icon, hover_color, ICON_SIZE)),
+                )
                 .on_click({
                     let on_toggle_favorite = on_toggle_favorite.clone();
                     move |event, window, cx| on_toggle_favorite(id, event, window, cx)
@@ -315,6 +428,7 @@ fn scan_button(
         .opacity(if enabled { 1.0 } else { 0.4 })
         .when(enabled, |this| {
             this.hover(|style| style.opacity(0.9))
+                .active(|style| style.opacity(0.75))
                 .cursor_pointer()
                 .on_click(move |event, window, cx| on_click(event, window, cx))
         })

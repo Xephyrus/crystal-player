@@ -9,7 +9,7 @@
 
 基于 **Rust + GPUI + libmpv** 的跨平台桌面音视频播放器（模块化单体架构）。
 
-当前已完成 **Phase 3（播放控制、内存队列、倍速、真实封面）**、**Phase 4 / 4.1（媒体库、扫描、历史/续播、收藏、增量 prune）**、**Phase 5.1（音频闭环：打开文件、会话队列、拖动 seek、进度自动保存、简易 URL）** 与 **Phase 5.2（Windows 视频闭环：HWND `wid` 嵌入、异步媒体加载、Cancel Load）**；字幕/多音轨、均衡器、跨平台视频等仍待后续。默认构建使用 `MockEngine`（CI 无需 DLL）；启用 `--features mpv` 且本机有 libmpv 时，走工作线程中的 `MpvEngine`（默认 `vo=null`，检测到真实视频轨后才切到 `vo=gpu` + 子 HWND；媒体加载与视频目标绑定均为非阻塞 `begin_*` / `poll_*`；Windows x64 已通过真实 mpv 的音频、视频嵌入与 UI 冒烟验证，详见 [ADR-002](docs/decisions/ADR-002-VIDEO-RENDERING-STRATEGY.md)）。
+当前已完成 **Phase 3（播放控制、内存队列、倍速、真实封面）**、**Phase 4 / 4.1（媒体库、扫描、历史/续播、收藏、增量 prune）**、**Phase 5.1（音频闭环：打开文件、会话队列、拖动 seek、进度自动保存、简易 URL）** 与 **Phase 5.2（Windows 视频闭环：HWND `wid` 嵌入、异步媒体加载、Cancel Load）**；此外完成了 **UI 体验升级（简体中文 / English 双语、设置持久化、Lucide 图标、自定义标题栏、统一缩略图、加载动画）**。字幕/多音轨、均衡器、跨平台视频等仍待后续。默认构建使用 `MockEngine`（CI 无需 DLL）；启用 `--features mpv` 且本机有 libmpv 时，走工作线程中的 `MpvEngine`（默认 `vo=null`，检测到真实视频轨后才切到 `vo=gpu` + 子 HWND；媒体加载与视频目标绑定均为非阻塞 `begin_*` / `poll_*`；Windows x64 已通过真实 mpv 的音频、视频嵌入与 UI 冒烟验证，详见 [ADR-002](docs/decisions/ADR-002-VIDEO-RENDERING-STRATEGY.md)）。
 
 ## 目标
 
@@ -26,7 +26,7 @@
 | UI | GPUI 0.3 + gpui_platform |
 | 播放引擎 | libmpv（feature `mpv`）/ MockEngine（默认） |
 | 媒体探测 | FFmpeg（按需，后续） |
-| 封面 / 标签 | sidecar 文件 + lofty 嵌入图提取与缓存（Phase 3.3） |
+| 封面 / 缩略图 | sidecar + lofty 嵌入图 + ffmpeg 视频帧；Windows 无 ffmpeg 时回退 Shell 缩略图 |
 | 数据库 | SQLite（rusqlite bundled，Phase 4） |
 | 媒体库扫描 | 后台线程递归扫描 + lofty；size/mtime 增量跳过；不完整 walk 不 prune |
 | 日志 | tracing |
@@ -53,23 +53,26 @@ crystal-player/
 │   └── 0003_session_queue.sql            # 会话播放队列持久化
 ├── docs/                                 # 规划与 ADR
 ├── resources/
-│   └── demo/
-│       ├── sample.wav                    # Load Demo 样例
-│       └── cover.png                     # Demo sidecar 封面
+│   ├── audio/                            # 可选 Sia-Unstoppable.mp3（不入库；fetch-demo-audio.ps1 下载）
+│   ├── demo/                             # sample.wav + cover.png（离线 / CI 回退）
+│   ├── icons/app.ico                     # Windows 可执行文件图标
+│   └── images/                           # logo.png / sound.png
 └── scripts/
-    ├── check.ps1                         # fmt / check / clippy / test；-MpvSmoke 追加真实冒烟
+    ├── check.ps1                         # fmt / check / clippy / test；-MpvSmoke 无头冒烟；-UiSmoke 手动 GPU 冒烟
     ├── clean.ps1                         # 清理 target/
     ├── setup-mpv-windows.ps1             # 检查 libmpv DLL + MSVC import library
+    ├── fetch-demo-audio.ps1              # 下载可选 demo MP3（不入库）
     ├── gen-demo-wav.ps1                  # 生成 demo WAV
     └── gen-demo-video.ps1                # 生成 demo MP4（需要 ffmpeg）
 ```
 
 ### 主要模块拆分
 
-- **应用状态**：`state/app_state.rs` 负责核心协调；`app_state/commands.rs` 处理 `PlaybackCommand` 分发；`app_state/loading.rs` 承载 `PendingLoad` 状态机与完成/失败续作；`app_state/library.rs` 负责媒体库、扫描、会话与打开动作。
-- **UI Shell**：`shell/app_shell.rs` 负责输入/进度泵/动作；`app_shell/render.rs` 负责 GPUI 渲染；`app_shell/video.rs` 负责 Windows 视频 host 的绑定、显隐与失败回退。
+- **应用状态**：`state/app_state.rs` 负责核心协调；`app_state/commands.rs` 处理 `PlaybackCommand` 分发；`app_state/loading.rs` 承载 `PendingLoad` 状态机与完成/失败续作；`app_state/queue.rs` 负责音频 / 视频队列 lane、视图与连播；`app_state/session.rs` 负责双 lane 会话持久化 / 恢复；`app_state/library.rs` 负责媒体库缓存、扫描与打开动作。
+- **UI Shell**：`shell/app_shell.rs` 负责输入/进度泵/动作；`app_shell/render.rs` 负责 GPUI 渲染（自定义标题栏、标题栏图标）；`app_shell/video.rs` 负责 Windows 视频 host 的绑定、显隐与失败回退；`i18n/` 提供中/英文案，`settings.rs` 持久化语言、外观与播放模式。
+- **通用 UI**：`components/common/` 提供 `media_thumb`（列表缩略图/类型占位）、`loading_spinner`（旋转加载图标与视频加载 overlay）、`icon_button`；`components/icons/` 为内嵌 Lucide SVG 图标。
 - **mpv 后端**：`mpv/worker.rs` 保留工作线程与事件循环；`mpv/worker/commands.rs` 处理 `EngineCommand`；`mpv/handle.rs` 通过 `poll_reply` 统一异步回复轮询。
-- **测试组织**：`AppState` 单元测试按 `tests/{playback,open_paths,session}.rs` 分组；异步加载状态机测试为 `tests/async_load_state_machine.rs`；`library_io`、infrastructure 的仓储/扫描测试各自使用独立 `tests.rs`；真实 libmpv 测试通过 `scripts/check.ps1 -MpvSmoke` 一键运行。
+- **测试组织**：`AppState` 单元测试按 `tests/{playback,open_paths,session}.rs` 分组；异步加载状态机测试为 `tests/async_load_state_machine.rs`；`library_io`、infrastructure 的仓储/扫描测试各自使用独立 `tests.rs`；真实 libmpv 无头测试通过 `scripts/check.ps1 -MpvSmoke` 运行，打开真实 GPU 视频面的 UI 嵌入冒烟需手动 `-UiSmoke`。
 
 ## 环境要求
 
@@ -105,17 +108,28 @@ $env:CRYSTAL_MPV_SMOKE = '1'
 cargo test -p crystal-player-application --features crystal-player-engine/mpv --test mpv_runtime_smoke -- --nocapture
 ```
 
-也可以一键先跑默认质量门，再跑真实 libmpv 的音频 + Windows 视频嵌入冒烟：
+也可以一键先跑默认质量门，再跑真实 libmpv 的音频 / 视频轨无头冒烟：
 
 ```powershell
 pwsh -File .\scripts\check.ps1 -MpvSmoke
 ```
 
-应用层测试用临时生成的 4 秒 WAV / `cover.png` 走真实 `MpvEngine`，覆盖播放后位置推进、自然 EOF 到 `Ended`、`Ended` 后重播、`Stopped` 不被被动刷新覆盖、队列自动下一曲、侧载封面不误判为视频，以及真实 lavfi 视频轨检测。UI 层 `video_runtime_smoke` 会创建 `VideoHost` 子 HWND，验证异步 attach/poll、真实视频尺寸出现和 detach。没有设置 `CRYSTAL_MPV_SMOKE=1` 时这些测试会立即跳过。
+应用层测试用临时生成的 4 秒 WAV / `cover.png` 走真实 `MpvEngine`，覆盖播放后位置推进、自然 EOF 到 `Ended`、`Ended` 后重播、`Stopped` 不被被动刷新覆盖、队列自动下一曲、侧载封面不误判为视频，以及真实 lavfi 视频轨检测。UI 层 `video_runtime_smoke` 在私有隐藏 / 离屏测试窗口下创建 `VideoHost` 子 HWND，验证异步 attach/poll、真实视频尺寸出现和 detach；它**不随 `-MpvSmoke` 自动运行**，需要显式 `pwsh -File .\scripts\check.ps1 -UiSmoke`。该测试会打开真实 GPU 视频面，在部分 Windows / 显卡驱动上曾导致 DWM 缩略图与任务栏合成异常（重启 Explorer 甚至不一定恢复）；请先保存工作，若异常先按 `Win+Ctrl+Shift+B` 重置显卡驱动，若任务栏恢复但仍有窗口抽影或其他 DWM 合成异常，再按 `Win+L` 锁定后解锁，最后才注销 / 重启。真实冒烟进程均有进程树超时保护；没有设置 `CRYSTAL_MPV_SMOKE=1` 时测试立即跳过。
 
 > 真实 mpv 冒烟测试需要 DLL + import library，**不在 CI 中运行**；CI 只对 `mpv` feature 做不链接的 clippy 检查。
 
-**Load Demo** 会通过 `resolve_demo_media_path()` 定位 `resources/demo/sample.wav`，加入内存队列并跳转 Player；封面在后台解析后更新。控制栏支持进度/音量轨点击与拖动、静音、±10s、上一曲 / 下一曲、倍速循环；Player / Playlist 可点选队列项、Clear Queue 或 Open Files。快捷键：`Space` 播放/暂停，`←`/`→` seek，`↑`/`↓` 音量，`M` 静音，`S` 停止，`N`/`P` 下一曲/上一曲，`[`/`]` 倍速，`F` 全屏。无媒体 / 加载失败时控制栏显示错误文案。
+**Load Demo** 通过 `resolve_demo_media_path()` 优先打开 `resources/audio/Sia-Unstoppable.mp3`，缺失时回退 `resources/demo/sample.wav`；加入队列并跳转 Player，封面在后台解析后更新。控制栏支持进度/音量轨点击与拖动、静音、±10s、上一曲 / 下一曲、倍速循环；Player / Playlist 可点选队列项、Clear Queue 或 Open Files。快捷键：`Space` 播放/暂停，`←`/`→` seek，`↑`/`↓` 音量，`M` 静音，`S` 停止，`N`/`P` 下一曲/上一曲，`[`/`]` 倍速，`F` 全屏，`Esc` 退出全屏；`Alt+1`…`Alt+7` 依次跳转 首页 / 播放器 / 媒体库 / 播放列表 / 历史 / 收藏 / 设置（从全屏跳到非 Player 页面会先退出全屏）。
+
+## UI 体验
+
+- **语言**：默认简体中文；Settings 可切换 English，所有导航、空状态、按钮、Tooltip、Badge、状态文案由 `crystal-player-ui::i18n` 或 `status_messages` 输出。设置持久化到 `%APPDATA%\crystal-player\settings.toml`；切换语言会清掉旧语言的临时状态消息，避免混排。
+- **外观 / 播放模式**：Settings 提供浅色 / 深色 / 系统 / 默认外观图标按钮，以及自动 / 手动 / 随机三种连播策略；音频与视频各自保留独立内存队列，不会混播或混洗。
+- **双队列页签**：Playlist 标题旁提供「音频队列 (n) / 视频队列 (n)」页签，点击只切换当前查看的队列（`SelectQueueLane`），不加载媒体、不丢失另一队列；Next / Previous / Clear 与 Player 队列跟随活动页签。若当前查看的 lane 与正在播放媒体类型不同，EOF 自动连播会暂不跨 lane 触发，切回播放 lane 后再继续。
+- **标题栏**：自绘透明标题栏含品牌「水晶播放器」与最小化 / 最大化·还原 / 关闭图标按钮；图标采用 16px 字幕字形盒（46px 命中区），Windows 系统提示不会与深色 Tooltip 叠加。
+- **图标与操作**：播放、队列、收藏、窗口控制均使用内嵌 Lucide SVG；收藏为 star / star-filled / star-off；操作按钮有 Tooltip / Hover / Active 状态。
+- **长列表**：Library / History / Favorites / 首页最近播放 / Player·Playlist 队列与 Settings 均支持纵向滚动；列表以 `flex_1 + min_h(0) + overflow_y_scroll` 占满剩余空间，避免窗口缩小时被裁掉。
+- **缩略图**：列表、队列、历史和首页最近播放共用 `media_thumb`；优先 sidecar / 嵌入封面 / ffmpeg 视频帧，Windows 无 ffmpeg 时回退 Shell 缩略图（BMP 缓存）。启动时只在后台补缺视频缩略图，不重写音频元数据或时长；队列行会从库缓存补齐缩略图。缺失时显示音频默认 `sound.png` 或视频 / 流媒体类型图标。
+- **加载态**：媒体加载与扫描状态使用旋转的 `LoaderCircle`；音频 / 视频加载期间控制栏显示「加载中…」与取消按钮，视频 stage 隐藏 HWND 并显示遮罩 spinner，避免被 libmpv 画面盖住。
 
 ## 媒体库与播放历史（Phase 4 / 4.1）
 
@@ -126,7 +140,7 @@ pwsh -File .\scripts\check.ps1 -MpvSmoke
 ## 音频闭环（Phase 5.1）
 
 - **Open Files**：多选时只跳过明显非媒体的文档/图片/压缩包/源码等扩展名；其余候选（含未列出的音视频容器扩展名）交给引擎 `load` 校验，跳过失败项直到首个成功后入队；其余候选随队（播放时再由引擎校验）；后台仅对 lofty 可探测的音频路径 probe + upsert；会话队列异步持久化。
-- **会话队列**：迁移 `0003_session_queue.sql`；重启恢复队列与当前索引（跳过已缺失的本地文件），**不自动播放**。
+- **会话队列**：迁移 `0003_session_queue.sql`；重启恢复音频 / 视频两个 lane 的队列、当前索引与活动 lane（跳过已缺失的本地文件），**不自动播放**。
 - **Open URL**：Library 页 Paste URL / Play Stream（仅 `http://` / `https://`，scheme 统一小写、空格编码为 `%20`、必须有主机名、拒绝控制字符）；粘贴的 URL 仅做静态预览，不提供键盘文本输入；入队播放，历史与会话以 URL 为 key；Player / History 显示轻量 Stream 标识与主机标题。未知时长的网络流不做自动续播。
 - **拖动 scrub**：进度条与音量轨支持按住拖动；进度 seek 约 80ms 节流；在窗口外松开时用“按键仍按住时最后记录的位置”收尾并清除拖动状态，不会用之后的悬停位置。
 - **双车道库 IO**：快速车道 `crystal-library-io` 串行处理进度 / 会话 / 列表缓存 / 会话恢复 / 收藏写入；慢速车道 `crystal-library-upsert` 独立负责 Open Files 的 probe + 封面 + upsert（生产环境双 WAL 连接）。暂停/停止/切歌进度入队后 brief 等待约 500ms；Playing 自动保存仍纯异步；只有 `Drop` 最终 flush 与启动缓存/会话加载走最长 10s barrier。续播位置读内存 `resume_positions`。收藏写未完成或仍有 dirty 时，缓存刷新不覆盖乐观星标。进度/收藏/upsert 完成后置 dirty，由 `playback_snapshot` 合并异步刷新；UI pump 在 `is_playing() || is_scanning || is_refreshing` 时运行。
@@ -174,13 +188,15 @@ pwsh -File .\scripts\clean.ps1
 - Phase 5.1 复检与加固：History 同会话刷新、OpenPaths 回滚、拖动/封面/URL 修复、缓存竞态与可维护性重构 — **已完成**
 - Phase 5.1 中低风险收口：OpenPaths 跳过不可播、URL/`load` 超时收紧、切歌 brief 落库、收藏乐观态保护、控制栏 Tooltip/Active — **已完成**（完整异步 `load` 已随后落地）
 - Phase 5.2：Windows 视频闭环（HWND `wid` 嵌入、Open Files 视频与未列扩展名交给引擎、音视频切换、异步媒体加载、Cancel Load、控制栏 Loading 态）— **已完成**（视频需 Windows + `--features mpv`）
-- Phase 5 后续：字幕 / 多音轨、均衡器、截图、可视化；跨平台视频 / Render API；FFmpeg 探测 / 视频帧封面；完整 HLS 控制台 — **待做**
+- UI 体验：简体中文 / English 双语、设置持久化、Lucide 图标、自定义标题栏、缩略图（Shell / ffmpeg / 嵌入 / sidecar）、加载动画与视频 stage 预览、库行 / 队列类型 Badge、双队列页签、长列表滚动、Active 反馈、`Alt+1`…`Alt+7` 页面导航 — **已完成**（Windows UI 已验证；macOS/Linux 仅编译路径）
+- Phase 5 后续：字幕 / 多音轨、均衡器、截图、可视化；跨平台视频 / Render API；FFmpeg 元数据探测；完整 HLS 控制台 — **待做**
 - Phase 6：安装包、Release 产物与下载页 — **规划中**（见 MAIN）
 
 ## 已知限制
 
 - 视频嵌入仅 **Windows + `--features mpv`**：Player 区域用子 HWND + libmpv `wid` 显示画面；纯音频仍用封面；详见 [ADR-002](docs/decisions/ADR-002-VIDEO-RENDERING-STRATEGY.md)。macOS/Linux / 字幕尚未实现。可用 `pwsh -File .\scripts\gen-demo-video.ps1` 生成测试 MP4。
-- 媒体库扫描只覆盖 `lofty` 能探测的本地音频容器；Open Files 可打开常见视频容器，但入库 upsert 仍只收音频。FFmpeg 探测、视频帧封面尚未接入。
+- 媒体库文件夹扫描只覆盖 `lofty` 能探测的本地音频容器；Open Files 可打开并 upsert 常见视频容器。视频缩略图依赖 ffmpeg（若 PATH / `FFMPEG_PATH` 可用）或 Windows Shell 缩略图提供器；无提供器时显示 clapperboard 占位。FFmpeg 元数据探测仍未接入。
+- 界面语言目前仅简体中文 / English 两种；系统关键错误与引擎错误仍可能是英文诊断文本。
 - 仅改标签且 size/mtime 不变时，增量扫描不会重新探测元数据；文件夹 walk 不完整时跳过 prune（避免误删）。
 - 库列表、点播、历史行、收藏切换、续播位置都命中内存缓存；快速车道的同步边界只剩启动时的缓存/会话加载与 `Drop` 的最终 flush（仍在 UI 线程等待短 RPC，但不会等待 probe/upsert，且等待有 10 秒超时与 error 日志；缓存读超时会写 library_message）；切歌与暂停/停止同用约 500ms brief barrier。
 - `MpvEngine` 的加载已改为非阻塞 `begin_load` / `poll_load`：`AppState` 保存 pending load 动作并在 UI pump 中完成入队/播放/续播，不再阻塞 UI 线程；加载期间除 `CancelLoad` / `SetVideoTarget` 外的引擎命令（播放/暂停/切歌等）会被拒绝，直到加载结束或超时。控制栏在加载显示 `Loading…` 与 `Cancel Load` 按钮（`PlaybackCommand::CancelLoad`）：取消会中止 worker 等待、丢弃 pending 动作（包括 OpenPaths 后续候选）并恢复先前播放状态。超时仍为本地约 15s / URL 约 8s（`network-timeout` 对齐），超时或退出时 `cancel_load` / `stop` 会中止 in-flight 加载。URL 仅有轻量 Stream 标识，无专用 HLS 控制台。
