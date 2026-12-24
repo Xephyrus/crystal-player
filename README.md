@@ -124,7 +124,7 @@ pwsh -File .\scripts\check.ps1 -MpvSmoke
 ## UI 体验
 
 - **语言**：默认简体中文；Settings 可切换 English，所有导航、空状态、按钮、Tooltip、Badge、状态文案由 `crystal-player-ui::i18n` 或 `status_messages` 输出。设置持久化到 `%APPDATA%\crystal-player\settings.toml`；切换语言会清掉旧语言的临时状态消息，避免混排。
-- **外观 / 播放模式**：Settings 提供浅色 / 深色 / 系统 / 默认外观图标按钮，以及自动 / 手动 / 随机三种连播策略；音频与视频各自保留独立内存队列，不会混播或混洗。
+- **外观 / 播放模式**：Settings 提供浅色 / 深色 / 系统 / 默认外观图标按钮，以及自动 / 手动 / 随机三种连播策略；音频与视频各自保留独立内存队列，不会混播或混洗。除语言 / 外观 / 连播模式外，音量、静音、倍速、上次页面、非最大化窗口 bounds 与最大化状态在正常关闭窗口时写入 `settings.toml`；启动时按有效值恢复并 clamp 音量 / 倍速，失效或越界的窗口几何回退到居中默认大小。
 - **双队列页签**：Playlist 标题旁提供「音频队列 (n) / 视频队列 (n)」页签，点击只切换当前查看的队列（`SelectQueueLane`），不加载媒体、不丢失另一队列；Next / Previous / Clear 与 Player 队列跟随活动页签。若当前查看的 lane 与正在播放媒体类型不同，EOF 自动连播会暂不跨 lane 触发，切回播放 lane 后再继续。
 - **队列编辑**：Player / Playlist 的每个队列行提供「下一首播放 / 上移 / 下移 / 移除」图标按钮（`PlayQueueIndexNext` / `MoveQueueIndex` / `RemoveQueueIndex`），当前行或边界按钮自动禁用；Library / Favorites / History 行提供「添加到队列」与「下一首播放」（`QueueLibraryItem` / `QueueHistoryItem`），操作后状态栏显示本地化反馈，队列修改立即写入会话快照。
 - **Library 工具栏**：点击搜索框后进入搜索模式（输入标题 / 艺术家 / 专辑，Enter 确认，Esc 清除）；「全部 / 收藏」筛选与「默认 / 标题 A→Z / 标题 Z→A / 时长短→长 / 时长长→短」循环排序按钮。筛选后标题显示 `(可见/总数)`，无匹配时显示专用空状态；搜索模式通过 `CrystalPlayerSearch` key context 隔离播放快捷键，避免输入字母触发静音 / 切歌等全局动作。

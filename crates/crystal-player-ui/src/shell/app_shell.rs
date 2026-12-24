@@ -7,13 +7,13 @@ use crate::theme::Theme;
 use crate::views::{ContentHandlers, LibraryFilter, LibrarySort, render_section};
 use crystal_player_application::{
     AppState, LibraryScanScope, NavigationSection, PlaybackCommand, QueueLane, VideoTarget,
-    has_video_extension, resolve_cover_path,
+    WindowGeometry, has_video_extension, resolve_cover_path,
 };
 use crystal_player_common::resolve_demo_cover_path;
 use gpui::{
     Bounds, ClickEvent, Context, FocusHandle, Focusable, IntoElement, KeyBinding, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point,
-    Render, SharedString, Task, Window, div, prelude::*,
+    Render, SharedString, Task, Window, div, point, prelude::*, px, size,
 };
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -83,6 +83,10 @@ pub struct AppShell {
     last_window_fullscreen: Option<bool>,
     /// Last observed window size (logical) — same purpose for maximize/restore.
     last_window_size: Option<(f32, f32)>,
+    /// Last non-maximized window bounds seen while windowed.
+    last_windowed_bounds: Option<Bounds<Pixels>>,
+    /// Last known maximized state (persisted on close).
+    last_window_maximized: bool,
     /// Frames to keep the embed plate hidden after a chrome size jump so the
     /// next show lands on the settled stage rect (no top-left morph).
     video_geometry_settle: u8,
@@ -91,8 +95,14 @@ pub struct AppShell {
 impl AppShell {
     /// Creates a shell with freshly initialized application state.
     pub fn new(cx: &mut Context<Self>) -> Self {
+        let state = AppState::new();
+        let last_windowed_bounds = state.settings().window_geometry.map(|geometry| Bounds {
+            origin: point(px(geometry.x), px(geometry.y)),
+            size: size(px(geometry.width), px(geometry.height)),
+        });
+        let last_window_maximized = state.settings().window_maximized;
         Self {
-            state: AppState::new(),
+            state,
             focus_handle: cx.focus_handle(),
             url_draft: String::new(),
             library_query: String::new(),
@@ -122,6 +132,8 @@ impl AppShell {
             video_detach_latched_failure: false,
             last_window_fullscreen: None,
             last_window_size: None,
+            last_windowed_bounds,
+            last_window_maximized,
             video_geometry_settle: 0,
         }
     }
@@ -293,6 +305,32 @@ impl AppShell {
         }
         self.library_query.push_str(text);
         cx.notify();
+    }
+
+    /// Tracks non-fullscreen window geometry for the close-time settings save.
+    pub(super) fn track_window_for_persistence(&mut self, window: &Window) {
+        if window.is_fullscreen() {
+            return;
+        }
+        let maximized = window.is_maximized();
+        self.last_window_maximized = maximized;
+        if !maximized {
+            self.last_windowed_bounds = Some(window.bounds());
+        }
+    }
+
+    /// Captures window geometry/preferences before close and flushes settings.
+    pub fn record_window_for_persistence(&mut self, window: &Window) {
+        self.track_window_for_persistence(window);
+        let geometry = self.last_windowed_bounds.map(|bounds| WindowGeometry {
+            x: f32::from(bounds.origin.x),
+            y: f32::from(bounds.origin.y),
+            width: f32::from(bounds.size.width),
+            height: f32::from(bounds.size.height),
+        });
+        self.state
+            .update_window_preferences(geometry, self.last_window_maximized);
+        self.state.persist_settings_on_exit();
     }
 
     fn schedule_cover_resolve(&mut self, cx: &mut Context<Self>) {
@@ -485,6 +523,17 @@ impl Focusable for AppShell {
 
 impl Drop for AppShell {
     fn drop(&mut self) {
+        // `window.remove_window()` from the custom caption does not go through
+        // the platform should-close hook, so flush on entity drop as well.
+        let geometry = self.last_windowed_bounds.map(|bounds| WindowGeometry {
+            x: f32::from(bounds.origin.x),
+            y: f32::from(bounds.origin.y),
+            width: f32::from(bounds.size.width),
+            height: f32::from(bounds.size.height),
+        });
+        self.state
+            .update_window_preferences(geometry, self.last_window_maximized);
+        self.state.persist_settings_on_exit();
         self.state.cancel_pending_load();
         // Detach libmpv from the child HWND before destroying it.
         let _ = self.detach_video_target();

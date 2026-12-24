@@ -1,7 +1,10 @@
 //! Navigation state for the main shell.
 
+use serde::{Deserialize, Serialize};
+
 /// Top-level navigation destinations shown in the sidebar.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum NavigationSection {
     /// Home / recent content.
     #[default]

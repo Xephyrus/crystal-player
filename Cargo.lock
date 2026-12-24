@@ -812,6 +812,7 @@ dependencies = [
 name = "crystal-player-app"
 version = "0.1.0"
 dependencies = [
+ "crystal-player-application",
  "crystal-player-common",
  "crystal-player-engine",
  "crystal-player-ui",

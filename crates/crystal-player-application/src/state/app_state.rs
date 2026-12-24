@@ -1,7 +1,8 @@
 //! Root application state.
 
 use crystal_player_common::{
-    cycle_playback_speed, resolve_demo_cover_path, resolve_demo_media_path,
+    MAX_PLAYBACK_SPEED, MAX_VOLUME, MIN_PLAYBACK_SPEED, MIN_VOLUME, cycle_playback_speed,
+    resolve_demo_cover_path, resolve_demo_media_path,
 };
 use crystal_player_domain::{
     LibraryError, LibraryMedia, MediaItem, MediaLibrary, MediaSource, PlaybackHistoryEntry,
@@ -34,7 +35,7 @@ use super::{
     QueueEntryView, QueueLane, format_clock,
 };
 use crate::commands::{LibraryScanScope, PlaybackCommand, PlaybackCommandError};
-use crate::settings::{AppSettings, PlaybackAdvanceMode};
+use crate::settings::{AppSettings, PlaybackAdvanceMode, WindowGeometry};
 
 mod commands;
 mod library;
@@ -127,6 +128,10 @@ impl AppState {
         let created = create_default_engine();
         let mut state = Self::with_engine(created.engine);
         state.settings = AppSettings::load();
+        state.navigation.navigate_to(state.settings.last_section);
+        let _ = state.engine.set_volume(state.settings.volume);
+        let _ = state.engine.set_muted(state.settings.is_muted);
+        let _ = state.engine.set_speed(state.settings.playback_speed);
         if let Some(notice) = created.startup_notice {
             state.status_message = Some(notice);
         }
@@ -374,6 +379,34 @@ impl AppState {
     pub fn navigate_to(&mut self, section: NavigationSection) {
         info!(section = section.label(), "navigating");
         self.navigation.navigate_to(section);
+        self.settings.last_section = section;
+    }
+
+    /// Records the last windowed geometry / maximized state for the close-time
+    /// settings save (the window is no longer reachable in `on_window_closed`).
+    pub fn update_window_preferences(&mut self, geometry: Option<WindowGeometry>, maximized: bool) {
+        if let Some(geometry) = geometry {
+            self.settings.window_geometry = Some(geometry);
+        }
+        self.settings.window_maximized = maximized;
+    }
+
+    /// Best-effort settings flush invoked right before the window is closed.
+    pub fn persist_settings_on_exit(&mut self) {
+        if let Err(error) = self.settings.save() {
+            warn!(%error, "failed to persist settings on exit");
+        }
+    }
+
+    /// Copies engine-owned volume / mute / speed into the persisted settings
+    /// snapshot without writing on every drag or key-repeat step.
+    pub(super) fn remember_playback_preferences(&mut self) {
+        self.settings.volume = self.engine.get_volume().clamp(MIN_VOLUME, MAX_VOLUME);
+        self.settings.is_muted = self.engine.is_muted();
+        self.settings.playback_speed = self
+            .engine
+            .get_speed()
+            .clamp(MIN_PLAYBACK_SPEED, MAX_PLAYBACK_SPEED);
     }
 
     /// Sets the library status message shown on Library / History pages.

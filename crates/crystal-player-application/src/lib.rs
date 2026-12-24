@@ -9,7 +9,7 @@ pub use commands::{LibraryScanScope, PlaybackCommand, PlaybackCommandError};
 pub use crystal_player_domain::PlaybackState;
 pub use crystal_player_engine::VideoTarget;
 pub use crystal_player_infrastructure::{has_video_extension, resolve_cover_path};
-pub use settings::{AppSettings, PlaybackAdvanceMode, UiAppearance, UiLocale};
+pub use settings::{AppSettings, PlaybackAdvanceMode, UiAppearance, UiLocale, WindowGeometry};
 pub use state::{
     AppState, HistoryEntryView, LibraryEntryView, NavigationSection, NavigationState,
     PlaybackSnapshot, QueueEntryView, QueueLane, format_clock,

@@ -423,6 +423,26 @@ fn should_move_engine_detected_video_from_audio_lane_to_video_lane() {
 }
 
 #[test]
+fn should_remember_playback_preferences_and_last_section() {
+    let mut state = test_state();
+    state
+        .execute_playback(PlaybackCommand::SetVolume(0.35))
+        .expect("set volume");
+    state
+        .execute_playback(PlaybackCommand::ToggleMute)
+        .expect("toggle mute");
+    state
+        .execute_playback(PlaybackCommand::SetSpeed(1.5))
+        .expect("set speed");
+    state.navigate_to(NavigationSection::Library);
+    let settings = state.settings();
+    assert_eq!(settings.volume, 0.35);
+    assert!(settings.is_muted);
+    assert_eq!(settings.playback_speed, 1.5);
+    assert_eq!(settings.last_section, NavigationSection::Library);
+}
+
+#[test]
 fn should_clear_queue_without_stopping_engine() {
     let mut state = test_state();
     state

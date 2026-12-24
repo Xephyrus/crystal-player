@@ -84,24 +84,37 @@ impl AppState {
                 let target = relative_seek_target(current, self.engine.get_duration(), delta_secs);
                 self.engine.seek(target)?;
             }
-            PlaybackCommand::SetVolume(volume) => self.engine.set_volume(volume)?,
+            PlaybackCommand::SetVolume(volume) => {
+                self.engine.set_volume(volume)?;
+                self.remember_playback_preferences();
+            }
             PlaybackCommand::AdjustVolume(delta) => {
                 let next = (self.engine.get_volume() + delta).clamp(0.0, 1.0);
                 self.engine.set_volume(next)?;
+                self.remember_playback_preferences();
             }
-            PlaybackCommand::SetMuted(muted) => self.engine.set_muted(muted)?,
+            PlaybackCommand::SetMuted(muted) => {
+                self.engine.set_muted(muted)?;
+                self.remember_playback_preferences();
+            }
             PlaybackCommand::ToggleMute => {
                 let muted = self.engine.is_muted();
                 self.engine.set_muted(!muted)?;
+                self.remember_playback_preferences();
             }
-            PlaybackCommand::SetSpeed(speed) => self.engine.set_speed(speed)?,
+            PlaybackCommand::SetSpeed(speed) => {
+                self.engine.set_speed(speed)?;
+                self.remember_playback_preferences();
+            }
             PlaybackCommand::CycleSpeedForward => {
                 let next = cycle_playback_speed(self.engine.get_speed(), true);
                 self.engine.set_speed(next)?;
+                self.remember_playback_preferences();
             }
             PlaybackCommand::CycleSpeedBackward => {
                 let next = cycle_playback_speed(self.engine.get_speed(), false);
                 self.engine.set_speed(next)?;
+                self.remember_playback_preferences();
             }
             PlaybackCommand::LoadDemo => {
                 let demo = resolve_demo_media_path().ok_or_else(|| {

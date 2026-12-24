@@ -1,10 +1,12 @@
 //! Application startup and dependency assembly.
 
+use crystal_player_application::{AppSettings, WindowGeometry};
 use crystal_player_common::{APP_NAME, APP_WINDOW_TITLE};
 use crystal_player_ui::AppShell;
 use crystal_player_ui::theme::{WINDOW_HEIGHT, WINDOW_WIDTH};
 use gpui::{
-    App, AppContext, Bounds, Focusable, WindowBounds, WindowOptions, point, prelude::*, px, size,
+    App, AppContext, Bounds, Focusable, Pixels, WindowBounds, WindowOptions, point, prelude::*, px,
+    size,
 };
 use tracing::info;
 
@@ -14,10 +16,11 @@ pub fn open_main_window(cx: &mut App) {
 
     AppShell::bind_keys(cx);
 
-    let bounds = Bounds::centered(None, size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)), cx);
+    let settings = AppSettings::load();
+    let window_bounds = restored_window_bounds(&settings, cx);
     cx.open_window(
         WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_bounds: Some(window_bounds),
             titlebar: Some(gpui::TitlebarOptions {
                 // Client-drawn caption strip owns brand + min/max/close; leaving
                 // `title` unset avoids an empty OS caption region on Windows.
@@ -36,14 +39,79 @@ pub fn open_main_window(cx: &mut App) {
         },
         |window, cx| {
             window.set_window_title(APP_WINDOW_TITLE);
-            cx.new(|cx| {
+            let shell = cx.new(|cx| {
                 let shell = AppShell::new(cx);
                 shell.focus_handle(cx).focus(window, cx);
                 shell
-            })
+            });
+            let weak = shell.downgrade();
+            window.on_window_should_close(cx, move |window, cx| {
+                let _ = weak.update(cx, |shell, _| {
+                    shell.record_window_for_persistence(window);
+                });
+                true
+            });
+            shell
         },
     )
     .detach_and_log_err(cx);
 
     cx.activate(true);
+}
+
+const MIN_RESTORED_WIDTH: f32 = 640.0;
+const MIN_RESTORED_HEIGHT: f32 = 480.0;
+
+/// Uses saved bounds only when they are finite and can be clamped to a live
+/// display's usable area; otherwise centers the default-size window.
+fn restored_window_bounds(settings: &AppSettings, cx: &mut App) -> WindowBounds {
+    let fallback = Bounds::centered(None, size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)), cx);
+    let Some(geometry) = settings.window_geometry else {
+        return WindowBounds::Windowed(fallback);
+    };
+    let Some(visible) = display_for_geometry(&geometry, cx) else {
+        return WindowBounds::Windowed(fallback);
+    };
+    let vx = f32::from(visible.origin.x);
+    let vy = f32::from(visible.origin.y);
+    let vw = f32::from(visible.size.width);
+    let vh = f32::from(visible.size.height);
+    if vw < 64.0 || vh < 64.0 {
+        return WindowBounds::Windowed(fallback);
+    }
+    let width = geometry.width.clamp(MIN_RESTORED_WIDTH.min(vw), vw);
+    let height = geometry.height.clamp(MIN_RESTORED_HEIGHT.min(vh), vh);
+    let x = geometry.x.clamp(vx, vx + vw - width);
+    let y = geometry.y.clamp(vy, vy + vh - height);
+    let bounds = Bounds {
+        origin: point(px(x), px(y)),
+        size: size(px(width), px(height)),
+    };
+    if settings.window_maximized {
+        WindowBounds::Maximized(bounds)
+    } else {
+        WindowBounds::Windowed(bounds)
+    }
+}
+
+fn display_for_geometry(geometry: &WindowGeometry, cx: &mut App) -> Option<Bounds<Pixels>> {
+    let displays: Vec<_> = cx
+        .displays()
+        .iter()
+        .map(|display| display.visible_bounds())
+        .collect();
+    if let Some(visible) = displays.iter().copied().find(|visible| {
+        let x = geometry.x + geometry.width / 2.0;
+        let y = geometry.y + geometry.height / 2.0;
+        let vx = f32::from(visible.origin.x);
+        let vy = f32::from(visible.origin.y);
+        let vw = f32::from(visible.size.width);
+        let vh = f32::from(visible.size.height);
+        x >= vx && x <= vx + vw && y >= vy && y <= vy + vh
+    }) {
+        return Some(visible);
+    }
+    cx.primary_display()
+        .map(|display| display.visible_bounds())
+        .or_else(|| displays.first().copied())
 }

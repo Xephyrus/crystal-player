@@ -17,6 +17,7 @@ mpv = ["crystal-player-engine/mpv"]
 
 [dependencies]
 crystal-player-ui = { workspace = true }
+crystal-player-application = { workspace = true }
 crystal-player-common = { workspace = true }
 crystal-player-engine = { workspace = true }
 gpui = { workspace = true }

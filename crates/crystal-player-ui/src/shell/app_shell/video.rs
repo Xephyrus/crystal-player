@@ -18,6 +18,7 @@ impl AppShell {
     /// show uses the settled stage rect instead of morphing from the top-left.
     pub(super) fn note_window_geometry(&mut self, window: &Window, cx: &mut Context<Self>) {
         let fullscreen = window.is_fullscreen();
+        self.track_window_for_persistence(window);
         let size = window.bounds().size;
         let size_key = (f32::from(size.width), f32::from(size.height));
         let fullscreen_changed = self.last_window_fullscreen != Some(fullscreen);
