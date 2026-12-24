@@ -78,8 +78,12 @@ pub const CONFIG_DIR_NAME: &str = "crystal-player";
 /// SQLite database file name stored under the config directory.
 pub const DATABASE_FILE_NAME: &str = "crystal_player.db";
 
-/// Preferred demo media (hosted outside git; see `resources/audio/README.md`).
+/// Optional local demo copy used by local fixture scans and offline Open Files.
+/// The in-app Load Demo action streams [`DEMO_MEDIA_URL`] instead.
 pub const DEMO_MEDIA_RELATIVE_PATH: &str = "resources/audio/Sia-Unstoppable.mp3";
+
+/// Canonical hosted demo audio used by the in-app Load Demo action.
+pub const DEMO_MEDIA_URL: &str = "https://xephyrus.github.io/audio/Sia-Unstoppable.mp3";
 
 /// Offline / CI fallback when the preferred demo MP3 is not present.
 pub const DEMO_MEDIA_FALLBACK_RELATIVE_PATH: &str = "resources/demo/sample.wav";

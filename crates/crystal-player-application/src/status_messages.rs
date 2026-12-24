@@ -339,18 +339,9 @@ fn engine_error_message(locale: UiLocale, error: &EngineError) -> String {
             "Media engine initialization failed: ",
             detail,
         ),
-        EngineError::LoadFailed(detail) if detail.starts_with("demo media not found") => {
-            match locale {
-                UiLocale::Zh => "未找到演示媒体：请确认 resources/audio/Sia-Unstoppable.mp3 或 resources/demo/sample.wav。".into(),
-                UiLocale::En => "Demo media not found: expected resources/audio/Sia-Unstoppable.mp3 or resources/demo/sample.wav.".into(),
-            }
+        EngineError::LoadFailed(detail) => {
+            with_error_detail(locale, "媒体加载失败：", "Failed to load media: ", detail)
         }
-        EngineError::LoadFailed(detail) => with_error_detail(
-            locale,
-            "媒体加载失败：",
-            "Failed to load media: ",
-            detail,
-        ),
         EngineError::PlaybackFailed(detail) => with_error_detail(
             locale,
             "播放操作失败：",
@@ -363,18 +354,12 @@ fn engine_error_message(locale: UiLocale, error: &EngineError) -> String {
             "Invalid engine state: ",
             detail,
         ),
-        EngineError::InvalidVolume(detail) => with_error_detail(
-            locale,
-            "音量值无效：",
-            "Invalid volume: ",
-            detail,
-        ),
-        EngineError::InvalidSpeed(detail) => with_error_detail(
-            locale,
-            "播放速度无效：",
-            "Invalid speed: ",
-            detail,
-        ),
+        EngineError::InvalidVolume(detail) => {
+            with_error_detail(locale, "音量值无效：", "Invalid volume: ", detail)
+        }
+        EngineError::InvalidSpeed(detail) => {
+            with_error_detail(locale, "播放速度无效：", "Invalid speed: ", detail)
+        }
     }
 }
 
@@ -505,10 +490,10 @@ mod tests {
             user_error(
                 UiLocale::Zh,
                 &PlaybackCommandError::Engine(EngineError::LoadFailed(
-                    "demo media not found (expected resources/audio/Sia-Unstoppable.mp3 or resources/demo/sample.wav)".into()
+                    "network unavailable".into()
                 ))
             )
-            .contains("未找到演示媒体")
+            .contains("媒体加载失败：network unavailable")
         );
         assert_eq!(
             user_error(

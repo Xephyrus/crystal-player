@@ -1,14 +1,18 @@
 # Demo audio (not committed)
 
-Place `Sia-Unstoppable.mp3` in this folder for the in-app **Load Demo** action.
+The in-app **Load Demo** action streams the hosted demo audio:
 
-The MP3 is intentionally **not** stored in git (size / licensing). Host it on your own CDN or local share, then either:
+```text
+https://xephyrus.github.io/audio/Sia-Unstoppable.mp3
+```
+
+This local folder is only for an optional offline copy / local scan fixture — it is **not** required by Load Demo. The MP3 is intentionally **not** stored in git (size / licensing). If you want a local copy, either:
 
 1. Copy the file here as `Sia-Unstoppable.mp3`, or
 2. Run from the repo root:
 
 ```powershell
-pwsh -File .\scripts\fetch-demo-audio.ps1 -Url "https://your-host/Sia-Unstoppable.mp3"
+pwsh -File .\scripts\fetch-demo-audio.ps1
 ```
 
-If this file is missing, Crystal Player falls back to `resources/demo/sample.wav` (CI / offline).
+The committed `resources/demo/sample.wav` remains a CI / offline fixture and is the fallback for local fixture scans and Open Files.

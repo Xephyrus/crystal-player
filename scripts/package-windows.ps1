@@ -105,8 +105,8 @@ Crystal Player $version (windows-x64)
 Run CrystalPlayer.exe, optionally pass media files (drag files onto the window as well):
   CrystalPlayer.exe --open "F:\Media\clip.mp4" "F:\Music\song.flac"
 
-The optional Sia-Unstoppable.mp3 demo track is not bundled for size/licensing reasons.
-See resources/audio/README.md or run scripts/fetch-demo-audio.ps1 if you have a host URL.
+Load Demo streams the hosted demo track: https://xephyrus.github.io/audio/Sia-Unstoppable.mp3
+No demo MP3 is bundled; resources/audio/README.md explains the optional local copy.
 
 libmpv is not owned by this project. Respect upstream libmpv/mpv licenses when
 redistributing the runtime DLL included next to the executable.

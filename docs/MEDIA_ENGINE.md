@@ -46,7 +46,7 @@ Implemented in `crates/crystal-player-engine`:
 - Position updates throttled (~100ms); event queue bounded (drop on overflow); `Refresh` coalesced
 - `poll` requests refresh + drains events; `take_runtime_error` feeds `AppState.status_message`
 - `create_default_engine()` falls back to Mock on init failure and may set a startup notice
-- Demo path: `resolve_demo_media_path()` prefers `resources/audio/Sia-Unstoppable.mp3` (optional, not committed), then falls back to `resources/demo/sample.wav`
+- Demo audio: in-app `Load Demo` streams `DEMO_MEDIA_URL` (`https://xephyrus.github.io/audio/Sia-Unstoppable.mp3`) as a URL media item on the audio lane with the branded cover; `resolve_demo_media_path()` remains for local fixture scans / offline Open Files (optional local MP3, then committed WAV fallback)
 
 Enable locally (Windows):
 

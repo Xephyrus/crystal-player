@@ -8,10 +8,12 @@ use crate::{
     DEMO_MEDIA_RELATIVE_PATH,
 };
 
-/// Resolves the demo media file to an existing absolute path.
+/// Resolves a local demo fixture / optional offline copy to an existing path.
 ///
-/// Prefers `resources/audio/Sia-Unstoppable.mp3` (fetched outside git), then
-/// falls back to `resources/demo/sample.wav` for CI / offline runs.
+/// The in-app `Load Demo` action streams `DEMO_MEDIA_URL`; this local resolver
+/// is used by DemoFolder scans, tests, and offline Open Files. It prefers
+/// `resources/audio/Sia-Unstoppable.mp3` (fetched outside git), then falls back
+/// to the committed `resources/demo/sample.wav`.
 /// Searches the process working directory (walking parents) and locations
 /// near the executable so `Load Demo` works when launched from `target/debug`
 /// or a crate subdirectory under the workspace.

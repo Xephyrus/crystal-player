@@ -50,6 +50,14 @@ fn should_load_demo_and_navigate_to_player() {
 
     let snapshot = state.playback_snapshot();
     assert!(snapshot.current_media.is_some());
+    assert_eq!(
+        snapshot
+            .current_media
+            .as_ref()
+            .map(|media| media.source.clone()),
+        Some(MediaSource::Url(DEMO_MEDIA_URL.to_owned())),
+        "Load Demo must use the hosted demo URL"
+    );
     assert_eq!(snapshot.state, PlaybackState::Paused);
     assert_eq!(snapshot.duration, Some(Duration::from_secs(180)));
     assert_eq!(snapshot.queue.len(), 1);
@@ -186,8 +194,8 @@ fn should_not_duplicate_demo_in_queue_on_reload() {
 
 #[test]
 fn should_reuse_demo_row_on_stashed_audio_lane_and_switch_lanes() {
-    let demo = resolve_demo_media_path().expect("demo path");
-    let demo_item = MediaItem::from_file_path(absolute_library_path(&demo));
+    let mut demo_item = MediaItem::from_url(DEMO_MEDIA_URL.to_owned());
+    demo_item.thumbnail = resolve_demo_cover_path();
     let mut state = test_state();
     // Start on a video queue; put the demo row into the inactive audio lane.
     state.push_on_lane(

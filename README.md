@@ -54,7 +54,7 @@ crystal-player/
 │   └── 0004_session_queue_lane.sql       # 会话条目显式音频 / 视频 lane（旧行 NULL 回退扩展名）
 ├── docs/                                 # 规划与 ADR
 ├── resources/
-│   ├── audio/                            # 可选 Sia-Unstoppable.mp3（不入库；fetch-demo-audio.ps1 下载）
+│   ├── audio/                            # 可选本地 Sia-Unstoppable.mp3（不入库；Load Demo 直接流式播放托管 URL）
 │   ├── demo/                             # sample.wav + cover.png（离线 / CI 回退）
 │   ├── icons/app.ico                     # Windows 可执行文件图标
 │   └── images/                           # logo.png / sound.png
@@ -127,7 +127,7 @@ pwsh -File .\scripts\check.ps1 -MpvSmoke
 
 > 真实 mpv 冒烟测试需要 DLL + import library，**不在 CI 中运行**；CI 只对 `mpv` feature 做不链接的 clippy 检查。
 
-**Load Demo** 通过 `resolve_demo_media_path()` 优先打开 `resources/audio/Sia-Unstoppable.mp3`，缺失时回退 `resources/demo/sample.wav`；加入队列并跳转 Player，封面在后台解析后更新。控制栏支持进度/音量轨点击与拖动、静音、±10s、上一曲 / 下一曲、倍速循环；Player / Playlist 可点选队列项、Clear Queue 或 Open Files。快捷键：`Space` 播放/暂停，`←`/`→` seek，`↑`/`↓` 音量，`M` 静音，`S` 停止，`N`/`P` 下一曲/上一曲，`[`/`]` 倍速，`A` 切换音轨，`V` 循环字幕（关闭 → 字幕 → 关闭），`F` 全屏，`Esc` 退出全屏；`Alt+1`…`Alt+7` 依次跳转 首页 / 播放器 / 媒体库 / 播放列表 / 历史 / 收藏 / 设置（从全屏跳到非 Player 页面会先退出全屏）。
+**Load Demo** 流式打开托管音频 `https://xephyrus.github.io/audio/Sia-Unstoppable.mp3`，加入音频队列并跳转 Player，封面使用本地品牌封面并在后台解析后更新；本地可选 MP3 与 `resources/demo/sample.wav` 仅用于本地扫描 / 离线 Open Files / 测试夹具，不再是 Load Demo 的加载路径。控制栏支持进度/音量轨点击与拖动、静音、±10s、上一曲 / 下一曲、倍速循环；Player / Playlist 可点选队列项、Clear Queue 或 Open Files。快捷键：`Space` 播放/暂停，`←`/`→` seek，`↑`/`↓` 音量，`M` 静音，`S` 停止，`N`/`P` 下一曲/上一曲，`[`/`]` 倍速，`A` 切换音轨，`V` 循环字幕（关闭 → 字幕 → 关闭），`F` 全屏，`Esc` 退出全屏；`Alt+1`…`Alt+7` 依次跳转 首页 / 播放器 / 媒体库 / 播放列表 / 历史 / 收藏 / 设置（从全屏跳到非 Player 页面会先退出全屏）。
 
 ## UI 体验
 

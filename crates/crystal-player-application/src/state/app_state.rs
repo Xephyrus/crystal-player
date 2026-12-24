@@ -1,8 +1,8 @@
 //! Root application state.
 
 use crystal_player_common::{
-    MAX_PLAYBACK_SPEED, MAX_VOLUME, MIN_PLAYBACK_SPEED, MIN_VOLUME, cycle_playback_speed,
-    resolve_demo_cover_path, resolve_demo_media_path,
+    DEMO_MEDIA_URL, MAX_PLAYBACK_SPEED, MAX_VOLUME, MIN_PLAYBACK_SPEED, MIN_VOLUME,
+    cycle_playback_speed, resolve_demo_cover_path, resolve_demo_media_path,
 };
 use crystal_player_domain::{
     LibraryError, LibraryMedia, MediaItem, MediaLibrary, MediaSource, PlaybackHistoryEntry,

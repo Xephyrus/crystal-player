@@ -247,6 +247,7 @@ crystal-player-app
 - 后续优化：主要 UI 按钮补齐 Focus ring 与 Tab 聚焦（`.focusable().tab_stop(true).focus_visible(accent)`，GPUI 自动处理 Enter/Space 键盘点击）；诊断复制成功提示从 library_message 改为 status_message（Settings 页底部可见）。
 - 后续优化：History 列表迁移到 `uniform_list`（`history-list`，行含底部间距、可选择区域 focusable 与 aria_label）；Home 最近播放仅展示 8 条无需虚拟化，文档已更正上限说明。
 - 后续优化：新增全局轨道快捷键 `A`（音轨循环）与 `V`（字幕关闭 → 首条 → … → 关闭），绑定在 `CrystalPlayerShell` context；纯函数 `next_audio_track_id` / `next_subtitle_track_selection` 覆盖单音轨 no-op、循环与关闭逻辑。
+- Demo 音频：`LoadDemo` 改为流式打开 `DEMO_MEDIA_URL`（`https://xephyrus.github.io/audio/Sia-Unstoppable.mp3`）并使用品牌封面，复用音频车道已有 URL 队列行；本地 `resolve_demo_media_path()` 仅保留给本地扫描 / 离线 Open Files / 测试夹具。失败提示移除旧的「本地 demo 文件缺失」专用分支，统一走本地化媒体加载错误。
 
 ### Phase 5 — 高级功能（规划）
 

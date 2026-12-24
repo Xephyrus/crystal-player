@@ -119,15 +119,9 @@ impl AppState {
                 self.remember_playback_preferences();
             }
             PlaybackCommand::LoadDemo => {
-                let demo = resolve_demo_media_path().ok_or_else(|| {
-                    EngineError::LoadFailed(
-                        "demo media not found (expected resources/audio/Sia-Unstoppable.mp3 or resources/demo/sample.wav)"
-                            .into(),
-                    )
-                })?;
-                let path = absolute_library_path(&demo);
+                let url = validate_http_url(DEMO_MEDIA_URL)?;
                 // Prefer the branded audio cover over any demo-folder sidecar.
-                let mut item = MediaItem::from_file_path(path.clone());
+                let mut item = MediaItem::from_url(url);
                 item.thumbnail = resolve_demo_cover_path();
                 // Demo audio lives on the audio playlist. Look up its existing
                 // row on that lane without switching until the load succeeds, so
