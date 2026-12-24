@@ -6,8 +6,8 @@ use crate::platform::{VideoHost, parent_hwnd_from_window};
 use crate::theme::Theme;
 use crate::views::{ContentHandlers, LibraryFilter, LibrarySort, render_section};
 use crystal_player_application::{
-    AppState, LibraryScanScope, NavigationSection, PlaybackCommand, QueueLane, VideoTarget,
-    WindowGeometry, has_video_extension, resolve_cover_path,
+    AppState, LibraryScanScope, MediaTrack, MediaTrackKind, NavigationSection, PlaybackCommand,
+    QueueLane, VideoTarget, WindowGeometry, has_video_extension, resolve_cover_path,
 };
 use crystal_player_common::resolve_demo_cover_path;
 use gpui::{
@@ -21,9 +21,10 @@ use std::time::{Duration, Instant};
 use tracing::warn;
 
 use super::shortcuts::{
-    CycleSpeedBackward, CycleSpeedForward, ExitFullscreen, GoFavorites, GoHistory, GoHome,
-    GoLibrary, GoPlayer, GoPlaylist, GoSettings, PlayNext, PlayPrevious, SeekBackward, SeekForward,
-    StopPlayback, ToggleFullscreen, ToggleMute, TogglePlayPause, VolumeDown, VolumeUp,
+    CycleAudioTrack, CycleSpeedBackward, CycleSpeedForward, CycleSubtitleTrack, ExitFullscreen,
+    GoFavorites, GoHistory, GoHome, GoLibrary, GoPlayer, GoPlaylist, GoSettings, PlayNext,
+    PlayPrevious, SeekBackward, SeekForward, StopPlayback, ToggleFullscreen, ToggleMute,
+    TogglePlayPause, VolumeDown, VolumeUp,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,6 +157,8 @@ impl AppShell {
             KeyBinding::new("escape", ExitFullscreen, Some("CrystalPlayerShell")),
             KeyBinding::new("]", CycleSpeedForward, Some("CrystalPlayerShell")),
             KeyBinding::new("[", CycleSpeedBackward, Some("CrystalPlayerShell")),
+            KeyBinding::new("a", CycleAudioTrack, Some("CrystalPlayerShell")),
+            KeyBinding::new("v", CycleSubtitleTrack, Some("CrystalPlayerShell")),
             KeyBinding::new("alt-1", GoHome, None),
             KeyBinding::new("alt-2", GoPlayer, None),
             KeyBinding::new("alt-3", GoLibrary, None),
@@ -545,6 +548,20 @@ impl AppShell {
             });
         });
     }
+
+    fn cycle_audio_track(&mut self, cx: &mut Context<Self>) {
+        let tracks = self.state.playback_snapshot().tracks;
+        if let Some(track_id) = next_audio_track_id(&tracks) {
+            self.dispatch(PlaybackCommand::SelectAudioTrack(track_id), cx);
+        }
+    }
+
+    fn cycle_subtitle_track(&mut self, cx: &mut Context<Self>) {
+        let tracks = self.state.playback_snapshot().tracks;
+        if let Some(selection) = next_subtitle_track_selection(&tracks) {
+            self.dispatch(PlaybackCommand::SelectSubtitleTrack(selection), cx);
+        }
+    }
 }
 
 fn this_is_scanning(state: &mut AppState) -> bool {
@@ -558,6 +575,42 @@ fn track_ratio(bounds: Bounds<Pixels>, position: Point<Pixels>) -> f32 {
     }
     let x: f32 = (position.x - bounds.origin.x).into();
     (x / width).clamp(0.0, 1.0)
+}
+
+fn next_audio_track_id(tracks: &[MediaTrack]) -> Option<i64> {
+    let ids: Vec<i64> = tracks
+        .iter()
+        .filter(|track| track.kind == MediaTrackKind::Audio)
+        .map(|track| track.id)
+        .collect();
+    if ids.len() < 2 {
+        return None;
+    }
+    let current = tracks
+        .iter()
+        .find(|track| track.kind == MediaTrackKind::Audio && track.selected)
+        .and_then(|track| ids.iter().position(|id| *id == track.id))
+        .unwrap_or(0);
+    Some(ids[(current + 1) % ids.len()])
+}
+
+fn next_subtitle_track_selection(tracks: &[MediaTrack]) -> Option<Option<i64>> {
+    let ids: Vec<i64> = tracks
+        .iter()
+        .filter(|track| track.kind == MediaTrackKind::Subtitle)
+        .map(|track| track.id)
+        .collect();
+    if ids.is_empty() {
+        return None;
+    }
+    let current = tracks
+        .iter()
+        .find(|track| track.kind == MediaTrackKind::Subtitle && track.selected)
+        .and_then(|track| ids.iter().position(|id| *id == track.id));
+    match current {
+        None => Some(Some(ids[0])),
+        Some(index) => Some(ids.get(index + 1).copied()),
+    }
 }
 
 impl Focusable for AppShell {
@@ -592,7 +645,8 @@ mod video;
 
 #[cfg(test)]
 mod tests {
-    use super::track_ratio;
+    use super::{next_audio_track_id, next_subtitle_track_selection, track_ratio};
+    use crystal_player_application::{MediaTrack, MediaTrackKind};
     use gpui::{bounds, point, px, size};
 
     #[test]
@@ -602,5 +656,45 @@ mod tests {
         assert!((track_ratio(track, point(px(60.0), px(0.0))) - 0.5).abs() < 0.001);
         assert!((track_ratio(track, point(px(110.0), px(0.0))) - 1.0).abs() < 0.001);
         assert!((track_ratio(track, point(px(0.0), px(0.0))) - 0.0).abs() < 0.001);
+    }
+
+    fn track(id: i64, kind: MediaTrackKind, selected: bool) -> MediaTrack {
+        MediaTrack {
+            id,
+            kind,
+            title: None,
+            language: None,
+            codec: None,
+            selected,
+            external: false,
+        }
+    }
+
+    #[test]
+    fn should_cycle_audio_track_and_preserve_single_track_noop() {
+        let audio = [
+            track(1, MediaTrackKind::Audio, false),
+            track(2, MediaTrackKind::Audio, true),
+            track(3, MediaTrackKind::Audio, false),
+            track(4, MediaTrackKind::Subtitle, true),
+        ];
+        assert_eq!(next_audio_track_id(&audio), Some(3));
+        assert_eq!(next_audio_track_id(&audio[..1]), None);
+        assert_eq!(next_audio_track_id(&audio[3..]), None);
+    }
+
+    #[test]
+    fn should_cycle_subtitles_off_to_first_to_off() {
+        let mut tracks = vec![
+            track(10, MediaTrackKind::Subtitle, false),
+            track(11, MediaTrackKind::Subtitle, false),
+        ];
+        assert_eq!(next_subtitle_track_selection(&tracks), Some(Some(10)));
+        tracks[0].selected = true;
+        assert_eq!(next_subtitle_track_selection(&tracks), Some(Some(11)));
+        tracks[0].selected = false;
+        tracks[1].selected = true;
+        assert_eq!(next_subtitle_track_selection(&tracks), Some(None));
+        assert_eq!(next_subtitle_track_selection(&[]), None);
     }
 }

@@ -75,9 +75,9 @@ Component names: `icon_button`, `playback_controls` — never `MyButton` / `Butt
 
 Interaction states to cover: default, hover, active, focused, disabled, loading (when async). Empty lists need empty states; icon buttons need Chinese tooltips.
 
-Control-bar icon/text controls expose hover tooltips (shortcut hints) and an active press opacity; focused ring styling is still minimal and should be filled in to match the states above.
+Control-bar icon/text controls expose hover tooltips (shortcut hints) and an active press opacity; common buttons add a `focus_visible` accent border with `focusable` / `tab_stop` for keyboard navigation (Tab order is still automatic, not manually audited screen by screen).
 
-Long lists scroll: Library, History, Favorites, Home recent, Player/Playlist queue, and Settings use `overflow_y_scroll` inside a `flex_1` + `min_h(0)` bounded container (stable element id). Primary text buttons get a hover + active opacity press state. Playlist has two localized lane tabs with counts (`playlist-lane-audio` / `playlist-lane-video`) that switch the active queue view without loading media; Player's queue heading follows the active lane. If the active lane differs from the playing media's lane, EOF auto-advance is suppressed until the user switches back, so viewing another lane cannot start an unrelated item.
+Long lists: Library / Favorites / History / Player·Playlist queue use `uniform_list` for visible-range rendering; Home recent (capped at 8) and Settings use `overflow_y_scroll` inside a `flex_1` + `min_h(0)` bounded container. Primary text buttons get a hover + active opacity press state. Playlist has two localized lane tabs with counts (`playlist-lane-audio` / `playlist-lane-video`) that switch the active queue view without loading media; Player's queue heading follows the active lane. If the active lane differs from the playing media's lane, EOF auto-advance is suppressed until the user switches back, so viewing another lane cannot start an unrelated item.
 
 Queue rows expose sibling icon actions (`queue-play-next-{n}`, `queue-move-up-{n}`, `queue-move-down-{n}`, `queue-remove-{n}`) with localized tooltips and disabled states; Library/Favorites/History rows expose `ListPlus` add-to-queue and `SkipForward` play-next actions. Keep row action buttons as siblings of the clickable play area so clicks do not bubble into row playback. Successful queueing uses the control-bar status message (dispatch clears stale status before execution and preserves a success message written by the command).
 
@@ -103,7 +103,7 @@ Performance / accessibility: Library, Favorites, History, and the queue list use
 
 ## Known limitations (current)
 
-- Letter shortcuts are global with no text-input context isolation yet (settings/search inputs will need to be excluded).
+- Letter shortcuts are bound with the `CrystalPlayerShell` key context; Library search switches to the isolated `CrystalPlayerSearch` context so typing letters does not trigger playback shortcuts. Other editable fields should follow the same context pattern.
 - Windows video surface (Phase 5.2): Player stage hosts a full-stage child HWND; mpv `keepaspect` letterboxes; overlay cutout via `SetWindowRgn`. See ADR-002. `layout::contain_video_bounds` remains available for non-HWND layout math.
 - Cover resolution runs on the GPUI background executor for the current track (and on the scan/upsert background lanes for library work); results are cached per path for the app session.
 - Library folder scanning covers lofty-supported local audio containers plus recognized video extensions (sidecar/embedded/ffmpeg/Shell covers; duration unknown until playback). Control-bar Tooltip/Active/Focus ring are in place for the common buttons.

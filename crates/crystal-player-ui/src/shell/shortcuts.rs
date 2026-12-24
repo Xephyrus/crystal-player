@@ -19,6 +19,10 @@ actions!(
         ExitFullscreen,
         CycleSpeedForward,
         CycleSpeedBackward,
+        /// Cycle to the next audio track of the loaded media.
+        CycleAudioTrack,
+        /// Cycle subtitle tracks (Off → first → … → Off).
+        CycleSubtitleTrack,
         GoHome,
         GoPlayer,
         GoLibrary,

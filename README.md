@@ -127,7 +127,7 @@ pwsh -File .\scripts\check.ps1 -MpvSmoke
 
 > 真实 mpv 冒烟测试需要 DLL + import library，**不在 CI 中运行**；CI 只对 `mpv` feature 做不链接的 clippy 检查。
 
-**Load Demo** 通过 `resolve_demo_media_path()` 优先打开 `resources/audio/Sia-Unstoppable.mp3`，缺失时回退 `resources/demo/sample.wav`；加入队列并跳转 Player，封面在后台解析后更新。控制栏支持进度/音量轨点击与拖动、静音、±10s、上一曲 / 下一曲、倍速循环；Player / Playlist 可点选队列项、Clear Queue 或 Open Files。快捷键：`Space` 播放/暂停，`←`/`→` seek，`↑`/`↓` 音量，`M` 静音，`S` 停止，`N`/`P` 下一曲/上一曲，`[`/`]` 倍速，`F` 全屏，`Esc` 退出全屏；`Alt+1`…`Alt+7` 依次跳转 首页 / 播放器 / 媒体库 / 播放列表 / 历史 / 收藏 / 设置（从全屏跳到非 Player 页面会先退出全屏）。
+**Load Demo** 通过 `resolve_demo_media_path()` 优先打开 `resources/audio/Sia-Unstoppable.mp3`，缺失时回退 `resources/demo/sample.wav`；加入队列并跳转 Player，封面在后台解析后更新。控制栏支持进度/音量轨点击与拖动、静音、±10s、上一曲 / 下一曲、倍速循环；Player / Playlist 可点选队列项、Clear Queue 或 Open Files。快捷键：`Space` 播放/暂停，`←`/`→` seek，`↑`/`↓` 音量，`M` 静音，`S` 停止，`N`/`P` 下一曲/上一曲，`[`/`]` 倍速，`A` 切换音轨，`V` 循环字幕（关闭 → 字幕 → 关闭），`F` 全屏，`Esc` 退出全屏；`Alt+1`…`Alt+7` 依次跳转 首页 / 播放器 / 媒体库 / 播放列表 / 历史 / 收藏 / 设置（从全屏跳到非 Player 页面会先退出全屏）。
 
 ## UI 体验
 

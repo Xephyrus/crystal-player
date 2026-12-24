@@ -341,6 +341,12 @@ impl Render for AppShell {
             .on_action(cx.listener(|this, _: &CycleSpeedBackward, _window, cx| {
                 this.dispatch(PlaybackCommand::CycleSpeedBackward, cx);
             }))
+            .on_action(cx.listener(|this, _: &CycleAudioTrack, _window, cx| {
+                this.cycle_audio_track(cx);
+            }))
+            .on_action(cx.listener(|this, _: &CycleSubtitleTrack, _window, cx| {
+                this.cycle_subtitle_track(cx);
+            }))
             .on_action(cx.listener(|this, _: &GoHome, window, cx| {
                 if window.is_fullscreen() {
                     window.toggle_fullscreen();

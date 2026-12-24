@@ -117,8 +117,8 @@ crystal-player-app
 - 全屏：`Window::toggle_fullscreen` + 快捷键 `F`
 - 倍速：预设循环（0.5–2.0x），命令 `SetSpeed` / `CycleSpeed*`，快捷键 `[` / `]`
 - 封面：`infrastructure::resolve_cover_path`（sidecar + lofty 嵌入图缓存）；demo 含 `cover.png`
-- 快捷键：Space / ← → / ↑ ↓ / M / S / N / P / F / [ ]
-- 已知限制（部分已由 Phase 5.1 收口）：`engine.load` 仍在 UI 线程同步等待（本地 ~15s / URL ~8s + `network-timeout`，超时会 `stop`；**后续已由 Phase 5.2 异步加载 + Cancel Load 收口**）；字母快捷键暂无输入框上下文隔离；控制栏 Tooltip/Active 已补，主要按钮 Focus 环已在后续补全。进度/音量轨拖动与本地封面后台解析已在 5.1 完成。
+- 快捷键：Space / ← → / ↑ ↓ / M / S / N / P / F / [ ] / A（音轨循环）/ V（字幕循环）
+- 已知限制（部分已由 Phase 5.1 收口）：`engine.load` 仍在 UI 线程同步等待（本地 ~15s / URL ~8s + `network-timeout`，超时会 `stop`；**后续已由 Phase 5.2 异步加载 + Cancel Load 收口**）；字母快捷键已为 Library 搜索建立 `CrystalPlayerSearch` 隔离；控制栏 Tooltip/Active 已补，主要按钮 Focus 环已在后续补全。进度/音量轨拖动与本地封面后台解析已在 5.1 完成。
 - 视频嵌入：见 Phase 5.2；完整 FFmpeg 探测 / 视频帧封面仍待后续
 
 ### Phase 3 复检与加固（已完成）
@@ -246,6 +246,7 @@ crystal-player-app
 - 安装打包 / 诊断 / 数据管理（第 10 项）：新增受控 `scripts/package-windows.ps1`（release 构建、staging exe / resources / libmpv DLL、version.json / VERSION.txt / README.txt / SHA256SUMS.txt / zip，`-SkipBuild` / `-NoZip` / `-OutputDir` / `-MpvLibraryDir`）；新增 `docs/PACKAGING.md` 说明手动升级与当前边界。新增 application `diagnostics` 模块（版本 / 平台 / 数据目录 / 数据库 / 设置路径 + as_text），`APP_VERSION` 常量，Settings「数据与诊断」卡片（复制诊断信息到剪贴板、打开数据目录）。表单编译 / 打包脚本 smoke 已验证；正式安装器 / 签名 / 自动更新仍待后续。
 - 后续优化：主要 UI 按钮补齐 Focus ring 与 Tab 聚焦（`.focusable().tab_stop(true).focus_visible(accent)`，GPUI 自动处理 Enter/Space 键盘点击）；诊断复制成功提示从 library_message 改为 status_message（Settings 页底部可见）。
 - 后续优化：History 列表迁移到 `uniform_list`（`history-list`，行含底部间距、可选择区域 focusable 与 aria_label）；Home 最近播放仅展示 8 条无需虚拟化，文档已更正上限说明。
+- 后续优化：新增全局轨道快捷键 `A`（音轨循环）与 `V`（字幕关闭 → 首条 → … → 关闭），绑定在 `CrystalPlayerShell` context；纯函数 `next_audio_track_id` / `next_subtitle_track_selection` 覆盖单音轨 no-op、循环与关闭逻辑。
 
 ### Phase 5 — 高级功能（规划）
 
