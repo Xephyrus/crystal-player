@@ -13,7 +13,7 @@ use crystal_player_infrastructure::normalize_library_path;
 use crystal_player_infrastructure::platform::default_music_dir;
 use crystal_player_infrastructure::repositories::SqliteMediaLibrary;
 use crystal_player_infrastructure::scanner::scan_media_folder;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -31,7 +31,10 @@ use super::{
 };
 use crate::commands::{LibraryScanScope, PlaybackCommand, PlaybackCommandError};
 
+mod commands;
 mod library;
+mod loading;
+use self::loading::{PendingLoad, PendingLoadAction};
 
 /// Coordinates navigation and playback for the desktop shell.
 pub struct AppState {
@@ -79,41 +82,6 @@ pub struct AppState {
 struct ScanCompletion {
     library: Vec<LibraryMedia>,
     message: String,
-}
-
-/// Type of media loaded by an in-flight `pending_load`.
-enum PendingLoadAction {
-    LoadDemo {
-        existing_index: Option<usize>,
-        previous_index: Option<usize>,
-    },
-    PlayQueueIndex {
-        index: usize,
-        previous_index: Option<usize>,
-    },
-    PlayAdjacent {
-        forward: bool,
-    },
-    PlayCurrent {
-        autoplay: bool,
-    },
-    PlayLibraryItem,
-    PlayHistoryItem,
-    OpenUrl,
-    AutoAdvance,
-    OpenPaths {
-        current_path: PathBuf,
-        remaining: VecDeque<PathBuf>,
-        accepted: Vec<PathBuf>,
-        skipped: usize,
-        last_error: Option<PlaybackCommandError>,
-    },
-}
-
-struct PendingLoad {
-    item: MediaItem,
-    action: PendingLoadAction,
-    cancelled: bool,
 }
 
 impl Default for AppState {
@@ -373,195 +341,6 @@ impl AppState {
         self.engine.get_duration()
     }
 
-    /// Executes a playback command and records a status message on failure.
-    pub fn dispatch_playback(
-        &mut self,
-        command: PlaybackCommand,
-    ) -> Result<(), PlaybackCommandError> {
-        match self.execute_playback(command) {
-            Ok(()) => {
-                self.status_message = None;
-                Ok(())
-            }
-            Err(error) => {
-                self.status_message = Some(error.to_string());
-                if matches!(error, PlaybackCommandError::Library(_)) {
-                    self.library_message = Some(error.to_string());
-                }
-                Err(error)
-            }
-        }
-    }
-
-    /// Executes a playback command against the engine / queue.
-    pub fn execute_playback(
-        &mut self,
-        command: PlaybackCommand,
-    ) -> Result<(), PlaybackCommandError> {
-        if self.pending_load.is_some()
-            && !matches!(
-                command,
-                PlaybackCommand::CancelLoad | PlaybackCommand::SetVideoTarget(_)
-            )
-        {
-            return Err(
-                EngineError::InvalidState("a media load is still in progress".into()).into(),
-            );
-        }
-        match command {
-            PlaybackCommand::Play => self.engine.play()?,
-            PlaybackCommand::Pause => {
-                self.engine.pause()?;
-                self.persist_current_progress_brief();
-            }
-            PlaybackCommand::CancelLoad => {
-                self.cancel_pending_load();
-            }
-            PlaybackCommand::Stop => {
-                self.persist_current_progress_brief();
-                self.engine.stop()?;
-            }
-            PlaybackCommand::TogglePlayPause => {
-                if self.engine.get_state().is_playing() {
-                    self.engine.pause()?;
-                    self.persist_current_progress_brief();
-                } else if self.engine.current_media().is_some() {
-                    self.engine.play()?;
-                } else if let Some(item) = self.queue.current().cloned() {
-                    self.begin_media_load(item, PendingLoadAction::PlayCurrent { autoplay: true })?;
-                } else {
-                    return Err(PlaybackCommandError::NoMedia);
-                }
-            }
-            PlaybackCommand::Seek(position) => {
-                if self.engine.current_media().is_none() {
-                    return Err(PlaybackCommandError::NoMedia);
-                }
-                self.auto_advanced_from = None;
-                self.engine.seek(position)?;
-            }
-            PlaybackCommand::SeekBy(delta_secs) => {
-                if self.engine.current_media().is_none() {
-                    return Err(PlaybackCommandError::NoMedia);
-                }
-                self.auto_advanced_from = None;
-                let current = self.engine.get_position();
-                let target = relative_seek_target(current, self.engine.get_duration(), delta_secs);
-                self.engine.seek(target)?;
-            }
-            PlaybackCommand::SetVolume(volume) => self.engine.set_volume(volume)?,
-            PlaybackCommand::AdjustVolume(delta) => {
-                let next = (self.engine.get_volume() + delta).clamp(0.0, 1.0);
-                self.engine.set_volume(next)?;
-            }
-            PlaybackCommand::SetMuted(muted) => self.engine.set_muted(muted)?,
-            PlaybackCommand::ToggleMute => {
-                let muted = self.engine.is_muted();
-                self.engine.set_muted(!muted)?;
-            }
-            PlaybackCommand::SetSpeed(speed) => self.engine.set_speed(speed)?,
-            PlaybackCommand::CycleSpeedForward => {
-                let next = cycle_playback_speed(self.engine.get_speed(), true);
-                self.engine.set_speed(next)?;
-            }
-            PlaybackCommand::CycleSpeedBackward => {
-                let next = cycle_playback_speed(self.engine.get_speed(), false);
-                self.engine.set_speed(next)?;
-            }
-            PlaybackCommand::LoadDemo => {
-                let path = absolute_library_path(&resolve_demo_media_path().ok_or_else(|| {
-                    EngineError::LoadFailed(
-                        "demo media not found (expected resources/demo/sample.wav under the workspace)"
-                            .into(),
-                    )
-                })?);
-                // Cover art is resolved off the UI thread by the shell after load.
-                let item = MediaItem::from_file_path(path.clone());
-                // Prefer an existing queue row for the same demo path so repeated
-                // Load Demo clicks do not flood the session queue.
-                if let Some(index) = self.queue.items().iter().position(|queued| {
-                    matches!(
-                        &queued.source,
-                        MediaSource::File(existing)
-                            if absolute_library_path(existing) == path
-                    )
-                }) {
-                    let previous_index = self.queue.current_index();
-                    self.auto_advanced_from = None;
-                    self.begin_media_load(
-                        item,
-                        PendingLoadAction::LoadDemo {
-                            existing_index: Some(index),
-                            previous_index,
-                        },
-                    )?;
-                } else {
-                    self.begin_media_load(
-                        item,
-                        PendingLoadAction::LoadDemo {
-                            existing_index: None,
-                            previous_index: None,
-                        },
-                    )?;
-                }
-            }
-            PlaybackCommand::PlayNext => {
-                self.play_adjacent(true)?;
-            }
-            PlaybackCommand::PlayPrevious => {
-                self.play_adjacent(false)?;
-            }
-            PlaybackCommand::PlayQueueIndex(index) => {
-                let previous = self.queue.current_index();
-                let item =
-                    self.queue
-                        .items()
-                        .get(index)
-                        .cloned()
-                        .ok_or(QueueError::OutOfBounds {
-                            index,
-                            len: self.queue.len(),
-                        })?;
-                self.auto_advanced_from = None;
-                self.begin_media_load(
-                    item,
-                    PendingLoadAction::PlayQueueIndex {
-                        index,
-                        previous_index: previous,
-                    },
-                )?;
-            }
-            PlaybackCommand::ClearQueue => {
-                self.queue.clear();
-                self.auto_advanced_from = None;
-                self.persist_session_queue_async();
-            }
-            PlaybackCommand::OpenPaths(paths) => {
-                self.open_paths(paths)?;
-            }
-            PlaybackCommand::OpenUrl(url) => {
-                self.open_url(url)?;
-            }
-            PlaybackCommand::ScanLibrary(scope) => {
-                self.start_library_scan(scope)?;
-            }
-            PlaybackCommand::PlayLibraryItem(id) => {
-                self.play_library_item(id)?;
-            }
-            PlaybackCommand::PlayHistoryItem(id) => {
-                self.play_history_item(id)?;
-            }
-            PlaybackCommand::ToggleFavorite(id) => {
-                self.toggle_favorite(id)?;
-            }
-            PlaybackCommand::SetVideoTarget(target) => {
-                self.engine.set_video_target(target)?;
-            }
-        }
-
-        Ok(())
-    }
-
     /// Starts binding/clearing the native video target without waiting for the
     /// worker reply. Completion is exposed through `take_video_target_result`
     /// and `is_video_target_pending`, polled by `playback_snapshot`.
@@ -589,16 +368,6 @@ impl AppState {
         self.video_target_pending || self.engine.has_pending_video_target()
     }
 
-    /// Best-effort cancellation of an in-flight async media load (shutdown path).
-    pub fn cancel_pending_load(&mut self) {
-        if self.pending_load.is_some() {
-            if let Some(pending) = self.pending_load.as_mut() {
-                pending.cancelled = true;
-            }
-            self.engine.cancel_load();
-        }
-    }
-
     /// Takes one completed async video target result, if the worker replied.
     pub fn take_video_target_result(&mut self) -> Option<Result<(), String>> {
         self.video_target_result.take()
@@ -606,22 +375,7 @@ impl AppState {
 
     fn poll_engine(&mut self) {
         self.engine.poll();
-        if self.pending_load.is_some() {
-            if let Some(result) = self.engine.poll_load() {
-                let pending = self
-                    .pending_load
-                    .take()
-                    .expect("pending load checked above");
-                if pending.cancelled && result.is_err() {
-                    self.status_message = Some("Load canceled.".into());
-                } else if let Err(error) = self.finish_pending_load(pending, result) {
-                    self.status_message = Some(error.to_string());
-                    if matches!(error, PlaybackCommandError::Library(_)) {
-                        self.library_message = Some(error.to_string());
-                    }
-                }
-            }
-        }
+        self.poll_pending_load();
         if let Some(result) = self.engine.poll_video_target() {
             self.video_target_pending = false;
             match result {
@@ -664,210 +418,6 @@ impl AppState {
             video_size: self.engine.video_size(),
             has_video_track: self.engine.has_video_track(),
             is_load_pending: self.pending_load.is_some(),
-        }
-    }
-
-    /// Starts a non-blocking media load and schedules the post-load action.
-    ///
-    /// Synchronous backends (Mock/default and any backend without pending work)
-    /// finish inside this call, preserving old immediate-state behavior. MPV
-    /// returns with a pending worker reply that `poll_engine` drains later.
-    fn begin_media_load(
-        &mut self,
-        item: MediaItem,
-        action: PendingLoadAction,
-    ) -> Result<(), PlaybackCommandError> {
-        if self.pending_load.is_some() {
-            return Err(
-                EngineError::InvalidState("a media load is already in progress".into()).into(),
-            );
-        }
-        // Brief wait so next/prev / OpenPaths are less likely to lose the prior
-        // track's position on a process kill (same policy as pause/stop).
-        self.persist_current_progress_brief();
-        let source = item.source.clone();
-        self.pending_load = Some(PendingLoad {
-            item,
-            action,
-            cancelled: false,
-        });
-        match self.engine.begin_load(&source) {
-            Ok(()) => {
-                if self.engine.has_pending_load() {
-                    Ok(())
-                } else {
-                    let pending = self.pending_load.take().expect("pending load just set");
-                    self.finish_pending_load(pending, Ok(()))
-                }
-            }
-            Err(error) => {
-                let pending = self.pending_load.take().expect("pending load just set");
-                self.finish_pending_load(pending, Err(error))
-            }
-        }
-    }
-
-    fn finish_pending_load(
-        &mut self,
-        pending: PendingLoad,
-        result: Result<(), EngineError>,
-    ) -> Result<(), PlaybackCommandError> {
-        match result {
-            Ok(()) => self.finish_loaded_media(pending),
-            Err(error) => self.fail_pending_load(pending.action, error.into()),
-        }
-    }
-
-    fn finish_loaded_media(&mut self, pending: PendingLoad) -> Result<(), PlaybackCommandError> {
-        let PendingLoad { item, action, .. } = pending;
-        self.playing_item = Some(item.clone());
-        // Autosave cooldown / position are per-source; reset so the new track
-        // is not gated by the previous item's wall-clock or Duration value.
-        self.last_progress_autosave = None;
-        self.last_autosaved_position = None;
-        self.apply_saved_resume_position();
-
-        match action {
-            PendingLoadAction::LoadDemo {
-                existing_index,
-                previous_index,
-            } => {
-                if let Some(index) = existing_index {
-                    if let Err(error) = self.queue.select(index) {
-                        if let Some(previous) = previous_index {
-                            let _ = self.queue.select(previous);
-                        }
-                        return Err(error.into());
-                    }
-                    self.engine.play()?;
-                } else {
-                    self.queue.push(item, true);
-                }
-                self.auto_advanced_from = None;
-                self.persist_session_queue_async();
-                self.navigate_to(NavigationSection::Player);
-            }
-            PendingLoadAction::PlayQueueIndex {
-                index,
-                previous_index,
-            } => {
-                if let Err(error) = self.queue.select(index) {
-                    if let Some(previous) = previous_index {
-                        let _ = self.queue.select(previous);
-                    }
-                    return Err(error.into());
-                }
-                self.auto_advanced_from = None;
-                self.engine.play()?;
-                self.persist_session_queue_async();
-                self.navigate_to(NavigationSection::Player);
-            }
-            PendingLoadAction::PlayAdjacent { forward } => {
-                if forward {
-                    let _ = self.queue.select_next();
-                } else {
-                    let _ = self.queue.select_previous();
-                }
-                self.engine.play()?;
-                self.persist_session_queue_async();
-            }
-            PendingLoadAction::PlayCurrent { autoplay } => {
-                if autoplay {
-                    self.engine.play()?;
-                }
-            }
-            PendingLoadAction::PlayLibraryItem | PendingLoadAction::PlayHistoryItem => {
-                self.queue.push(item, true);
-                self.auto_advanced_from = None;
-                self.engine.play()?;
-                self.persist_session_queue_async();
-                self.navigate_to(NavigationSection::Player);
-            }
-            PendingLoadAction::OpenUrl => {
-                self.queue.push(item, true);
-                self.auto_advanced_from = None;
-                self.engine.play()?;
-                self.persist_session_queue_async();
-                self.library_message = Some(
-                    "Streaming http(s) via mpv — resume applies when duration is known.".into(),
-                );
-                self.navigate_to(NavigationSection::Player);
-            }
-            PendingLoadAction::AutoAdvance => {
-                let _ = self.queue.select_next();
-                if let Err(error) = self.engine.play() {
-                    self.status_message = Some(error.to_string());
-                }
-                self.persist_session_queue_async();
-            }
-            PendingLoadAction::OpenPaths {
-                current_path,
-                remaining,
-                mut accepted,
-                skipped,
-                last_error,
-            } => {
-                self.queue.push(item, true);
-                self.auto_advanced_from = None;
-                accepted.push(current_path);
-                for path in remaining {
-                    self.queue
-                        .push(MediaItem::from_file_path(path.clone()), false);
-                    accepted.push(path);
-                }
-                self.engine.play()?;
-                self.persist_session_queue_async();
-                if let Some(io) = self.library_io.as_ref() {
-                    io.enqueue_upsert_paths(accepted);
-                }
-                if skipped > 0 {
-                    let detail = last_error
-                        .map(|error| format!(" ({error})"))
-                        .unwrap_or_default();
-                    self.library_message = Some(format!(
-                        "Opened selection; skipped {skipped} unplayable or non-media file(s).{detail}"
-                    ));
-                }
-                self.navigate_to(NavigationSection::Player);
-            }
-        }
-        Ok(())
-    }
-
-    fn fail_pending_load(
-        &mut self,
-        action: PendingLoadAction,
-        error: PlaybackCommandError,
-    ) -> Result<(), PlaybackCommandError> {
-        match action {
-            PendingLoadAction::OpenPaths {
-                current_path: _,
-                mut remaining,
-                accepted,
-                mut skipped,
-                last_error: _,
-            } => {
-                skipped += 1;
-                if let Some(next_path) = remaining.pop_front() {
-                    let item = MediaItem::from_file_path(next_path.clone());
-                    return self.begin_media_load(
-                        item,
-                        PendingLoadAction::OpenPaths {
-                            current_path: next_path,
-                            remaining,
-                            accepted,
-                            skipped,
-                            last_error: Some(error),
-                        },
-                    );
-                }
-                Err(error)
-            }
-            PendingLoadAction::OpenUrl => {
-                self.library_message = Some(format!("Failed to open stream: {error}"));
-                Err(error)
-            }
-            _ => Err(error),
         }
     }
 

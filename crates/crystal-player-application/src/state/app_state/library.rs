@@ -1,6 +1,7 @@
 //! Library, persistence, session, and open-action operations for [`AppState`].
 
 use super::*;
+use std::collections::VecDeque;
 
 impl AppState {
     pub(super) fn library_views(&self) -> Vec<LibraryEntryView> {

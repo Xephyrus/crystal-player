@@ -84,6 +84,8 @@ AppState
 ```
 
 - Global navigation and playback live in `AppState`.
+- `AppState` implementation is split by responsibility: `app_state.rs` (constructors/navigation/engine polling/snapshot), `app_state/commands.rs` (`PlaybackCommand` dispatch), `app_state/loading.rs` (async load state machine), and `app_state/library.rs` (library cache/scans/session/open actions). Unit tests share `app_state/tests.rs` helpers and group playback/open-path/session cases under `app_state/tests/{playback,open_paths,session}.rs`; deterministic async load tests live in `tests/async_load_state_machine.rs`.
+- `AppShell` is split the same way: `app_shell.rs` (state/pump/input/actions), `app_shell/render.rs` (GPUI render), and `app_shell/video.rs` (video host attach/detach/bounds/fallback). AppState unit tests are grouped under `app_state/tests/{playback,open_paths,session}.rs`, and `library_io` tests have their own `library_io/tests.rs`.
 - Page-local ephemeral UI state stays in the page view.
 - Playback has a single source of truth; controls must not fork conflicting `is_playing` flags.
 - User-visible command failures are stored in `status_message` and shown in the control bar.
@@ -115,8 +117,9 @@ AppState
   ```
 
   Application smoke drives the real `MpvEngine` through `AppState` with a generated 4-second WAV: playback position advance, natural EOF → `Ended`, replay after `Ended`, `Stopped` persistence, and queue auto-advance; it also checks sidecar cover exclusion and real lavfi video-track detection. UI smoke creates a `VideoHost` child HWND and checks non-blocking attach/poll, video frame size, and detach. Without `CRYSTAL_MPV_SMOKE=1` tests return immediately.
-- Unit tests include `DeferredLoadEngine` deterministic async-load coverage: pending LoadDemo/pending-command rejection, async OpenPaths retry after failure, async OpenUrl failure without queue pollution, and CancelLoad discarding the pending action.
+- Integration test [`crates/crystal-player-application/tests/async_load_state_machine.rs`](../crates/crystal-player-application/tests/async_load_state_machine.rs) uses `DeferredLoadEngine` for deterministic async-load coverage: pending LoadDemo/pending-command rejection, async OpenPaths retry after failure, async OpenUrl failure without queue pollution, and CancelLoad discarding the pending action.
 - Phase 4 / 4.1 / 5.1 tests use in-memory SQLite: migration idempotency (fingerprints + session queue), library/history/favorite/session repository operations, scanner recursion/unchanged skip, incomplete-walk prune guard, path-normalization matching, background scan/rescan/prune, drive-root refusal, OpenPaths/OpenUrl validation, session restore without autoplay, metadata overlay and resume. `AppState::new()` opens the per-user database; tests inject an in-memory library so they never touch real app data.
+- Repository and scanner unit tests live in `repositories/tests.rs` / `scanner/tests.rs`; AppState playback/open-path/session tests are grouped under `app_state/tests/`, with `library_io/tests.rs` covering the fast/slow IO lanes. `mpv/worker.rs` delegates command handling to `mpv/worker/commands.rs`; `mpv/handle.rs` shares async reply polling through `poll_reply`.
 
 ## Related decisions
 

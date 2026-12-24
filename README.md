@@ -41,6 +41,7 @@ crystal-player/
 │   ├── crystal-player-ui/                # GPUI 视图、主题、组件、Windows VideoHost
 │   │   └── tests/video_runtime_smoke.rs  # 可选真实 mpv + HWND 视频嵌入冒烟测试
 │   ├── crystal-player-application/       # 用例、命令、AppState
+│   │   ├── tests/async_load_state_machine.rs # DeferredLoadEngine 异步加载状态机测试
 │   │   └── tests/mpv_runtime_smoke.rs    # 可选真实 mpv 冒烟测试（默认跳过）
 │   ├── crystal-player-domain/            # 领域模型（无 GPUI / 无引擎依赖）
 │   ├── crystal-player-engine/            # MediaEngine + Mock + Mpv（feature）
@@ -62,6 +63,13 @@ crystal-player/
     ├── gen-demo-wav.ps1                  # 生成 demo WAV
     └── gen-demo-video.ps1                # 生成 demo MP4（需要 ffmpeg）
 ```
+
+### 主要模块拆分
+
+- **应用状态**：`state/app_state.rs` 负责核心协调；`app_state/commands.rs` 处理 `PlaybackCommand` 分发；`app_state/loading.rs` 承载 `PendingLoad` 状态机与完成/失败续作；`app_state/library.rs` 负责媒体库、扫描、会话与打开动作。
+- **UI Shell**：`shell/app_shell.rs` 负责输入/进度泵/动作；`app_shell/render.rs` 负责 GPUI 渲染；`app_shell/video.rs` 负责 Windows 视频 host 的绑定、显隐与失败回退。
+- **mpv 后端**：`mpv/worker.rs` 保留工作线程与事件循环；`mpv/worker/commands.rs` 处理 `EngineCommand`；`mpv/handle.rs` 通过 `poll_reply` 统一异步回复轮询。
+- **测试组织**：`AppState` 单元测试按 `tests/{playback,open_paths,session}.rs` 分组；异步加载状态机测试为 `tests/async_load_state_machine.rs`；`library_io`、infrastructure 的仓储/扫描测试各自使用独立 `tests.rs`；真实 libmpv 测试通过 `scripts/check.ps1 -MpvSmoke` 一键运行。
 
 ## 环境要求
 

@@ -197,6 +197,10 @@ crystal-player-app
 - 测试环节：`scripts/check.ps1 -MpvSmoke` 在默认质量门后运行真实 libmpv 音频冒烟（侧载封面排除、真实视频轨检测）与 UI `video_runtime_smoke`（`VideoHost` 子 HWND + 异步 attach/poll + 视频尺寸 + detach）；默认无 libmpv 环境仍自动跳过
 - 异步媒体加载：`MediaEngine::begin_load` / `poll_load` / `has_pending_load` / `cancel_load`；`AppState` 用 `pending_load` 保存后续动作（LoadDemo、队列切换、上一/下一曲、库/历史/URL、OpenPaths 逐个重试、自动下一曲），加载完成后在 `poll_engine` 中入队/播放/续播；加载期间拒绝引擎命令，`Drop` 时取消并在超时/取消时 `stop` in-flight 加载
 - 取消加载：`PlaybackCommand::CancelLoad`；`PlaybackSnapshot::is_load_pending` 驱动控制栏 `Loading…` 与 `Cancel Load` 按钮；取消标记 pending 为 canceled、调用引擎 `cancel_load`，worker 中止等待后丢弃该次加载 action（OpenPaths 不再重试），显示 `Load canceled.` 并恢复先前状态
+- 维护性整理：媒体加载状态机（PendingLoad / 续作 action / 完成与失败处理）抽入 `state/app_state/loading.rs`；异步加载测试迁移为 `crates/crystal-player-application/tests/async_load_state_machine.rs`；MpvEngine 的异步 reply 轮询统一到 `poll_reply` helper；移除生产代码中的 pending-load `expect`
+- 结构与测试整理：`PlaybackCommand` 分发抽入 `state/app_state/commands.rs`（`app_state.rs` 约 490 行）；`infrastructure::repositories` / `scanner` 的单元测试拆到各自 `tests.rs`；模块职责与测试分层同步到 ARCHITECTURE / README
+- 继续整理：`AppShell` 视频编排抽入 `shell/app_shell/video.rs`；`AppState` 单元测试按 playback / open_paths / session 拆分，`library_io` 测试独立为 `library_io/tests.rs`
+- 继续整理：mpv worker 的 `EngineCommand` 处理抽入 `mpv/worker/commands.rs`（`worker.rs` 约 536 行）；`AppState` 测试与 `AppShell` 视频逻辑职责进一步分层
 
 ### Phase 5 — 高级功能（规划）
 

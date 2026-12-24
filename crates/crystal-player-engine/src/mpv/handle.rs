@@ -81,6 +81,26 @@ impl MpvEngine {
             }
         }
     }
+
+    fn poll_reply(
+        reply: &mut Option<Receiver<Result<(), EngineError>>>,
+        context: &str,
+    ) -> Option<Result<(), EngineError>> {
+        let receiver = reply.as_ref()?;
+        match receiver.try_recv() {
+            Ok(result) => {
+                *reply = None;
+                Some(result)
+            }
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => {
+                *reply = None;
+                Some(Err(EngineError::PlaybackFailed(format!(
+                    "mpv worker dropped {context} reply channel"
+                ))))
+            }
+        }
+    }
 }
 
 impl MediaEngine for MpvEngine {
@@ -120,21 +140,11 @@ impl MediaEngine for MpvEngine {
     }
 
     fn poll_load(&mut self) -> Option<Result<(), EngineError>> {
-        let receiver = self.load_pending.as_ref()?;
-        match receiver.try_recv() {
-            Ok(result) => {
-                self.load_pending = None;
-                self.drain_events();
-                Some(result)
-            }
-            Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => {
-                self.load_pending = None;
-                Some(Err(EngineError::PlaybackFailed(
-                    "mpv worker dropped load reply channel".into(),
-                )))
-            }
+        let result = Self::poll_reply(&mut self.load_pending, "load");
+        if result.is_some() {
+            self.drain_events();
         }
+        result
     }
 
     fn has_pending_load(&self) -> bool {
@@ -253,21 +263,11 @@ impl MediaEngine for MpvEngine {
     }
 
     fn poll_video_target(&mut self) -> Option<Result<(), EngineError>> {
-        let receiver = self.video_target_pending.as_ref()?;
-        match receiver.try_recv() {
-            Ok(result) => {
-                self.video_target_pending = None;
-                self.drain_events();
-                Some(result)
-            }
-            Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => {
-                self.video_target_pending = None;
-                Some(Err(EngineError::PlaybackFailed(
-                    "mpv worker dropped video target reply channel".into(),
-                )))
-            }
+        let result = Self::poll_reply(&mut self.video_target_pending, "video target");
+        if result.is_some() {
+            self.drain_events();
         }
+        result
     }
 
     fn has_pending_video_target(&self) -> bool {

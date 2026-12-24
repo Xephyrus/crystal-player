@@ -1,0 +1,397 @@
+use super::*;
+
+#[test]
+fn should_load_demo_and_navigate_to_player() {
+    let mut state = test_state();
+    state
+        .execute_playback(PlaybackCommand::LoadDemo)
+        .expect("load demo");
+
+    assert_eq!(state.current_section(), NavigationSection::Player);
+
+    let snapshot = state.playback_snapshot();
+    assert!(snapshot.current_media.is_some());
+    assert_eq!(snapshot.state, PlaybackState::Paused);
+    assert_eq!(snapshot.duration, Some(Duration::from_secs(180)));
+    assert_eq!(snapshot.queue.len(), 1);
+    assert!(snapshot.queue[0].is_current);
+    assert!(
+        snapshot
+            .current_media
+            .as_ref()
+            .and_then(|media| media.thumbnail.as_ref())
+            .is_none(),
+        "LoadDemo leaves cover to the shell background resolver"
+    );
+}
+
+#[test]
+fn should_reject_toggle_without_media_and_record_status() {
+    let mut state = test_state();
+    let error = state
+        .dispatch_playback(PlaybackCommand::TogglePlayPause)
+        .expect_err("toggle without media");
+
+    assert_eq!(error, PlaybackCommandError::NoMedia);
+    assert_eq!(state.status_message(), Some("no media is loaded"));
+}
+
+#[test]
+fn should_toggle_play_pause_after_load() {
+    let mut state = test_state();
+    state
+        .execute_playback(PlaybackCommand::LoadDemo)
+        .expect("load demo");
+    state
+        .execute_playback(PlaybackCommand::TogglePlayPause)
+        .expect("play");
+    assert!(state.playback_snapshot().is_playing());
+
+    state
+        .execute_playback(PlaybackCommand::TogglePlayPause)
+        .expect("pause");
+    assert_eq!(state.playback_snapshot().state, PlaybackState::Paused);
+}
+
+#[test]
+fn should_clear_status_message_after_successful_command() {
+    let mut state = test_state();
+    let _ = state.dispatch_playback(PlaybackCommand::TogglePlayPause);
+    assert!(state.status_message().is_some());
+
+    state
+        .dispatch_playback(PlaybackCommand::LoadDemo)
+        .expect("load demo");
+    assert!(state.status_message().is_none());
+}
+
+#[test]
+fn should_seek_and_adjust_volume() {
+    let mut state = test_state();
+    state
+        .execute_playback(PlaybackCommand::LoadDemo)
+        .expect("load demo");
+    state
+        .execute_playback(PlaybackCommand::Seek(Duration::from_secs(30)))
+        .expect("seek");
+    assert_eq!(state.playback_snapshot().position, Duration::from_secs(30));
+
+    state
+        .execute_playback(PlaybackCommand::SeekBy(-10))
+        .expect("seek by");
+    assert_eq!(state.playback_snapshot().position, Duration::from_secs(20));
+
+    state
+        .execute_playback(PlaybackCommand::SetVolume(0.5))
+        .expect("volume");
+    state
+        .execute_playback(PlaybackCommand::AdjustVolume(0.2))
+        .expect("adjust volume");
+    assert!((state.playback_snapshot().volume - 0.7).abs() < f32::EPSILON);
+
+    state
+        .execute_playback(PlaybackCommand::ToggleMute)
+        .expect("mute");
+    assert!(state.playback_snapshot().is_muted);
+}
+
+#[test]
+fn should_navigate_queue_next_and_previous() {
+    let demo = resolve_demo_media_path().expect("demo path");
+    let dir = std::env::temp_dir().join("crystal-player-queue-nav");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("temp dir");
+    let second = dir.join("second.wav");
+    fs::copy(&demo, &second).expect("copy demo");
+
+    let mut state = test_state();
+    state
+        .execute_playback(PlaybackCommand::OpenPaths(vec![demo, second]))
+        .expect("open two tracks");
+    assert_eq!(state.playback_snapshot().queue.len(), 2);
+    assert!(!state.playback_snapshot().has_previous);
+    assert!(state.playback_snapshot().has_next);
+
+    state
+        .execute_playback(PlaybackCommand::PlayNext)
+        .expect("next");
+    let snapshot = state.playback_snapshot();
+    assert_eq!(snapshot.queue.iter().filter(|e| e.is_current).count(), 1);
+    assert!(snapshot.queue[1].is_current);
+    assert!(snapshot.has_previous);
+
+    state
+        .execute_playback(PlaybackCommand::PlayPrevious)
+        .expect("previous");
+    assert!(state.playback_snapshot().queue[0].is_current);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn should_not_duplicate_demo_in_queue_on_reload() {
+    let mut state = test_state();
+    state
+        .execute_playback(PlaybackCommand::LoadDemo)
+        .expect("load demo");
+    state
+        .execute_playback(PlaybackCommand::LoadDemo)
+        .expect("load demo again");
+    assert_eq!(
+        state.playback_snapshot().queue.len(),
+        1,
+        "Load Demo must reuse the existing demo queue row"
+    );
+    assert_eq!(state.playback_snapshot().state, PlaybackState::Playing);
+}
+
+#[test]
+fn should_clear_queue_without_stopping_engine() {
+    let mut state = test_state();
+    state
+        .execute_playback(PlaybackCommand::LoadDemo)
+        .expect("load demo");
+    state
+        .execute_playback(PlaybackCommand::TogglePlayPause)
+        .expect("play");
+    assert!(state.playback_snapshot().is_playing());
+    // Simulate shell finishing background cover resolve before ClearQueue.
+    state.set_playing_thumbnail(Some(PathBuf::from("F:/covers/demo.png")));
+
+    state
+        .execute_playback(PlaybackCommand::ClearQueue)
+        .expect("clear queue");
+
+    let snapshot = state.playback_snapshot();
+    assert!(snapshot.queue.is_empty());
+    assert!(snapshot.current_media.is_some());
+    assert!(snapshot.is_playing());
+    assert_eq!(
+        snapshot
+            .current_media
+            .as_ref()
+            .and_then(|media| media.thumbnail.as_ref()),
+        Some(&PathBuf::from("F:/covers/demo.png")),
+        "clearing the queue should keep the sticky playing cover"
+    );
+}
+
+#[test]
+fn should_auto_advance_only_after_successful_load() {
+    let mut state = test_state();
+    let dir = open_two_demo_tracks(&mut state);
+    // PlayQueueIndex already load+plays.
+    state
+        .execute_playback(PlaybackCommand::PlayQueueIndex(0))
+        .expect("select first");
+    assert!(state.playback_snapshot().is_playing());
+
+    let duration = state.engine_duration().expect("duration");
+    state
+        .execute_playback(PlaybackCommand::Seek(duration))
+        .expect("seek to end while playing");
+    state.poll_engine();
+    assert_eq!(state.engine.get_state(), PlaybackState::Ended);
+    assert_eq!(state.queue.current_index(), Some(0));
+
+    let snapshot = state.playback_snapshot();
+    assert!(
+        snapshot.queue[1].is_current,
+        "auto-advance should commit the next queue index after load"
+    );
+    assert!(snapshot.is_playing());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn should_not_mutate_queue_when_reading_engine_duration() {
+    let mut state = test_state();
+    let dir = open_two_demo_tracks(&mut state);
+    state
+        .execute_playback(PlaybackCommand::PlayQueueIndex(0))
+        .expect("select first");
+    assert!(state.playback_snapshot().is_playing());
+
+    let duration = state.engine_duration().expect("duration");
+    state
+        .execute_playback(PlaybackCommand::Seek(duration))
+        .expect("seek end");
+    state.poll_engine();
+    assert_eq!(state.engine.get_state(), PlaybackState::Ended);
+    assert_eq!(state.queue.current_index(), Some(0));
+
+    let _ = state.engine_duration();
+    assert_eq!(
+        state.queue.current_index(),
+        Some(0),
+        "engine_duration must not auto-advance the queue"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn should_keep_queue_index_when_adjacent_load_fails() {
+    let mut state = AppState::with_engine(Box::new(FailingLoadEngine::always_fail()));
+    let path = resolve_demo_media_path().expect("demo path");
+    state.queue.push(MediaItem::from_file_path(&path), true);
+    state.queue.push(MediaItem::from_file_path(&path), false);
+    assert_eq!(state.queue.current_index(), Some(0));
+
+    let error = state
+        .dispatch_playback(PlaybackCommand::PlayNext)
+        .expect_err("next load should fail");
+    assert!(matches!(error, PlaybackCommandError::Engine(_)));
+    assert_eq!(
+        state.queue.current_index(),
+        Some(0),
+        "failed PlayNext must not advance the queue"
+    );
+}
+
+#[test]
+fn should_cycle_and_set_playback_speed() {
+    let mut state = test_state();
+    state
+        .execute_playback(PlaybackCommand::LoadDemo)
+        .expect("load demo");
+
+    state
+        .execute_playback(PlaybackCommand::CycleSpeedForward)
+        .expect("cycle forward");
+    assert!((state.playback_snapshot().speed - 1.25).abs() < f64::EPSILON);
+
+    state
+        .execute_playback(PlaybackCommand::CycleSpeedBackward)
+        .expect("cycle backward");
+    assert!((state.playback_snapshot().speed - 1.0).abs() < f64::EPSILON);
+
+    state
+        .execute_playback(PlaybackCommand::SetSpeed(1.5))
+        .expect("set speed");
+    assert!((state.playback_snapshot().speed - 1.5).abs() < f64::EPSILON);
+
+    let error = state
+        .dispatch_playback(PlaybackCommand::SetSpeed(8.0))
+        .expect_err("reject invalid speed");
+    assert!(matches!(error, PlaybackCommandError::Engine(_)));
+}
+
+#[test]
+fn should_play_queue_index() {
+    let mut state = test_state();
+    let dir = open_two_demo_tracks(&mut state);
+
+    state
+        .execute_playback(PlaybackCommand::PlayQueueIndex(0))
+        .expect("play index 0");
+
+    let snapshot = state.playback_snapshot();
+    assert!(snapshot.queue[0].is_current);
+    assert_eq!(snapshot.state, PlaybackState::Playing);
+    assert_eq!(state.current_section(), NavigationSection::Player);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn should_seek_forward_when_duration_is_unknown() {
+    assert_eq!(
+        relative_seek_target(Duration::from_secs(30), None, 10),
+        Duration::from_secs(40)
+    );
+    assert_eq!(
+        relative_seek_target(Duration::from_secs(5), None, -10),
+        Duration::ZERO
+    );
+}
+
+#[test]
+fn should_clamp_relative_seek_when_duration_is_known() {
+    assert_eq!(
+        relative_seek_target(Duration::from_secs(170), Some(Duration::from_secs(180)), 10),
+        Duration::from_secs(180)
+    );
+    assert_eq!(
+        relative_seek_target(
+            Duration::from_secs(170),
+            Some(Duration::from_secs(180)),
+            -10
+        ),
+        Duration::from_secs(160)
+    );
+}
+
+#[test]
+fn should_handle_extreme_relative_seek_deltas() {
+    let current = Duration::from_secs(30);
+    assert_eq!(
+        relative_seek_target(current, None, i64::MIN),
+        Duration::ZERO
+    );
+    assert_eq!(
+        relative_seek_target(current, None, i64::MAX),
+        Duration::from_secs(30 + i64::MAX as u64)
+    );
+}
+
+#[test]
+fn should_not_enqueue_demo_when_load_fails() {
+    let mut state = AppState::with_engine(Box::new(FailingLoadEngine::always_fail()));
+    let error = state
+        .dispatch_playback(PlaybackCommand::LoadDemo)
+        .expect_err("load demo should fail");
+    assert!(matches!(error, PlaybackCommandError::Engine(_)));
+
+    let snapshot = state.playback_snapshot();
+    assert!(snapshot.queue.is_empty());
+    assert!(snapshot.current_media.is_none());
+    assert_eq!(state.current_section(), NavigationSection::Home);
+}
+
+#[test]
+fn should_keep_existing_queue_when_demo_load_fails() {
+    let mut state = test_state();
+    state
+        .execute_playback(PlaybackCommand::LoadDemo)
+        .expect("load demo");
+    let queue_len = state.queue.len();
+    let current_index = state.queue.current_index();
+
+    state.engine = Box::new(FailingLoadEngine::always_fail());
+    let error = state
+        .execute_playback(PlaybackCommand::LoadDemo)
+        .expect_err("load demo should fail");
+    assert!(matches!(error, PlaybackCommandError::Engine(_)));
+    assert_eq!(state.queue.len(), queue_len);
+    assert_eq!(state.queue.current_index(), current_index);
+}
+
+#[test]
+fn should_only_resume_meaningful_positions() {
+    assert!(!should_resume(
+        Duration::ZERO,
+        Some(Duration::from_secs(180)),
+        false
+    ));
+    assert!(!should_resume(
+        Duration::from_secs(5),
+        Some(Duration::from_secs(180)),
+        false
+    ));
+    assert!(should_resume(
+        Duration::from_secs(6),
+        Some(Duration::from_secs(180)),
+        false
+    ));
+    assert!(!should_resume(
+        Duration::from_secs(176),
+        Some(Duration::from_secs(180)),
+        false
+    ));
+    assert!(should_resume(Duration::from_secs(30), None, false));
+    assert!(!should_resume(Duration::from_secs(30), None, true));
+    assert!(should_resume(
+        Duration::from_secs(30),
+        Some(Duration::from_secs(180)),
+        true
+    ));
+}
