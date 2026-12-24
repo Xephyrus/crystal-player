@@ -4,7 +4,7 @@
 
 Accepted — Phase 4 / 4.1 / 5.1 implementation (media library, playback history,
 resume, favorites, incremental rescan, prune, folder picker, session queue, and
-serial `crystal-library-io` worker).
+two-lane `crystal-library-io` / `crystal-library-upsert` workers).
 
 ## Context
 
@@ -20,8 +20,11 @@ must not touch SQLite directly and that scanning must not block the UI thread.
    (`%APPDATA%\crystal-player` on Windows; platform paths are centralized in
    `infrastructure::platform::app_data_dir`).
 2. **Migrations**: schema files live in `/migrations` and are embedded in the
-   binary with `include_str!`. `PRAGMA user_version` records the applied
-   version; the first migration is
+   binary. `crystal-player-infrastructure/build.rs` reads and validates the
+   `NNNN_name.sql` files (positive, contiguous versions), copies them into
+   `OUT_DIR`, and generates the `MIGRATIONS` table included by the database
+   module; adding a migration file requires no Rust path edits.
+   `PRAGMA user_version` records the applied version; the first migration is
    `migrations/0001_phase4_media_library.sql`. Timestamps are UTC Unix
    milliseconds; progress/duration values are milliseconds.
 3. **Tables**: `media_items` holds the local catalog keyed by unique
@@ -68,10 +71,14 @@ must not touch SQLite directly and that scanning must not block the UI thread.
 ### Negative / known limits
 
 - The bundled SQLite dependency increases compile time and binary size.
-- Scanning remains on its own `crystal-library-scan` thread. Progress, session,
-  open-file upserts, library/history/favorites list reads, resume lookups, and
-  session restore share a serial `crystal-library-io` worker; the UI keeps
-  in-memory caches polled from that worker.
+- Scanning remains on its own `crystal-library-scan` thread. The fast
+  `crystal-library-io` lane serializes progress, session, library/history/
+  favorites cache reads, resume lookups and session restore; the slow
+  `crystal-library-upsert` lane runs Open Files probe + cover extraction +
+  upsert so pause/stop/switch/`Drop` barriers never wait for file probing. The
+  UI keeps in-memory caches: progress/upsert/favorite completion sets a dirty
+  flag, `playback_snapshot` coalesces async cache refresh, and the pump also
+  runs while `is_refreshing`.
 - `lofty` covers common audio containers; FFmpeg-based probing and video-frame
   covers are still pending.
 - Phase 4.1 stores `file_size_bytes` / `mtime_ms` on `media_items` so rescans
@@ -86,7 +93,13 @@ must not touch SQLite directly and that scanning must not block the UI thread.
   the in-memory queue restores across restarts without autoplay; progress and
   session writes are asynchronous through `crystal-library-io`; http(s) URLs
   share the history key space and surface light Stream chrome in Player /
-  History (not a full streaming console).
+  History (not a full streaming console). Schemes are normalized lowercase,
+  hosts are required, control characters are rejected, unknown-duration
+  streams skip auto-resume, and the URL area is a paste preview rather than a
+  keyboard editor. `OpenPaths` loads the first file before mutating the queue
+  and lets the engine decide playability. `AppShell` keeps per-path cover
+  results (including misses) for the app session; re-loading the same local
+  path reapplies the cached cover.
 
 ## Related
 

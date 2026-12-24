@@ -200,7 +200,13 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    const SAMPLE_WAV: &[u8] = include_bytes!("../../../../resources/demo/sample.wav");
+    /// Reads the bundled demo through the project's normal path resolver instead
+    /// of embedding the repository layout into a compile-time relative path.
+    fn sample_wav() -> Vec<u8> {
+        let path = crystal_player_common::resolve_demo_media_path()
+            .expect("demo WAV should resolve from the workspace");
+        fs::read(path).expect("read demo WAV fixture")
+    }
 
     fn temp_dir(label: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
@@ -216,7 +222,7 @@ mod tests {
         let dir = temp_dir("recursive");
         let nested = dir.join("album");
         fs::create_dir_all(&nested).expect("create fixture dirs");
-        fs::write(nested.join("My Track.wav"), SAMPLE_WAV).expect("write audio fixture");
+        fs::write(nested.join("My Track.wav"), sample_wav()).expect("write audio fixture");
         fs::write(dir.join("notes.txt"), b"not audio").expect("write non-audio fixture");
 
         let report = scan_media_folder(&dir, &HashMap::new());
@@ -248,7 +254,7 @@ mod tests {
         let dir = temp_dir("unchanged");
         fs::create_dir_all(&dir).expect("create fixture dir");
         let path = dir.join("cached.wav");
-        fs::write(&path, SAMPLE_WAV).expect("write audio fixture");
+        fs::write(&path, sample_wav()).expect("write audio fixture");
         let (size, mtime_ms) = read_file_fingerprint(&path).expect("fingerprint");
 
         let mut fingerprints = HashMap::new();
@@ -276,7 +282,7 @@ mod tests {
         let dir = temp_dir("path-key");
         fs::create_dir_all(&dir).expect("create fixture dir");
         let path = dir.join("Track.wav");
-        fs::write(&path, SAMPLE_WAV).expect("write audio fixture");
+        fs::write(&path, sample_wav()).expect("write audio fixture");
         let (size, mtime_ms) = read_file_fingerprint(&path).expect("fingerprint");
 
         // Simulate a DB key that used different separators / casing than the walk.
@@ -307,7 +313,7 @@ mod tests {
         let dir = temp_dir("changed");
         fs::create_dir_all(&dir).expect("create fixture dir");
         let path = dir.join("changed.wav");
-        fs::write(&path, SAMPLE_WAV).expect("write audio fixture");
+        fs::write(&path, sample_wav()).expect("write audio fixture");
         let (size, mtime_ms) = read_file_fingerprint(&path).expect("fingerprint");
 
         let mut fingerprints = HashMap::new();
@@ -343,8 +349,8 @@ mod tests {
         let dir = temp_dir("unreadable-subdir");
         let locked = dir.join("locked");
         fs::create_dir_all(&locked).expect("create locked dir");
-        fs::write(locked.join("hidden.wav"), SAMPLE_WAV).expect("write hidden audio");
-        fs::write(dir.join("visible.wav"), SAMPLE_WAV).expect("write visible audio");
+        fs::write(locked.join("hidden.wav"), sample_wav()).expect("write hidden audio");
+        fs::write(dir.join("visible.wav"), sample_wav()).expect("write visible audio");
 
         // Best-effort: deny directory listing. On platforms where this is a
         // no-op, the assertion below is skipped rather than failing CI.
@@ -421,9 +427,10 @@ mod tests {
         let dir = temp_dir("meta");
         fs::create_dir_all(&dir).expect("create fixture dir");
         let path = dir.join("meta.wav");
-        fs::write(&path, SAMPLE_WAV).expect("write audio fixture");
+        let sample = sample_wav();
+        fs::write(&path, &sample).expect("write audio fixture");
         let (size, mtime_ms) = read_file_fingerprint(&path).expect("fingerprint");
-        assert_eq!(size, SAMPLE_WAV.len() as u64);
+        assert_eq!(size, sample.len() as u64);
         assert!(mtime_ms > 0);
         let _ = fs::remove_dir_all(&dir);
     }

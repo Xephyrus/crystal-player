@@ -7,7 +7,6 @@ use crystal_player_domain::{
 };
 use crystal_player_engine::{EngineError, MediaEngine, create_default_engine};
 use crystal_player_infrastructure::absolute_library_path;
-use crystal_player_infrastructure::has_audio_extension;
 use crystal_player_infrastructure::is_filesystem_root;
 use crystal_player_infrastructure::normalize_library_path;
 use crystal_player_infrastructure::platform::default_music_dir;
@@ -21,6 +20,10 @@ use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
 use super::library_io::{LibraryCacheSnapshot, LibraryIoQueue};
+use super::rules::{
+    apply_media_overlay, looks_like_url_key, relative_seek_target, resolve_prune_count,
+    should_resume, sources_match, validate_http_url,
+};
 use super::{
     HistoryEntryView, LibraryEntryView, NavigationSection, NavigationState, PlaybackSnapshot,
     QueueEntryView, format_clock,
@@ -254,7 +257,7 @@ impl AppState {
     pub fn playback_snapshot(&mut self) -> PlaybackSnapshot {
         self.poll_engine();
         self.poll_library_scan();
-        self.poll_library_upsert();
+        self.poll_library_changes();
         self.poll_library_cache_reload();
         self.maybe_auto_advance();
         self.maybe_autosave_progress();
@@ -450,6 +453,11 @@ impl AppState {
             history: self.history_views(),
             is_scanning: self.scan_receiver.is_some(),
             library_message: self.library_message.clone(),
+            is_refreshing: self.cache_reload_rx.is_some()
+                || self
+                    .library_io
+                    .as_ref()
+                    .is_some_and(|io| io.has_pending_upserts() || io.has_pending_refresh()),
         }
     }
 
@@ -714,7 +722,7 @@ impl AppState {
             Ok(ScanCompletion { library, message }) => {
                 self.library_cache = library;
                 self.library_message = Some(message);
-                self.reload_history_cache();
+                self.reload_library_cache_async();
             }
             Err(error) => {
                 warn!(%error, "library scan failed");
@@ -724,22 +732,14 @@ impl AppState {
         }
     }
 
-    fn reload_history_cache(&mut self) {
-        // Keep list_* reads on the serial IO worker (async so scan completion
-        // does not block the UI thread on a second round-trip).
-        self.reload_library_cache_async();
-    }
-
     fn play_library_item(&mut self, id: i64) -> Result<(), PlaybackCommandError> {
-        let item = if let Some(row) = self.library_cache.iter().find(|media| media.id == id) {
-            row.to_media_item()
-        } else {
-            let library = self.require_library()?;
-            library
-                .get_library_item(id)?
-                .ok_or(LibraryError::NotFound(id))?
-                .to_media_item()
-        };
+        self.require_library()?;
+        let item = self
+            .library_cache
+            .iter()
+            .find(|media| media.id == id)
+            .map(LibraryMedia::to_media_item)
+            .ok_or(LibraryError::NotFound(id))?;
         self.load_media(&item)?;
         self.queue.push(item, true);
         self.auto_advanced_from = None;
@@ -750,9 +750,12 @@ impl AppState {
     }
 
     fn play_history_item(&mut self, id: i64) -> Result<(), PlaybackCommandError> {
-        let library = self.require_library()?;
-        let entry = library
-            .get_history_entry(id)?
+        self.require_library()?;
+        let entry = self
+            .history_cache
+            .iter()
+            .find(|entry| entry.id == id)
+            .cloned()
             .ok_or(LibraryError::NotFound(id))?;
         let item = if looks_like_url_key(&entry.source_path) {
             let mut item = MediaItem::from_url(entry.source_path.to_string_lossy().into_owned());
@@ -760,7 +763,11 @@ impl AppState {
             item.duration = entry.duration;
             item
         } else {
-            match library.find_media_by_path(&entry.source_path)? {
+            match self
+                .library_cache
+                .iter()
+                .find(|media| media.source_path == entry.source_path)
+            {
                 Some(row) => row.to_media_item(),
                 None => {
                     let mut item = MediaItem::from_file_path(&entry.source_path);
@@ -780,34 +787,30 @@ impl AppState {
     }
 
     fn open_paths(&mut self, paths: Vec<PathBuf>) -> Result<(), PlaybackCommandError> {
-        let audio_paths: Vec<PathBuf> = paths
+        let files: Vec<PathBuf> = paths
             .into_iter()
             .map(|path| absolute_library_path(&path))
-            .filter(|path| path.is_file() && has_audio_extension(path))
+            .filter(|path| path.is_file())
             .collect();
-        if audio_paths.is_empty() {
-            return Err(
-                LibraryError::Unavailable("no supported audio files were selected".into()).into(),
-            );
+        if files.is_empty() {
+            return Err(LibraryError::Unavailable("no existing files were selected".into()).into());
         }
 
-        let mut first_index = None;
-        for path in &audio_paths {
-            let item = MediaItem::from_file_path(path.clone());
-            let index = self.queue.push(item, false);
-            if first_index.is_none() {
-                first_index = Some(index);
-            }
-        }
-        let index = first_index.expect("audio_paths non-empty");
-        let item = self.queue.items()[index].clone();
+        // Load the first file before touching the queue: if the engine rejects
+        // it, the queue stays unchanged. Playability is decided by the engine,
+        // not by an extension allow-list (mpv may support more than lofty).
+        let first = MediaItem::from_file_path(files[0].clone());
         self.auto_advanced_from = None;
-        self.load_media(&item)?;
-        self.queue.select(index)?;
+        self.load_media(&first)?;
+        self.queue.push(first, true);
+        for path in &files[1..] {
+            self.queue
+                .push(MediaItem::from_file_path(path.clone()), false);
+        }
         self.engine.play()?;
         self.persist_session_queue_async();
         if let Some(io) = self.library_io.as_ref() {
-            io.enqueue_upsert_paths(audio_paths);
+            io.enqueue_upsert_paths(files);
         }
         self.navigate_to(NavigationSection::Player);
         Ok(())
@@ -830,16 +833,14 @@ impl AppState {
     }
 
     fn toggle_favorite(&mut self, id: i64) -> Result<(), PlaybackCommandError> {
-        let in_cache = self.library_cache.iter().any(|media| media.id == id);
-        if !in_cache {
-            let library = self.require_library()?;
-            if library.get_library_item(id)?.is_none() {
-                return Err(LibraryError::NotFound(id).into());
-            }
+        self.require_library()?;
+        if !self.library_cache.iter().any(|media| media.id == id) {
+            return Err(LibraryError::NotFound(id).into());
         }
-        let library = self.require_library()?;
         let is_favorite = !self.favorite_ids.contains(&id);
-        library.set_favorite(id, is_favorite)?;
+        if let Some(io) = self.library_io.as_ref() {
+            io.enqueue_set_favorite(id, is_favorite);
+        }
         if is_favorite {
             self.favorite_ids.insert(id);
             self.library_message = Some("Added to favorites".into());
@@ -869,7 +870,8 @@ impl AppState {
         };
         match io.resume_position_and_wait(key.clone()) {
             Ok(Some(position)) => {
-                if should_resume(position, self.engine.get_duration()) {
+                let is_stream = matches!(&media.source, MediaSource::Url(_));
+                if should_resume(position, self.engine.get_duration(), is_stream) {
                     if let Err(error) = self.engine.seek(position) {
                         warn!(%error, key = %key.display(), "failed to seek to saved resume position");
                     }
@@ -1006,15 +1008,16 @@ impl AppState {
         // Do not auto-play on launch.
     }
 
-    fn poll_library_upsert(&mut self) {
+    fn poll_library_changes(&mut self) {
         let dirty = self
             .library_io
             .as_ref()
-            .is_some_and(LibraryIoQueue::take_library_dirty);
+            .is_some_and(LibraryIoQueue::take_cache_dirty);
         if dirty {
-            // Upsert already finished on the worker; a short barrier read keeps
-            // the Library page current without an extra async hop.
-            self.reload_library_cache();
+            // Coalesced async refresh: replacing cache_reload_rx drops older
+            // responses, so a previously requested snapshot can never overwrite
+            // the newer history/library state (including progress writes).
+            self.reload_library_cache_async();
         }
     }
 
@@ -1053,84 +1056,6 @@ impl Drop for AppState {
         self.persist_current_progress_sync();
         self.persist_session_queue_sync();
     }
-}
-
-fn apply_media_overlay(media: &mut MediaItem, overlay: &MediaItem) {
-    if !overlay.title.is_empty() {
-        media.title = overlay.title.clone();
-    }
-    if overlay.thumbnail.is_some() {
-        media.thumbnail = overlay.thumbnail.clone();
-    }
-    if media.duration.is_none() {
-        media.duration = overlay.duration;
-    }
-}
-
-fn should_resume(position: Duration, duration: Option<Duration>) -> bool {
-    const MIN_RESUME_POSITION: Duration = Duration::from_secs(5);
-    const END_MARGIN: Duration = Duration::from_secs(5);
-    position > MIN_RESUME_POSITION
-        && duration.is_none_or(|duration| position.saturating_add(END_MARGIN) < duration)
-}
-
-/// Runs prune only when the folder walk finished without gaps.
-fn resolve_prune_count(
-    inventory_complete: bool,
-    prune: impl FnOnce() -> Result<usize, LibraryError>,
-) -> Result<usize, LibraryError> {
-    if inventory_complete { prune() } else { Ok(0) }
-}
-
-fn validate_http_url(raw: &str) -> Result<String, LibraryError> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err(LibraryError::Unavailable("URL is empty".into()));
-    }
-    // Reject control / exotic whitespace; encode ordinary spaces for paste UX.
-    if trimmed.chars().any(|ch| ch.is_whitespace() && ch != ' ') {
-        return Err(LibraryError::Unavailable(
-            "URL must not contain whitespace".into(),
-        ));
-    }
-    let normalized = trimmed.replace(' ', "%20");
-    let lower = normalized.to_ascii_lowercase();
-    if !(lower.starts_with("http://") || lower.starts_with("https://")) {
-        return Err(LibraryError::Unavailable(
-            "only http:// and https:// URLs are supported".into(),
-        ));
-    }
-    Ok(normalized)
-}
-
-fn looks_like_url_key(path: &Path) -> bool {
-    let raw = path.to_string_lossy();
-    let lower = raw.to_ascii_lowercase();
-    lower.starts_with("http://") || lower.starts_with("https://")
-}
-
-fn sources_match(left: &MediaSource, right: &MediaSource) -> bool {
-    match (left, right) {
-        (MediaSource::File(a), MediaSource::File(b)) => a == b,
-        (MediaSource::Url(a), MediaSource::Url(b)) => a == b,
-        _ => false,
-    }
-}
-
-/// Computes an absolute seek target for a relative seek, clamped only when the
-/// media duration is known (streams often report no duration at all).
-fn relative_seek_target(
-    current: Duration,
-    duration: Option<Duration>,
-    delta_secs: i64,
-) -> Duration {
-    let offset = Duration::from_secs(delta_secs.unsigned_abs());
-    let target = if delta_secs >= 0 {
-        current.saturating_add(offset)
-    } else {
-        current.saturating_sub(offset)
-    };
-    duration.map_or(target, |duration| target.min(duration))
 }
 
 #[cfg(test)]
@@ -1585,21 +1510,31 @@ mod tests {
     fn should_only_resume_meaningful_positions() {
         assert!(!should_resume(
             Duration::ZERO,
-            Some(Duration::from_secs(180))
+            Some(Duration::from_secs(180)),
+            false
         ));
         assert!(!should_resume(
             Duration::from_secs(5),
-            Some(Duration::from_secs(180))
+            Some(Duration::from_secs(180)),
+            false
         ));
         assert!(should_resume(
             Duration::from_secs(6),
-            Some(Duration::from_secs(180))
+            Some(Duration::from_secs(180)),
+            false
         ));
         assert!(!should_resume(
             Duration::from_secs(176),
-            Some(Duration::from_secs(180))
+            Some(Duration::from_secs(180)),
+            false
         ));
-        assert!(should_resume(Duration::from_secs(30), None));
+        assert!(should_resume(Duration::from_secs(30), None, false));
+        assert!(!should_resume(Duration::from_secs(30), None, true));
+        assert!(should_resume(
+            Duration::from_secs(30),
+            Some(Duration::from_secs(180)),
+            true
+        ));
     }
 
     #[test]
@@ -1712,11 +1647,9 @@ mod tests {
         let dir = temp_test_dir("scan-flow");
         let album = dir.join("album");
         fs::create_dir_all(&album).expect("create album folder");
-        fs::write(
-            album.join("Scan Song.wav"),
-            include_bytes!("../../../../resources/demo/sample.wav"),
-        )
-        .expect("write audio fixture");
+        let sample = fs::read(resolve_demo_media_path().expect("resolve demo WAV"))
+            .expect("read demo WAV fixture");
+        fs::write(album.join("Scan Song.wav"), sample).expect("write audio fixture");
         fs::write(dir.join("readme.txt"), b"not audio").expect("write non-audio fixture");
 
         let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
@@ -1827,6 +1760,18 @@ mod tests {
         state
             .execute_playback(PlaybackCommand::TogglePlayPause)
             .expect("pause");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let snapshot = state.playback_snapshot();
+            if snapshot.history.len() == 1 && !snapshot.is_refreshing {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "history cache did not refresh after pause: {snapshot:?}"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
         let history = library.list_history().expect("history");
         assert_eq!(history.len(), 1);
         assert_eq!(history[0].title, "Song Title");
@@ -1874,6 +1819,14 @@ mod tests {
             validate_http_url("https://example.com/a b.mp3").expect("space ok"),
             "https://example.com/a%20b.mp3"
         );
+        assert_eq!(
+            validate_http_url("  HTTPS://Example.com/A b.mp3  ").expect("uppercase scheme"),
+            "https://Example.com/A%20b.mp3"
+        );
+        assert!(validate_http_url("https://").is_err());
+        assert!(validate_http_url("https:///path").is_err());
+        assert!(validate_http_url("https://exa mple.com/a.mp3").is_err());
+        assert!(validate_http_url("https://example.com/a\u{0000}b").is_err());
     }
 
     #[test]
@@ -1893,14 +1846,36 @@ mod tests {
         assert_eq!(snapshot.state, PlaybackState::Playing);
         assert!(snapshot.queue[0].is_current);
 
-        // Open Files upserts into the library on the serial IO worker.
-        state.persist_session_queue_sync();
-        let snapshot = state.playback_snapshot();
-        assert!(
-            !snapshot.library.is_empty(),
-            "opened audio should appear in library after upsert"
-        );
+        // Open Files probes + upserts on the slow library lane; the dirty flag
+        // then triggers an async cache refresh polled through playback_snapshot.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let snapshot = state.playback_snapshot();
+            if !snapshot.library.is_empty() {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "opened audio did not appear in library snapshot: {snapshot:?}"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
         assert_eq!(library.list_library().expect("list").len(), 1);
+    }
+
+    #[test]
+    fn should_not_enqueue_open_paths_when_first_load_fails() {
+        let path = resolve_demo_media_path().expect("demo path");
+        let mut state = AppState::with_engine(Box::new(FailingLoadEngine::always_fail()));
+        let error = state
+            .execute_playback(PlaybackCommand::OpenPaths(vec![path]))
+            .expect_err("first file load should fail");
+        assert!(matches!(error, PlaybackCommandError::Engine(_)));
+        assert!(
+            state.queue.is_empty(),
+            "failed load must not pollute the queue"
+        );
+        assert!(state.playback_snapshot().queue.is_empty());
     }
 
     #[test]
@@ -2005,12 +1980,14 @@ mod tests {
             .execute_playback(PlaybackCommand::ToggleFavorite(id))
             .expect("favorite");
         assert!(state.playback_snapshot().library[0].is_favorite);
+        state.persist_session_queue_sync();
         assert_eq!(library.list_favorites().expect("favorites").len(), 1);
 
         state
             .execute_playback(PlaybackCommand::ToggleFavorite(id))
             .expect("unfavorite");
         assert!(!state.playback_snapshot().library[0].is_favorite);
+        state.persist_session_queue_sync();
         assert!(library.list_favorites().expect("favorites").is_empty());
     }
 }

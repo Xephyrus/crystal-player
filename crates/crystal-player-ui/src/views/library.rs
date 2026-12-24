@@ -6,25 +6,46 @@ use crate::theme::{
     Theme, font_size, radius, space,
 };
 use crystal_player_application::{LibraryEntryView, PlaybackSnapshot};
-use gpui::{AnyElement, FocusHandle, IntoElement, SharedString, div, prelude::*};
+use gpui::{AnyElement, IntoElement, SharedString, div, prelude::*};
+
+/// Page actions supplied by the shell to the Library view.
+pub struct LibraryViewHandlers {
+    /// Current Open URL draft text (static preview, paste-only).
+    pub url_draft: String,
+    /// Scan the Music folder.
+    pub on_scan_music: ClickHandler,
+    /// Scan the demo folder.
+    pub on_scan_demo: ClickHandler,
+    /// Choose and scan an arbitrary folder.
+    pub on_choose_folder: ClickHandler,
+    /// Open the multi-file picker.
+    pub on_open_files: ClickHandler,
+    /// Paste clipboard text into the URL draft.
+    pub on_paste_url: ClickHandler,
+    /// Play the current URL draft.
+    pub on_play_url: ClickHandler,
+    /// Play a library row by id.
+    pub on_play_library: IdClickHandler,
+    /// Toggle a favorite by library row id.
+    pub on_toggle_favorite: IdClickHandler,
+}
 
 /// Renders the local media library and its scan / open actions.
-#[allow(clippy::too_many_arguments)]
 pub fn library_view(
     snapshot: &PlaybackSnapshot,
-    url_draft: &str,
-    url_focused: bool,
-    url_focus_handle: &FocusHandle,
-    on_scan_music: ClickHandler,
-    on_scan_demo: ClickHandler,
-    on_choose_folder: ClickHandler,
-    on_open_files: ClickHandler,
-    on_paste_url: ClickHandler,
-    on_play_url: ClickHandler,
-    on_focus_url: ClickHandler,
-    on_play_library: IdClickHandler,
-    on_toggle_favorite: IdClickHandler,
+    handlers: LibraryViewHandlers,
 ) -> impl IntoElement {
+    let LibraryViewHandlers {
+        url_draft,
+        on_scan_music,
+        on_scan_demo,
+        on_choose_folder,
+        on_open_files,
+        on_paste_url,
+        on_play_url,
+        on_play_library,
+        on_toggle_favorite,
+    } = handlers;
     let theme = Theme;
     let count = snapshot.library.len();
     let heading: SharedString = format!("Library ({count})").into();
@@ -43,9 +64,9 @@ pub fn library_view(
         theme.text_muted()
     };
     let url_label: SharedString = if url_draft.is_empty() {
-        "Stream URL · https://…".into()
+        "No URL pasted — use Paste URL, then Play Stream".into()
     } else {
-        url_draft.to_owned().into()
+        url_draft.clone().into()
     };
     let url_color = if url_draft.is_empty() {
         theme.text_muted()
@@ -148,27 +169,17 @@ pub fn library_view(
                 .gap(space(SPACE_2))
                 .child(
                     div()
-                        .id("library-url-field")
-                        .track_focus(url_focus_handle)
+                        .id("library-url-preview")
                         .flex_1()
                         .px(space(SPACE_3))
                         .py(space(SPACE_2))
                         .rounded(radius(RADIUS_MD))
                         .bg(theme.bg_secondary())
                         .border_1()
-                        .border_color(if url_focused {
-                            theme.accent()
-                        } else {
-                            theme.border()
-                        })
+                        .border_color(theme.border())
                         .text_size(font_size(FONT_CAPTION))
                         .text_color(url_color)
-                        .cursor_pointer()
-                        .child(url_label)
-                        .on_click({
-                            let on_focus_url = on_focus_url.clone();
-                            move |event, window, cx| on_focus_url(event, window, cx)
-                        }),
+                        .child(url_label),
                 )
                 .child(scan_button(
                     "library-paste-url",

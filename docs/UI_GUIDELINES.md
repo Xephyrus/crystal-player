@@ -24,7 +24,7 @@ Pages: Home, Player, Library, Playlist, History, Favorites, Settings — each un
 
 Phase 3.1–3.3 control bar: progress/volume tracks, stop/mute/seek/prev/next, speed cycle button, and `status_message` for failures. Action buttons get explicit stable IDs from the caller (`control_button(id, label, …)`) so Play/Pause, Mute/Unmute and speed label changes never change element identity or collide with sibling buttons. Progress/volume tracks support mouse-down and drag scrub (Phase 5.1; seek throttled). Player shows cover art via GPUI `img` when `MediaItem.thumbnail` is set; Playlist shows the session-restored in-memory queue. Global shortcuts on `AppShell`: `Space` / arrows / `M` / `S` / `N` / `P` / `F` (fullscreen) / `[` `]` (speed).
 
-Library (Phase 4 / 5.1) shows the SQLite-backed local catalog with `Open Files` / `Scan Music Folder` / `Scan Demo` / `Choose Folder`, plus a stream URL row (`Paste URL` / `Play Stream` with a draft field). Scan status text includes imported/unchanged/skipped/pruned counts (incomplete walks note that prune was skipped). Rows split into a clickable play area (`library-play-{id}`) plus a sibling ☆/★ favorite toggle (`library-favorite-{id}`). Folder scan buttons disable while scanning; `Choose Folder` is blocked during a scan and drive roots are refused. `Open Files` uses a multi-file picker; Playlist also exposes Open Files. Progress and volume tracks support click and drag scrub. Player shows a Stream badge and raw URL for http(s) sources. History shows recent progress rows (`history-{id}`) with a Stream marker for URL keys; Favorites filters by `LibraryEntryView.is_favorite`. Messages live in `PlaybackSnapshot.library_message`.
+Library (Phase 4 / 5.1) shows the SQLite-backed local catalog with `Open Files` / `Scan Music Folder` / `Scan Demo` / `Choose Folder`, plus a stream URL row (`Paste URL` / `Play Stream`; the URL area is a static paste preview, not an editable text input). Scan status text includes imported/unchanged/skipped/pruned counts (incomplete walks note that prune was skipped). Rows split into a clickable play area (`library-play-{id}`) plus a sibling ☆/★ favorite toggle (`library-favorite-{id}`). Folder scan buttons disable while scanning; `Choose Folder` is blocked during a scan and drive roots are refused. `Open Files` uses a multi-file picker; Playlist also exposes Open Files. Progress and volume tracks support click and drag scrub; if mouse-up is missed the drag ends at the last held-pointer position (never a later hover position). Covers are cached per path (including misses) for the app session. Player shows a Stream badge and raw URL for http(s) sources. History shows recent progress rows (`history-{id}`) with a Stream marker for URL keys, refreshed asynchronously after progress saves; Favorites filters by `LibraryEntryView.is_favorite`. Messages live in `PlaybackSnapshot.library_message`.
 
 ## Design tokens
 
@@ -74,7 +74,7 @@ Current gaps: control buttons are text buttons without tooltips, and active/focu
 
 - Shared playback/navigation: `AppState` in application layer (`Box<dyn MediaEngine>` + optional status message).
 - UI reads `PlaybackSnapshot`; it does not own a parallel play/pause boolean.
-- `AppShell` runs a ~250 ms timer pump while the snapshot is `is_playing() || is_scanning`. Each tick calls `playback_snapshot()` and `cx.notify()`, including the final tick that leaves that active set, so progress, `Ended`/`Paused`, and scan-completion repaint. The pump stops itself once neither condition holds.
+- `AppShell` runs a ~250 ms timer pump while the snapshot is `is_playing() || is_scanning || is_refreshing`. Each tick calls `playback_snapshot()` and `cx.notify()`, including the final tick that leaves that active set, so progress, `Ended`/`Paused`, scan completion and dirty-triggered library/history cache refreshes repaint. The pump stops itself once none of the conditions hold.
 - Page-local UI only in the view.
 - No libmpv / SQLite access from components.
 
@@ -82,5 +82,5 @@ Current gaps: control buttons are text buttons without tooltips, and active/focu
 
 - Letter shortcuts are global with no text-input context isolation yet (settings/search inputs will need to be excluded).
 - No video surface yet: Player shows cover artwork / now-playing placeholders; see ADR-002.
-- Cover resolution on the LoadDemo path (including lofty tag probing) still runs synchronously on the UI thread; the library scanner resolves covers on its background thread.
+- Cover resolution runs on the GPUI background executor for the current track (and on the scan/upsert background lanes for library work); results are cached per path for the app session.
 - Library scanning currently covers local audio containers supported by lofty; button Tooltip and full Active/Focus visuals are still incomplete.

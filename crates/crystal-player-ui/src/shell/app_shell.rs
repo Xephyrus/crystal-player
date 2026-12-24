@@ -12,6 +12,7 @@ use gpui::{
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point, Render,
     SharedString, Task, Window, div, prelude::*,
 };
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use tracing::warn;
@@ -31,7 +32,6 @@ enum TrackDrag {
 pub struct AppShell {
     state: AppState,
     focus_handle: FocusHandle,
-    url_focus_handle: FocusHandle,
     url_draft: String,
     progress_pump_active: bool,
     _progress_task: Task<()>,
@@ -41,9 +41,13 @@ pub struct AppShell {
     progress_bounds: Option<Bounds<Pixels>>,
     volume_bounds: Option<Bounds<Pixels>>,
     track_drag: Option<TrackDrag>,
+    /// Last pointer position observed while the primary button was held.
+    drag_last_position: Option<Point<Pixels>>,
     last_seek_at: Option<Instant>,
-    /// Local file path for which cover resolve was already attempted (incl. miss).
-    cover_attempted_for: Option<std::path::PathBuf>,
+    /// Per-path cover results for this app session (`None` = known miss).
+    cover_cache: HashMap<std::path::PathBuf, Option<std::path::PathBuf>>,
+    /// Path whose cover resolve task is currently running.
+    cover_in_flight: Option<std::path::PathBuf>,
 }
 
 impl AppShell {
@@ -52,7 +56,6 @@ impl AppShell {
         Self {
             state: AppState::new(),
             focus_handle: cx.focus_handle(),
-            url_focus_handle: cx.focus_handle(),
             url_draft: String::new(),
             progress_pump_active: false,
             _progress_task: Task::ready(()),
@@ -62,8 +65,10 @@ impl AppShell {
             progress_bounds: None,
             volume_bounds: None,
             track_drag: None,
+            drag_last_position: None,
             last_seek_at: None,
-            cover_attempted_for: None,
+            cover_cache: HashMap::new(),
+            cover_in_flight: None,
         }
     }
 
@@ -90,7 +95,7 @@ impl AppShell {
             return;
         }
         let snapshot = self.state.playback_snapshot();
-        if !snapshot.is_playing() && !snapshot.is_scanning {
+        if !snapshot.is_playing() && !snapshot.is_scanning && !snapshot.is_refreshing {
             return;
         }
 
@@ -107,7 +112,8 @@ impl AppShell {
                         // Auto-advance happens inside playback_snapshot; re-arm
                         // cover resolve for the newly selected local file.
                         this.schedule_cover_resolve(cx);
-                        let keep_going = snapshot.is_playing() || snapshot.is_scanning;
+                        let keep_going =
+                            snapshot.is_playing() || snapshot.is_scanning || snapshot.is_refreshing;
                         if !keep_going {
                             this.progress_pump_active = false;
                         }
@@ -150,18 +156,24 @@ impl AppShell {
 
     fn schedule_cover_resolve(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.state.playing_file_path() else {
-            self.cover_attempted_for = None;
             return;
         };
-        if self.cover_attempted_for.as_ref() == Some(&path) {
+        if self.state.playing_has_thumbnail() {
             return;
         }
-        if self.state.playing_has_thumbnail() {
-            self.cover_attempted_for = Some(path);
+        if self.cover_in_flight.as_ref() == Some(&path) {
+            return;
+        }
+        if let Some(cached) = self.cover_cache.get(&path).cloned() {
+            if cached.is_some() {
+                // A previous play of the same path resolved this cover; the
+                // fresh MediaItem loses its thumbnail, so re-apply it here.
+                self.state.set_playing_thumbnail(cached);
+            }
             return;
         }
         // Mark before spawn so scrub/dispatch storms do not re-enter lofty.
-        self.cover_attempted_for = Some(path.clone());
+        self.cover_in_flight = Some(path.clone());
         self._cover_task = cx.spawn(async move |this, cx| {
             let path_for_work = path.clone();
             let thumbnail = cx
@@ -169,6 +181,10 @@ impl AppShell {
                 .spawn(async move { resolve_cover_path(&path_for_work) })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                this.cover_cache.insert(path.clone(), thumbnail.clone());
+                if this.cover_in_flight.as_ref() == Some(&path) {
+                    this.cover_in_flight = None;
+                }
                 if this.state.playing_file_path().as_ref() == Some(&path) {
                     this.state.set_playing_thumbnail(thumbnail);
                     cx.notify();
@@ -296,14 +312,13 @@ impl Focusable for AppShell {
 }
 
 impl Render for AppShell {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme;
         let current = self.state.current_section();
         let snapshot = self.state.playback_snapshot();
         let status_message = self.state.status_message().map(str::to_owned);
         let weak = cx.weak_entity();
         let url_draft = self.url_draft.clone();
-        let url_focused = self.url_focus_handle.is_focused(window);
 
         self.ensure_progress_pump(cx);
 
@@ -341,21 +356,24 @@ impl Render for AppShell {
             .track_focus(&self.focus_handle)
             .size_full()
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
-                // Drag can end outside the window; clear sticky scrub when the
-                // primary button is no longer held.
+                // Drag can end outside the window (no mouse-up). Finish at the
+                // last position seen while the button was held — never at this
+                // later hover position — and clear the drag.
                 if event.pressed_button != Some(MouseButton::Left) {
                     if let Some(drag) = this.track_drag.take() {
-                        match drag {
-                            TrackDrag::Progress => {
-                                this.seek_from_position(
-                                    this.progress_bounds,
-                                    event.position,
-                                    false,
-                                    cx,
-                                );
-                            }
-                            TrackDrag::Volume => {
-                                this.volume_from_position(this.volume_bounds, event.position, cx);
+                        if let Some(position) = this.drag_last_position.take() {
+                            match drag {
+                                TrackDrag::Progress => {
+                                    this.seek_from_position(
+                                        this.progress_bounds,
+                                        position,
+                                        false,
+                                        cx,
+                                    );
+                                }
+                                TrackDrag::Volume => {
+                                    this.volume_from_position(this.volume_bounds, position, cx);
+                                }
                             }
                         }
                     }
@@ -363,9 +381,11 @@ impl Render for AppShell {
                 }
                 match this.track_drag {
                     Some(TrackDrag::Progress) => {
+                        this.drag_last_position = Some(event.position);
                         this.seek_from_position(this.progress_bounds, event.position, true, cx);
                     }
                     Some(TrackDrag::Volume) => {
+                        this.drag_last_position = Some(event.position);
                         this.volume_from_position(this.volume_bounds, event.position, cx);
                     }
                     None => {}
@@ -374,7 +394,9 @@ impl Render for AppShell {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseUpEvent, _window, cx| {
-                    match this.track_drag.take() {
+                    let drag = this.track_drag.take();
+                    this.drag_last_position = None;
+                    match drag {
                         Some(TrackDrag::Progress) => {
                             this.seek_from_position(
                                 this.progress_bounds,
@@ -578,22 +600,7 @@ impl Render for AppShell {
                                             },
                                         )
                                 },
-                                on_focus_url: {
-                                    let weak = weak.clone();
-                                    Rc::new(
-                                            move |_event: &ClickEvent,
-                                                  window: &mut Window,
-                                                  app: &mut gpui::App| {
-                                                let _ = weak.update(app, |this, cx| {
-                                                    this.url_focus_handle.focus(window, cx);
-                                                    cx.notify();
-                                                });
-                                            },
-                                        )
-                                },
                                 url_draft,
-                                url_focused,
-                                url_focus_handle: self.url_focus_handle.clone(),
                                 on_play_library: {
                                     let weak = weak.clone();
                                     Rc::new(
@@ -685,11 +692,13 @@ impl Render for AppShell {
                     }),
                     on_progress_down: cx.listener(|this, event: &MouseDownEvent, _window, cx| {
                         this.track_drag = Some(TrackDrag::Progress);
+                        this.drag_last_position = Some(event.position);
                         this.seek_from_position(this.progress_bounds, event.position, false, cx);
                     }),
                     on_volume_track_down: cx.listener(
                         |this, event: &MouseDownEvent, _window, cx| {
                             this.track_drag = Some(TrackDrag::Volume);
+                            this.drag_last_position = Some(event.position);
                             this.volume_from_position(this.volume_bounds, event.position, cx);
                         },
                     ),

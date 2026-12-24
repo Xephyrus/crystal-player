@@ -57,10 +57,13 @@ impl MediaItem {
 
 /// Builds a short stream title from an http(s) URL (file · host).
 pub fn display_title_for_url(url: &str) -> String {
-    let rest = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"))
-        .unwrap_or(url);
+    let rest = ["https://", "http://"]
+        .iter()
+        .find(|prefix| {
+            url.get(..prefix.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+        })
+        .map_or(url, |prefix| &url[prefix.len()..]);
     let (host_path, _) = rest.split_once(['?', '#']).unwrap_or((rest, ""));
     let parts: Vec<&str> = host_path
         .split('/')
@@ -89,5 +92,9 @@ mod tests {
             "track one.mp3 · cdn.example.com"
         );
         assert_eq!(display_title_for_url("http://example.com/"), "example.com");
+        assert_eq!(
+            display_title_for_url("HTTPS://Example.com/A.mp3"),
+            "A.mp3 · Example.com"
+        );
     }
 }

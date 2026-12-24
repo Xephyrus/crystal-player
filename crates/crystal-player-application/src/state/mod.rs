@@ -4,6 +4,7 @@ mod app_state;
 mod library_io;
 mod navigation;
 mod playback_snapshot;
+mod rules;
 
 pub use app_state::AppState;
 pub use navigation::{NavigationSection, NavigationState};

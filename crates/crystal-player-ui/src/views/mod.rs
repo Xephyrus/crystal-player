@@ -13,8 +13,13 @@ use gpui::{AnyElement, App, ClickEvent, IntoElement, Window};
 use std::rc::Rc;
 
 use self::{
-    favorites::favorites_view, history::history_view, home::home_view, library::library_view,
-    player::player_view, playlist::playlist_view, settings::settings_view,
+    favorites::favorites_view,
+    history::history_view,
+    home::home_view,
+    library::{LibraryViewHandlers, library_view},
+    player::player_view,
+    playlist::playlist_view,
+    settings::settings_view,
 };
 
 /// Simple click callback shared by library/history page actions.
@@ -43,14 +48,8 @@ pub struct ContentHandlers<Select, Clear, Fullscreen> {
     pub on_paste_url: ClickHandler,
     /// Play the current URL draft.
     pub on_play_url: ClickHandler,
-    /// Focus the Open URL field.
-    pub on_focus_url: ClickHandler,
     /// Current Open URL draft text.
     pub url_draft: String,
-    /// Whether the Open URL field is focused.
-    pub url_focused: bool,
-    /// Focus handle for the Open URL field.
-    pub url_focus_handle: gpui::FocusHandle,
     /// Play a library row by id.
     pub on_play_library: IdClickHandler,
     /// Play/resume a history row by id.
@@ -75,18 +74,17 @@ where
         NavigationSection::Player => player_view(snapshot, handlers).into_any_element(),
         NavigationSection::Library => library_view(
             snapshot,
-            &handlers.url_draft,
-            handlers.url_focused,
-            &handlers.url_focus_handle,
-            handlers.on_scan_music,
-            handlers.on_scan_demo,
-            handlers.on_choose_folder,
-            handlers.on_open_files,
-            handlers.on_paste_url,
-            handlers.on_play_url,
-            handlers.on_focus_url,
-            handlers.on_play_library,
-            handlers.on_toggle_favorite,
+            LibraryViewHandlers {
+                url_draft: handlers.url_draft,
+                on_scan_music: handlers.on_scan_music,
+                on_scan_demo: handlers.on_scan_demo,
+                on_choose_folder: handlers.on_choose_folder,
+                on_open_files: handlers.on_open_files,
+                on_paste_url: handlers.on_paste_url,
+                on_play_url: handlers.on_play_url,
+                on_play_library: handlers.on_play_library,
+                on_toggle_favorite: handlers.on_toggle_favorite,
+            },
         )
         .into_any_element(),
         NavigationSection::Playlist => playlist_view(snapshot, handlers).into_any_element(),

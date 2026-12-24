@@ -73,6 +73,8 @@ pub struct PlaybackSnapshot {
     pub is_scanning: bool,
     /// Library scan/status feedback (separate from playback errors).
     pub library_message: Option<String>,
+    /// Whether an asynchronous library/history/favorite cache refresh is in flight.
+    pub is_refreshing: bool,
 }
 
 impl Default for PlaybackSnapshot {
@@ -92,6 +94,7 @@ impl Default for PlaybackSnapshot {
             history: Vec::new(),
             is_scanning: false,
             library_message: None,
+            is_refreshing: false,
         }
     }
 }
