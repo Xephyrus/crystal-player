@@ -106,6 +106,19 @@ pub const LIBRARY_EMPTY_BODY: &str =
 pub const LIBRARY_DEFAULT_HINT: &str =
     "Scan folders, open files, or paste an http(s) stream URL to build the library and queue.";
 pub const LIBRARY_URL_EMPTY: &str = "No URL yet — paste a link, then play the stream";
+pub const LIBRARY_SEARCH_PLACEHOLDER: &str = "Search title / artist / album";
+pub const LIBRARY_FILTER_ALL: &str = "All";
+pub const LIBRARY_FILTER_FAVORITES: &str = "Favorites";
+pub const LIBRARY_SORT_DEFAULT: &str = "Default order";
+pub const LIBRARY_SORT_TITLE_ASC: &str = "Title A→Z";
+pub const LIBRARY_SORT_TITLE_DESC: &str = "Title Z→A";
+pub const LIBRARY_SORT_DURATION_ASC: &str = "Duration short→long";
+pub const LIBRARY_SORT_DURATION_DESC: &str = "Duration long→short";
+pub const LIBRARY_NO_MATCH_TITLE: &str = "No matching items";
+pub const LIBRARY_NO_MATCH_BODY: &str = "Adjust the search text or switch the filter.";
+pub const TIP_LIBRARY_SEARCH: &str = "Click, then type to search";
+pub const TIP_LIBRARY_CLEAR_SEARCH: &str = "Clear search";
+pub const TIP_LIBRARY_SORT: &str = "Cycle sort order";
 
 pub const PLAYLIST_HINT: &str = "The session queue is restored on launch (without autoplay). Use Open files in the library to add tracks.";
 pub const PLAYLIST_HEADING: &str = "Playlist · Queue";

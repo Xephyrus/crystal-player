@@ -122,6 +122,19 @@ pub const LIBRARY_EMPTY_BODY: &str = "使用扫描、选择文件夹或打开文
 pub const LIBRARY_DEFAULT_HINT: &str =
     "扫描文件夹、打开文件，或粘贴 http(s) 流地址以构建媒体库与队列。";
 pub const LIBRARY_URL_EMPTY: &str = "尚未粘贴链接 — 先点「粘贴链接」，再点「播放流」";
+pub const LIBRARY_SEARCH_PLACEHOLDER: &str = "搜索标题 / 艺术家 / 专辑";
+pub const LIBRARY_FILTER_ALL: &str = "全部";
+pub const LIBRARY_FILTER_FAVORITES: &str = "收藏";
+pub const LIBRARY_SORT_DEFAULT: &str = "默认排序";
+pub const LIBRARY_SORT_TITLE_ASC: &str = "标题 A→Z";
+pub const LIBRARY_SORT_TITLE_DESC: &str = "标题 Z→A";
+pub const LIBRARY_SORT_DURATION_ASC: &str = "时长短→长";
+pub const LIBRARY_SORT_DURATION_DESC: &str = "时长长→短";
+pub const LIBRARY_NO_MATCH_TITLE: &str = "没有匹配的条目";
+pub const LIBRARY_NO_MATCH_BODY: &str = "调整搜索关键字或切换筛选条件。";
+pub const TIP_LIBRARY_SEARCH: &str = "点击后输入搜索关键字";
+pub const TIP_LIBRARY_CLEAR_SEARCH: &str = "清除搜索";
+pub const TIP_LIBRARY_SORT: &str = "切换排序方式";
 
 pub const PLAYLIST_HINT: &str =
     "启动时会恢复会话队列（不自动播放）。可在媒体库使用「打开文件」添加曲目。";

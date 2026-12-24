@@ -47,6 +47,8 @@ pub struct LibraryEntryView {
     pub thumbnail: Option<std::path::PathBuf>,
     /// Preformatted duration clock.
     pub duration_label: String,
+    /// Known duration in whole seconds (for UI sorting; `None` = unknown).
+    pub duration_secs: Option<u64>,
     /// Whether this row is favorited.
     pub is_favorite: bool,
 }

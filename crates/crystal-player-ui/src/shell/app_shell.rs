@@ -4,16 +4,16 @@ use crate::components::navigation::{build_nav_item, sidebar};
 use crate::components::player::{PlaybackControlHandlers, playback_controls};
 use crate::platform::{VideoHost, parent_hwnd_from_window};
 use crate::theme::Theme;
-use crate::views::{ContentHandlers, render_section};
+use crate::views::{ContentHandlers, LibraryFilter, LibrarySort, render_section};
 use crystal_player_application::{
     AppState, LibraryScanScope, NavigationSection, PlaybackCommand, QueueLane, VideoTarget,
     has_video_extension, resolve_cover_path,
 };
 use crystal_player_common::resolve_demo_cover_path;
 use gpui::{
-    Bounds, ClickEvent, Context, FocusHandle, Focusable, IntoElement, KeyBinding, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point, Render,
-    SharedString, Task, Window, div, prelude::*,
+    Bounds, ClickEvent, Context, FocusHandle, Focusable, IntoElement, KeyBinding, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point,
+    Render, SharedString, Task, Window, div, prelude::*,
 };
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -43,6 +43,10 @@ pub struct AppShell {
     state: AppState,
     focus_handle: FocusHandle,
     url_draft: String,
+    library_query: String,
+    library_search_active: bool,
+    library_sort: LibrarySort,
+    library_filter: LibraryFilter,
     progress_pump_active: bool,
     _progress_task: Task<()>,
     _folder_pick_task: Task<()>,
@@ -91,6 +95,10 @@ impl AppShell {
             state: AppState::new(),
             focus_handle: cx.focus_handle(),
             url_draft: String::new(),
+            library_query: String::new(),
+            library_search_active: false,
+            library_sort: LibrarySort::Default,
+            library_filter: LibraryFilter::All,
             progress_pump_active: false,
             _progress_task: Task::ready(()),
             _folder_pick_task: Task::ready(()),
@@ -121,19 +129,19 @@ impl AppShell {
     /// Registers global playback keybindings on the application.
     pub fn bind_keys(cx: &mut gpui::App) {
         cx.bind_keys([
-            KeyBinding::new("space", TogglePlayPause, None),
-            KeyBinding::new("left", SeekBackward, None),
-            KeyBinding::new("right", SeekForward, None),
-            KeyBinding::new("up", VolumeUp, None),
-            KeyBinding::new("down", VolumeDown, None),
-            KeyBinding::new("m", ToggleMute, None),
-            KeyBinding::new("s", StopPlayback, None),
-            KeyBinding::new("n", PlayNext, None),
-            KeyBinding::new("p", PlayPrevious, None),
-            KeyBinding::new("f", ToggleFullscreen, None),
-            KeyBinding::new("escape", ExitFullscreen, None),
-            KeyBinding::new("]", CycleSpeedForward, None),
-            KeyBinding::new("[", CycleSpeedBackward, None),
+            KeyBinding::new("space", TogglePlayPause, Some("CrystalPlayerShell")),
+            KeyBinding::new("left", SeekBackward, Some("CrystalPlayerShell")),
+            KeyBinding::new("right", SeekForward, Some("CrystalPlayerShell")),
+            KeyBinding::new("up", VolumeUp, Some("CrystalPlayerShell")),
+            KeyBinding::new("down", VolumeDown, Some("CrystalPlayerShell")),
+            KeyBinding::new("m", ToggleMute, Some("CrystalPlayerShell")),
+            KeyBinding::new("s", StopPlayback, Some("CrystalPlayerShell")),
+            KeyBinding::new("n", PlayNext, Some("CrystalPlayerShell")),
+            KeyBinding::new("p", PlayPrevious, Some("CrystalPlayerShell")),
+            KeyBinding::new("f", ToggleFullscreen, Some("CrystalPlayerShell")),
+            KeyBinding::new("escape", ExitFullscreen, Some("CrystalPlayerShell")),
+            KeyBinding::new("]", CycleSpeedForward, Some("CrystalPlayerShell")),
+            KeyBinding::new("[", CycleSpeedBackward, Some("CrystalPlayerShell")),
             KeyBinding::new("alt-1", GoHome, None),
             KeyBinding::new("alt-2", GoPlayer, None),
             KeyBinding::new("alt-3", GoLibrary, None),
@@ -211,6 +219,79 @@ impl AppShell {
         if resolve_cover {
             self.schedule_cover_resolve(cx);
         }
+        cx.notify();
+    }
+
+    fn is_library_search_typing(&self) -> bool {
+        self.library_search_active && self.state.current_section() == NavigationSection::Library
+    }
+
+    fn begin_library_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.library_search_active = true;
+        cx.focus_self(window);
+        cx.notify();
+    }
+
+    fn clear_library_search(&mut self, cx: &mut Context<Self>) {
+        self.library_query.clear();
+        self.library_search_active = false;
+        cx.notify();
+    }
+
+    fn cycle_library_sort(&mut self, cx: &mut Context<Self>) {
+        self.library_sort = self.library_sort.next();
+        self.library_search_active = false;
+        cx.notify();
+    }
+
+    fn set_library_filter(&mut self, filter: LibraryFilter, cx: &mut Context<Self>) {
+        self.library_filter = filter;
+        self.library_search_active = false;
+        cx.notify();
+    }
+
+    /// Handles typed characters for the inline Library search field. Playback
+    /// keybindings are scoped to `CrystalPlayerShell`; while searching the root
+    /// context switches to `CrystalPlayerSearch` so letters reach this listener.
+    fn handle_library_search_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        if !self.is_library_search_typing() {
+            return;
+        }
+        let keystroke = &event.keystroke;
+        if keystroke.modifiers.control || keystroke.modifiers.alt || keystroke.modifiers.platform {
+            return;
+        }
+        match keystroke.key.as_str() {
+            "escape" => {
+                self.library_search_active = false;
+                self.library_query.clear();
+                cx.notify();
+                return;
+            }
+            "enter" => {
+                self.library_search_active = false;
+                cx.notify();
+                return;
+            }
+            "backspace" => {
+                if self.library_query.pop().is_some() {
+                    cx.notify();
+                }
+                return;
+            }
+            _ => {}
+        }
+        let text = keystroke
+            .key_char
+            .as_deref()
+            .or_else(|| (keystroke.key == "space").then_some(" "));
+        let Some(text) = text else {
+            return;
+        };
+        if text.chars().any(char::is_control) || self.library_query.chars().count() >= 120 {
+            return;
+        }
+        self.library_query.push_str(text);
         cx.notify();
     }
 

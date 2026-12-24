@@ -26,6 +26,7 @@ impl Render for AppShell {
         let show_bottom_bar = current != NavigationSection::Player;
         let is_maximized = window.is_maximized();
         let is_fullscreen = window.is_fullscreen();
+        let search_typing = self.is_library_search_typing();
 
         self.note_window_geometry(window, cx);
         self.handle_video_target_result(cx);
@@ -222,6 +223,16 @@ impl Render for AppShell {
 
         div()
             .track_focus(&self.focus_handle)
+            .key_context(if search_typing {
+                "CrystalPlayerSearch"
+            } else {
+                "CrystalPlayerShell"
+            })
+            .on_key_down(cx.listener(
+                |this, event: &KeyDownEvent, _window, cx| {
+                    this.handle_library_search_key(event, cx);
+                },
+            ))
             .size_full()
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
                 // Drag can end outside the window (no mouse-up). Finish at the
@@ -553,6 +564,76 @@ impl Render for AppShell {
                                                             id,
                                                             play_next: true,
                                                         },
+                                                        cx,
+                                                    );
+                                                });
+                                            },
+                                        )
+                                    },
+                                    library_query: self.library_query.clone(),
+                                    library_search_active: self.library_search_active,
+                                    library_sort: self.library_sort,
+                                    library_filter: self.library_filter,
+                                    on_library_search: {
+                                        let weak = weak.clone();
+                                        Rc::new(
+                                            move |_event: &ClickEvent,
+                                                  window: &mut Window,
+                                                  app: &mut gpui::App| {
+                                                let _ = weak.update(app, |this, cx| {
+                                                    this.begin_library_search(window, cx);
+                                                });
+                                            },
+                                        )
+                                    },
+                                    on_library_clear_search: {
+                                        let weak = weak.clone();
+                                        Rc::new(
+                                            move |_event: &ClickEvent,
+                                                  _window: &mut Window,
+                                                  app: &mut gpui::App| {
+                                                let _ = weak.update(app, |this, cx| {
+                                                    this.clear_library_search(cx);
+                                                });
+                                            },
+                                        )
+                                    },
+                                    on_library_sort_cycle: {
+                                        let weak = weak.clone();
+                                        Rc::new(
+                                            move |_event: &ClickEvent,
+                                                  _window: &mut Window,
+                                                  app: &mut gpui::App| {
+                                                let _ = weak.update(app, |this, cx| {
+                                                    this.cycle_library_sort(cx);
+                                                });
+                                            },
+                                        )
+                                    },
+                                    on_library_filter_all: {
+                                        let weak = weak.clone();
+                                        Rc::new(
+                                            move |_event: &ClickEvent,
+                                                  _window: &mut Window,
+                                                  app: &mut gpui::App| {
+                                                let _ = weak.update(app, |this, cx| {
+                                                    this.set_library_filter(
+                                                        LibraryFilter::All,
+                                                        cx,
+                                                    );
+                                                });
+                                            },
+                                        )
+                                    },
+                                    on_library_filter_favorites: {
+                                        let weak = weak.clone();
+                                        Rc::new(
+                                            move |_event: &ClickEvent,
+                                                  _window: &mut Window,
+                                                  app: &mut gpui::App| {
+                                                let _ = weak.update(app, |this, cx| {
+                                                    this.set_library_filter(
+                                                        LibraryFilter::Favorites,
                                                         cx,
                                                     );
                                                 });

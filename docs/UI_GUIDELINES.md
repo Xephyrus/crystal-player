@@ -81,6 +81,8 @@ Long lists scroll: Library, History, Favorites, Home recent, Player/Playlist que
 
 Queue rows expose sibling icon actions (`queue-play-next-{n}`, `queue-move-up-{n}`, `queue-move-down-{n}`, `queue-remove-{n}`) with localized tooltips and disabled states; Library/Favorites/History rows expose `ListPlus` add-to-queue and `SkipForward` play-next actions. Keep row action buttons as siblings of the clickable play area so clicks do not bubble into row playback. Successful queueing uses the control-bar status message (dispatch clears stale status before execution and preserves a success message written by the command).
 
+Library toolbar: a click-to-focus search field (`library-search-field`) captures text keys only while `search_active && section == Library`; the root key context switches from `CrystalPlayerShell` to `CrystalPlayerSearch` so global playback bindings do not consume typed letters. Enter commits the query, Esc or the X button clears/exits; `library-filter-all` / `library-filter-favorites` and the cycling `library-sort` button filter/sort the immutable snapshot in the view. When a query or filter is active the heading shows `visible/total`; no matches use `LIBRARY_NO_MATCH_*` instead of the empty-library copy. Sorting modes: default, title A→Z / Z→A, duration short→long / long→short with unknown durations last.
+
 ## State
 
 - Shared playback/navigation: `AppState` in application layer (`Box<dyn MediaEngine>` + optional status message).

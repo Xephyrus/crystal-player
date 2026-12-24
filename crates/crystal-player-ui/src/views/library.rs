@@ -11,6 +11,56 @@ use crate::theme::{
 use crystal_player_application::{LibraryEntryView, PlaybackSnapshot};
 use gpui::{AnyElement, IntoElement, SharedString, StatefulInteractiveElement, div, prelude::*};
 
+/// Library row filter, applied by the view on the immutable snapshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LibraryFilter {
+    /// Show all rows.
+    #[default]
+    All,
+    /// Show only favorited rows.
+    Favorites,
+}
+
+/// Library row ordering selected from the toolbar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LibrarySort {
+    /// Keep the repository / cache order.
+    #[default]
+    Default,
+    /// Case-insensitive title ascending.
+    TitleAsc,
+    /// Case-insensitive title descending.
+    TitleDesc,
+    /// Known duration short to long; unknown durations last.
+    DurationAsc,
+    /// Known duration long to short; unknown durations last.
+    DurationDesc,
+}
+
+impl LibrarySort {
+    /// Cycles through the toolbar sort modes in display order.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Default => Self::TitleAsc,
+            Self::TitleAsc => Self::TitleDesc,
+            Self::TitleDesc => Self::DurationAsc,
+            Self::DurationAsc => Self::DurationDesc,
+            Self::DurationDesc => Self::Default,
+        }
+    }
+
+    /// Localized label shown on the sort button.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Default => i18n::LIBRARY_SORT_DEFAULT(),
+            Self::TitleAsc => i18n::LIBRARY_SORT_TITLE_ASC(),
+            Self::TitleDesc => i18n::LIBRARY_SORT_TITLE_DESC(),
+            Self::DurationAsc => i18n::LIBRARY_SORT_DURATION_ASC(),
+            Self::DurationDesc => i18n::LIBRARY_SORT_DURATION_DESC(),
+        }
+    }
+}
+
 /// Page actions supplied by the shell to the Library view.
 pub struct LibraryViewHandlers {
     /// Current Open URL draft text (static preview, paste-only).
@@ -35,6 +85,24 @@ pub struct LibraryViewHandlers {
     pub on_add_library_to_queue: IdClickHandler,
     /// Promote a library row to play next in its queue lane.
     pub on_play_next_library: IdClickHandler,
+    /// Current search text (typed while search mode is active).
+    pub query: String,
+    /// Whether the search field currently captures keyboard input.
+    pub search_active: bool,
+    /// Active sort mode.
+    pub sort: LibrarySort,
+    /// Active favorite filter.
+    pub filter: LibraryFilter,
+    /// Enter search mode and focus the root.
+    pub on_search: ClickHandler,
+    /// Clear the search query and leave search mode.
+    pub on_clear_search: ClickHandler,
+    /// Cycle through sort modes.
+    pub on_sort_cycle: ClickHandler,
+    /// Show all rows.
+    pub on_filter_all: ClickHandler,
+    /// Show only favorite rows.
+    pub on_filter_favorites: ClickHandler,
 }
 
 /// Renders the local media library and its scan / open actions.
@@ -54,10 +122,27 @@ pub fn library_view(
         on_toggle_favorite,
         on_add_library_to_queue,
         on_play_next_library,
+        query,
+        search_active,
+        sort,
+        filter,
+        on_search,
+        on_clear_search,
+        on_sort_cycle,
+        on_filter_all,
+        on_filter_favorites,
     } = handlers;
     let theme = Theme::current();
-    let count = snapshot.library.len();
-    let heading: SharedString = format!("{} ({count})", i18n::PAGE_LIBRARY()).into();
+    let total_count = snapshot.library.len();
+    let filters_active = !query.trim().is_empty() || filter != LibraryFilter::All;
+    let mut visible = filter_library_entries(&snapshot.library, &query, filter);
+    sort_library_entries(&mut visible, sort);
+    let count = visible.len();
+    let heading: SharedString = if filters_active {
+        format!("{} ({count}/{total_count})", i18n::PAGE_LIBRARY()).into()
+    } else {
+        format!("{} ({total_count})", i18n::PAGE_LIBRARY()).into()
+    };
     let scanning = snapshot.is_scanning;
     let status: SharedString = snapshot
         .library_message
@@ -80,8 +165,7 @@ pub fn library_view(
         theme.text_primary()
     };
 
-    let rows: Vec<AnyElement> = snapshot
-        .library
+    let rows: Vec<AnyElement> = visible
         .iter()
         .map(|entry| {
             library_row(
@@ -94,7 +178,7 @@ pub fn library_view(
         })
         .collect();
 
-    let body = if count == 0 {
+    let body = if total_count == 0 {
         div()
             .flex()
             .flex_col()
@@ -115,6 +199,27 @@ pub fn library_view(
                     .child(i18n::LIBRARY_EMPTY_BODY()),
             )
             .into_any_element()
+    } else if count == 0 {
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .gap(space(SPACE_2))
+            .child(
+                div()
+                    .text_size(font_size(FONT_BRAND))
+                    .text_color(theme.text_primary())
+                    .child(i18n::LIBRARY_NO_MATCH_TITLE()),
+            )
+            .child(
+                div()
+                    .text_size(font_size(FONT_CAPTION))
+                    .text_color(theme.text_muted())
+                    .child(i18n::LIBRARY_NO_MATCH_BODY()),
+            )
+            .into_any_element()
     } else {
         div()
             .id("library-scroll")
@@ -127,6 +232,23 @@ pub fn library_view(
             .children(rows)
             .into_any_element()
     };
+
+    let search_text: SharedString = if query.is_empty() {
+        i18n::LIBRARY_SEARCH_PLACEHOLDER().into()
+    } else {
+        query.clone().into()
+    };
+    let search_color = if query.is_empty() && !search_active {
+        theme.text_muted()
+    } else {
+        theme.text_primary()
+    };
+    let search_border = if search_active {
+        theme.accent()
+    } else {
+        theme.border()
+    };
+    let clear_search_id = SharedString::from("library-search-clear");
 
     div()
         .flex()
@@ -229,7 +351,147 @@ pub fn library_view(
                     row.child(loading_inline(theme, ICON_SIZE - 2.0))
                 }),
         )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(space(SPACE_2))
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w(size_px(0.0))
+                        .items_center()
+                        .gap(space(SPACE_2))
+                        .child(
+                            div()
+                                .id("library-search-field")
+                                .flex()
+                                .flex_1()
+                                .min_w(size_px(0.0))
+                                .items_center()
+                                .gap(space(SPACE_2))
+                                .px(space(SPACE_3))
+                                .py(space(SPACE_2))
+                                .rounded(radius(RADIUS_MD))
+                                .bg(theme.bg_secondary())
+                                .border_1()
+                                .border_color(search_border)
+                                .cursor_pointer()
+                                .on_click(move |event, window, cx| on_search(event, window, cx))
+                                .child(icon(
+                                    IconName::Search,
+                                    if search_active {
+                                        theme.accent()
+                                    } else {
+                                        theme.text_muted()
+                                    },
+                                    ICON_SIZE - 2.0,
+                                ))
+                                .child(
+                                    div()
+                                        .text_size(font_size(FONT_CAPTION))
+                                        .text_color(search_color)
+                                        .child(search_text),
+                                ),
+                        )
+                        .when(!query.is_empty() || search_active, |row| {
+                            row.child(icon_button(
+                                clear_search_id,
+                                IconName::X,
+                                i18n::TIP_LIBRARY_CLEAR_SEARCH(),
+                                theme.bg_tertiary(),
+                                true,
+                                move |event, window, cx| on_clear_search(event, window, cx),
+                            ))
+                        }),
+                )
+                .child(filter_chip(
+                    "library-filter-all",
+                    i18n::LIBRARY_FILTER_ALL(),
+                    filter == LibraryFilter::All,
+                    theme,
+                    on_filter_all,
+                ))
+                .child(filter_chip(
+                    "library-filter-favorites",
+                    i18n::LIBRARY_FILTER_FAVORITES(),
+                    filter == LibraryFilter::Favorites,
+                    theme,
+                    on_filter_favorites,
+                ))
+                .child(scan_button(
+                    "library-sort",
+                    sort.label(),
+                    true,
+                    theme,
+                    on_sort_cycle,
+                )),
+        )
         .child(body)
+}
+
+fn filter_chip(
+    id: &'static str,
+    label: &'static str,
+    selected: bool,
+    theme: Theme,
+    on_click: ClickHandler,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .px(space(SPACE_3))
+        .py(space(SPACE_2))
+        .rounded(radius(RADIUS_MD))
+        .bg(if selected {
+            theme.accent()
+        } else {
+            theme.bg_tertiary()
+        })
+        .text_size(font_size(FONT_CAPTION))
+        .text_color(if selected {
+            theme.text_primary()
+        } else {
+            theme.text_secondary()
+        })
+        .cursor_pointer()
+        .hover(|style| style.opacity(0.9))
+        .active(|style| style.opacity(0.75))
+        .on_click(move |event, window, cx| on_click(event, window, cx))
+        .child(label)
+}
+
+fn sort_library_entries(entries: &mut [&LibraryEntryView], sort: LibrarySort) {
+    match sort {
+        LibrarySort::Default => {}
+        LibrarySort::TitleAsc => entries.sort_by_key(|entry| entry.title.to_lowercase()),
+        LibrarySort::TitleDesc => {
+            entries.sort_by_key(|entry| std::cmp::Reverse(entry.title.to_lowercase()))
+        }
+        LibrarySort::DurationAsc => {
+            entries.sort_by_key(|entry| entry.duration_secs.unwrap_or(u64::MAX))
+        }
+        LibrarySort::DurationDesc => {
+            entries.sort_by_key(|entry| std::cmp::Reverse(entry.duration_secs))
+        }
+    }
+}
+
+fn filter_library_entries<'a>(
+    entries: &'a [LibraryEntryView],
+    query: &str,
+    filter: LibraryFilter,
+) -> Vec<&'a LibraryEntryView> {
+    let normalized_query = query.trim().to_lowercase();
+    entries
+        .iter()
+        .filter(|entry| filter == LibraryFilter::All || entry.is_favorite)
+        .filter(|entry| {
+            normalized_query.is_empty()
+                || entry.title.to_lowercase().contains(&normalized_query)
+                || entry.subtitle.to_lowercase().contains(&normalized_query)
+        })
+        .collect()
 }
 
 /// One library/catalog row: a clickable play area plus a sibling star button
@@ -468,4 +730,81 @@ fn scan_button(
         })
         .when(!enabled, |this| this.cursor_default())
         .child(label)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(
+        id: i64,
+        title: &str,
+        subtitle: &str,
+        duration_secs: Option<u64>,
+        is_favorite: bool,
+    ) -> LibraryEntryView {
+        LibraryEntryView {
+            id,
+            title: title.into(),
+            subtitle: subtitle.into(),
+            is_video: false,
+            thumbnail: None,
+            duration_label: String::new(),
+            duration_secs,
+            is_favorite,
+        }
+    }
+
+    #[test]
+    fn should_filter_library_by_title_artist_and_favorites() {
+        let entries = [
+            entry(1, "Yellow Submarine", "The Beatles", Some(160), true),
+            entry(2, "Imagine", "John Lennon", Some(183), false),
+            entry(3, "Submarine Dream", "Other Artist", None, false),
+        ];
+
+        let by_title = filter_library_entries(&entries, "  SUBMARINE ", LibraryFilter::All);
+        assert_eq!(
+            by_title.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+            [1, 3]
+        );
+        let by_artist = filter_library_entries(&entries, "beatles", LibraryFilter::All);
+        assert_eq!(by_artist.len(), 1);
+        assert_eq!(by_artist[0].id, 1);
+        let favorites = filter_library_entries(&entries, "submarine", LibraryFilter::Favorites);
+        assert_eq!(favorites.len(), 1);
+        assert_eq!(favorites[0].id, 1);
+    }
+
+    #[test]
+    fn should_sort_library_by_title_and_duration_with_unknown_last() {
+        let entries = [
+            entry(1, "bravo", "", Some(300), false),
+            entry(2, "Alpha", "", None, false),
+            entry(3, "charlie", "", Some(120), false),
+        ];
+        let mut title = entries.iter().collect::<Vec<_>>();
+        sort_library_entries(&mut title, LibrarySort::TitleAsc);
+        assert_eq!(
+            title.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+            [2, 1, 3]
+        );
+        sort_library_entries(&mut title, LibrarySort::TitleDesc);
+        assert_eq!(
+            title.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+            [3, 1, 2]
+        );
+
+        let mut duration = entries.iter().collect::<Vec<_>>();
+        sort_library_entries(&mut duration, LibrarySort::DurationAsc);
+        assert_eq!(
+            duration.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+            [3, 1, 2]
+        );
+        sort_library_entries(&mut duration, LibrarySort::DurationDesc);
+        assert_eq!(
+            duration.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+            [1, 3, 2]
+        );
+    }
 }

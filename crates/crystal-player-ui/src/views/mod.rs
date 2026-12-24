@@ -25,6 +25,7 @@ use self::{
 use crate::components::player::{PlaybackControlHandlers, QueueIndexHandler, QueueMoveHandler};
 pub use history::HistoryHandlers;
 pub use home::HomeHandlers;
+pub use library::{LibraryFilter, LibrarySort};
 
 /// Simple click callback shared by library/history page actions.
 pub type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
@@ -62,6 +63,24 @@ pub struct ContentHandlers<Select, Clear, Fullscreen> {
     pub on_add_history_to_queue: IdClickHandler,
     /// Promote a history item to play next in its queue lane.
     pub on_play_next_history: IdClickHandler,
+    /// Current library search query.
+    pub library_query: String,
+    /// Whether the library search field captures keyboard input.
+    pub library_search_active: bool,
+    /// Current library sort mode.
+    pub library_sort: LibrarySort,
+    /// Current library favorite filter.
+    pub library_filter: LibraryFilter,
+    /// Enter library search mode.
+    pub on_library_search: ClickHandler,
+    /// Clear the library search query.
+    pub on_library_clear_search: ClickHandler,
+    /// Cycle the library sort mode.
+    pub on_library_sort_cycle: ClickHandler,
+    /// Show all library rows.
+    pub on_library_filter_all: ClickHandler,
+    /// Show favorite library rows only.
+    pub on_library_filter_favorites: ClickHandler,
     /// Switch the active audio / video queue lane.
     pub on_select_queue_lane: LaneClickHandler,
     /// Toggle window fullscreen.
@@ -150,6 +169,15 @@ where
                 on_toggle_favorite: handlers.on_toggle_favorite,
                 on_add_library_to_queue: handlers.on_add_library_to_queue,
                 on_play_next_library: handlers.on_play_next_library,
+                query: handlers.library_query,
+                search_active: handlers.library_search_active,
+                sort: handlers.library_sort,
+                filter: handlers.library_filter,
+                on_search: handlers.on_library_search,
+                on_clear_search: handlers.on_library_clear_search,
+                on_sort_cycle: handlers.on_library_sort_cycle,
+                on_filter_all: handlers.on_library_filter_all,
+                on_filter_favorites: handlers.on_library_filter_favorites,
             },
         )
         .into_any_element(),

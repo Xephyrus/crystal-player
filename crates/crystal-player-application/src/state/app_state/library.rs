@@ -26,6 +26,7 @@ impl AppState {
                         .duration
                         .map(format_clock)
                         .unwrap_or_else(|| "--:--".to_owned()),
+                    duration_secs: media.duration.map(|duration| duration.as_secs()),
                     is_favorite: self.favorite_ids.contains(&media.id),
                 }
             })

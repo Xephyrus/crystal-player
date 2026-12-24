@@ -42,6 +42,7 @@ pub enum IconName {
     ArrowUp,
     ArrowDown,
     ListPlus,
+    Search,
     /// Caption-bar minimize (balanced stroke for title chrome).
     CaptionMinus,
     /// Caption-bar maximize.
@@ -91,6 +92,7 @@ impl IconName {
             Self::ArrowUp => ARROW_UP,
             Self::ArrowDown => ARROW_DOWN,
             Self::ListPlus => LIST_PLUS,
+            Self::Search => SEARCH,
             Self::CaptionMinus => CAPTION_MINUS,
             Self::CaptionMaximize => CAPTION_MAXIMIZE,
             Self::CaptionRestore => CAPTION_RESTORE,
@@ -208,6 +210,7 @@ const ARROW_DOWN: &[u8] = lucide!(r#"<path d="M12 5v14"/><path d="m19 12-7 7-7-7
 const LIST_PLUS: &[u8] = lucide!(
     r#"<path d="M11 12H3"/><path d="M16 6H3"/><path d="M16 18H3"/><path d="M18 9v6"/><path d="M21 12h-6"/>"#
 );
+const SEARCH: &[u8] = lucide!(r#"<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>"#);
 // Caption glyphs share one optical box so min/max/close read at the same weight
 // at the 16px caption glyph box used by the title bar.
 macro_rules! caption_lucide {
