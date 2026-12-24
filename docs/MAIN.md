@@ -218,7 +218,8 @@ crystal-player-app
 - **排查**：事件日志记录 `video_runtime_smoke` 发生 Application Hang（Cross-process）；该测试原先将 `VideoHost` 挂到 `GetDesktopWindow()`，并使用 libmpv 的真实 `vo=gpu` 视频面。隐藏父窗口 + 进程树超时后，仍确认真实 GPU 视频面是本机 DWM 合成异常的触发源，不能仅归因于残留窗口。
 - **规则**：`scripts/check.ps1 -MpvSmoke` 只跑无头 `vo=null` 的应用冒烟；真实 GPU 视频面 UI 冒烟必须显式手动 `pwsh -File .\scripts\check.ps1 -UiSmoke`，先保存工作，脚本给出黄色警告，保留隐藏离屏父窗口和进程树超时。默认质量门与 CI 不运行它。
 - **恢复**：先保存工作，按 `Win+Ctrl+Shift+B` 重置显卡驱动；若任务栏恢复但仍有窗口抽影或其他 DWM 合成异常，按 `Win+L` 锁定后立即解锁（不关闭程序，安全桌面切换会重建 DWM 合成）；仍无效则注销 / 重启。实测单独重置显卡驱动后 DWM 仍有残留，锁定再解锁清掉了任务栏和 DWM 抽影；不要只重启 Explorer 就判断恢复。
-- **单独现象**：DWM 恢复后，单独最小化 DeepSeek Harness 仍会在左下角出现一个小黑块，但不影响任务栏、其他窗口或正常使用。经进一步确认这是 DeepSeek Harness / Chromium 窗口最小化渲染的独立现象（或与显卡驱动的局部兼容问题），不是本项目的 GPU 冒烟残留；排查本项目的 DWM 故障时不要把它当作未恢复的证据。
+- **根因复盘（2026-12-25）**：修复前的 UI 冒烟用 `GetDesktopWindow()` 作为 `VideoHost` 父窗口，并立刻 `ShowWindow` / `SetWindowPos(HWND_TOP, SWP_SHOWWINDOW)`，把真实 libmpv GPU 视频面作为可见子窗口直接挂到桌面；这是触发 DWM 缩略图 / 任务栏合成异常的原因。修复后测试使用进程私有离屏隐藏 popup 作为父窗口；重启电脑后复测 `pwsh -File .\scripts\check.ps1 -UiSmoke` 通过（1 test，约 0.52s），未再出现任务栏异常。
+- **DeepSeek Harness 小黑块**：此前锁屏解锁后仍能看到，曾推断为独立现象；但重启后该黑块消失，修复后的 UI 冒烟也未使其复现。现在不再把它认定为独立的 DeepSeek Harness / Chromium 问题，更可能是同一轮 DWM 残余状态，只有重启 / 重新登录才完全恢复；若再次出现，先记录是否同时有任务栏合成异常，不要直接忽略。
 - **背景记录**：对应强制规范见 [AGENTS.md](../AGENTS.md) §12.1；风险说明同步在 [README](../README.md)、[ARCHITECTURE](ARCHITECTURE.md)、[MEDIA_ENGINE](MEDIA_ENGINE.md)。
 
 ### 可靠性与维护性再整理（2026-12-25）

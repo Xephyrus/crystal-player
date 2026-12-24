@@ -1,7 +1,12 @@
 //! Opt-in real libmpv + Windows HWND video embedding smoke test.
 //!
-//! Run with `CRYSTAL_MPV_SMOKE=1` and the engine `mpv` feature enabled (or use
-//! `pwsh -File scripts/check.ps1 -MpvSmoke`). Default CI skips it.
+//! Run manually with `pwsh -File scripts/check.ps1 -UiSmoke` (or set
+//! `CRYSTAL_MPV_SMOKE=1` and enable the engine `mpv` feature). Default CI skips
+//! it; never add it to the default `-MpvSmoke` headless gate.
+//!
+//! Regression history: the pre-fix test parented a visible `VideoHost` to
+//! `GetDesktopWindow()`, which triggered persistent DWM taskbar composition
+//! glitches. Keep the host under this test-private, hidden/off-screen popup.
 
 #![cfg(windows)]
 

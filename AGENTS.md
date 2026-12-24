@@ -550,7 +550,8 @@ cargo test --workspace
 - `video_runtime_smoke` 只能通过显式手动 `pwsh -File .\scripts\check.ps1 -UiSmoke` 运行；运行前必须提示先保存工作并告知可能触发 Windows DWM / 任务栏异常。测试必须使用进程私有的隐藏或离屏父窗口，不得挂到 `GetDesktopWindow()`，真实冒烟必须带进程树超时。
 - 已观察到的故障：Windows 任务栏窗口自身的 `PrintWindow` 内容正常，但屏幕没有合成它（任务栏不可见 / 透明）；悬停时出现黑块、闪烁刷新或“预览无法开始”，重启 Explorer 可能无效。这是真实 GPU 视频面触发 DWM 缩略图 / 任务栏合成异常的表现。
 - 恢复优先级：先保存工作，按 `Win+Ctrl+Shift+B` 重置显卡驱动；若任务栏恢复但仍有窗口抽影或其他 DWM 合成残留，按 `Win+L` 锁定后立即解锁（不关闭程序，安全桌面切换会重建 DWM 合成）；仍无效则注销并重新登录或重启。不要把这种情况误判为普通 Explorer 窗口残留。
-- **单独现象（不要混淆）**：锁定解锁恢复 DWM 后，单独最小化 DeepSeek Harness 仍可能在左下角出现一个小黑块，但不影响任务栏和正常使用。这属于 DeepSeek Harness / Chromium 窗口最小化渲染的独立问题（或与显卡驱动的局部兼容问题），不是本项目的 GPU 冒烟残留，也不是 DWM 全局故障。
+- **根因复盘**：修复前的 `video_runtime_smoke` 使用 `GetDesktopWindow()` 作为 `VideoHost` 父窗口，并立刻 `ShowWindow` / `SetWindowPos(HWND_TOP, SWP_SHOWWINDOW)`，把带真实 libmpv GPU 视频面的可见子窗口直接挂到桌面合成层；这会使 DWM 缩略图 / 任务栏合成异常。修复后父窗口改为测试进程私有的离屏隐藏 popup（`-32000, -32000`, `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`）并在 Drop 时销毁。`2026-12-25` 重启后复测 `-UiSmoke` 通过（1 test，约 0.52s），未再出现任务栏异常。排查 / 修改该测试时必须保留私有父窗口，禁止再挂到 `GetDesktopWindow()` 或任何可见桌面窗口。
+- **关于 DeepSeek Harness 小黑块**：此前锁定解锁恢复 DWM 后仍观察到最小化 DeepSeek Harness 出现小黑块，当时推断为独立问题；但 `2026-12-25` 重启后该现象消失，且在修复后的 GPU UI 冒烟后未复现。因此**不再把它认定为独立的 DeepSeek Harness / Chromium 问题**；它更可能是同一轮 DWM 残余状态，需要通过重启 / 重新登录彻底恢复。若再次出现，先记录是否伴随任务栏合成异常，不要直接当作独立问题忽略。
 - 修改视频输出路径（`vo` / GPU API / HWND attach）时必须先小范围验证，禁止在用户桌面自动创建真实 GPU 视频面。
 
 ---
