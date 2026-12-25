@@ -92,13 +92,13 @@ pub struct AppShell {
     /// Frames to keep the embed plate hidden after a chrome size jump so the
     /// next show lands on the settled stage rect (no top-left morph).
     video_geometry_settle: u8,
-    /// Immersive fullscreen: pointer is in the bottom chrome hot-zone so the
-    /// overlaid transport strip (and HWND bottom cutout) should be revealed.
-    immersive_chrome_visible: bool,
-    /// Target visibility for the immersive fade animation (true = reveal).
-    immersive_chrome_revealed: bool,
-    /// Generation id so reveal and hide restart the GPUI fade animation.
-    immersive_chrome_animation: u64,
+    /// Immersive fullscreen: target visibility for the bottom transport strip.
+    immersive_chrome_target: bool,
+    /// Eased-free 0..1 progress used for BOTH strip opacity and cutout height,
+    /// so controls and their revealed video area always move in lockstep.
+    immersive_chrome_progress: f32,
+    /// Generation id cancels a stale tween loop when hover flips mid-fade.
+    immersive_chrome_generation: u64,
     _immersive_chrome_task: Task<()>,
 }
 
@@ -146,9 +146,9 @@ impl AppShell {
             last_windowed_bounds,
             last_window_maximized,
             video_geometry_settle: 0,
-            immersive_chrome_visible: false,
-            immersive_chrome_revealed: false,
-            immersive_chrome_animation: 0,
+            immersive_chrome_target: false,
+            immersive_chrome_progress: 0.0,
+            immersive_chrome_generation: 0,
             _immersive_chrome_task: Task::ready(()),
         }
     }

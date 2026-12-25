@@ -101,12 +101,8 @@ pub struct ContentHandlers<Select, Clear, Fullscreen> {
     pub video_fallback: bool,
     /// Whether a fullscreen / maximize geometry transition is settling.
     pub video_settling: bool,
-    /// Immersive fullscreen bottom transport strip is currently hover-revealed.
-    pub immersive_chrome_visible: bool,
-    /// Whether immersive chrome is being revealed (false while fading out).
-    pub immersive_chrome_revealed: bool,
-    /// Generation id used to restart the immersive strip fade animation.
-    pub immersive_chrome_animation: u64,
+    /// 0..1 progress shared by the immersive strip opacity and cutout height.
+    pub immersive_chrome_progress: f32,
     /// Toggle play/pause (stage click).
     pub on_toggle_play: ClickHandler,
     /// Scan the platform Music folder.

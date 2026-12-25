@@ -3,10 +3,51 @@
 use super::*;
 use crate::platform::OVERLAY_CUTOUT_LOGICAL;
 
-/// Duration of the immersive transport reveal/hide fade.
+/// Duration / frame step of the immersive transport reveal/hide tween.
 const IMMERSIVE_CHROME_FADE_MS: u64 = 180;
+const IMMERSIVE_CHROME_TICK_MS: u64 = 16;
 
 impl AppShell {
+    /// Starts (or restarts) the progress tween toward the current target.
+    /// A single progress value drives both the strip opacity and the native
+    /// cutout height, so controls and revealed background never desync.
+    fn start_immersive_chrome_tween(&mut self, cx: &mut Context<Self>) {
+        self.immersive_chrome_generation = self.immersive_chrome_generation.wrapping_add(1);
+        let generation = self.immersive_chrome_generation;
+        let step = IMMERSIVE_CHROME_TICK_MS as f32 / IMMERSIVE_CHROME_FADE_MS as f32;
+        self._immersive_chrome_task = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(IMMERSIVE_CHROME_TICK_MS))
+                    .await;
+                let keep_going = this
+                    .update(cx, |this, cx| {
+                        if this.immersive_chrome_generation != generation {
+                            return false;
+                        }
+                        let target = if this.immersive_chrome_target {
+                            1.0
+                        } else {
+                            0.0
+                        };
+                        let delta = target - this.immersive_chrome_progress;
+                        if delta.abs() <= step {
+                            this.immersive_chrome_progress = target;
+                        } else {
+                            this.immersive_chrome_progress += delta.signum() * step;
+                        }
+                        cx.notify();
+                        (this.immersive_chrome_progress - target).abs() > f32::EPSILON
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        });
+        cx.notify();
+    }
+
     /// Records Player video-host layout bounds; notifies only when they change.
     pub(super) fn apply_video_bounds(&mut self, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
         if self.video_host_bounds == Some(bounds) {
@@ -29,10 +70,10 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         if !is_fullscreen {
-            if self.immersive_chrome_visible || self.immersive_chrome_revealed {
-                self.immersive_chrome_visible = false;
-                self.immersive_chrome_revealed = false;
-                self.immersive_chrome_animation = self.immersive_chrome_animation.wrapping_add(1);
+            if self.immersive_chrome_target || self.immersive_chrome_progress > 0.0 {
+                self.immersive_chrome_target = false;
+                self.immersive_chrome_progress = 0.0;
+                self.immersive_chrome_generation = self.immersive_chrome_generation.wrapping_add(1);
                 self._immersive_chrome_task = Task::ready(());
                 cx.notify();
             }
@@ -49,38 +90,9 @@ impl AppShell {
         let x = f32::from(position.x);
         let y = f32::from(position.y);
         let inside = x >= left && x <= right && y >= zone_top && y <= bottom;
-        if inside {
-            if !self.immersive_chrome_revealed {
-                self.immersive_chrome_revealed = true;
-                self.immersive_chrome_visible = true;
-                self.immersive_chrome_animation = self.immersive_chrome_animation.wrapping_add(1);
-                self._immersive_chrome_task = Task::ready(());
-                cx.notify();
-            } else if !self.immersive_chrome_visible {
-                self.immersive_chrome_visible = true;
-                cx.notify();
-            }
-        } else if self.immersive_chrome_revealed {
-            // Keep the native cutout alive while the strip fades out, then
-            // hide it once the animation has finished.
-            self.immersive_chrome_revealed = false;
-            self.immersive_chrome_animation = self.immersive_chrome_animation.wrapping_add(1);
-            let generation = self.immersive_chrome_animation;
-            self._immersive_chrome_task = cx.spawn(async move |this, cx| {
-                cx.background_executor()
-                    .timer(Duration::from_millis(IMMERSIVE_CHROME_FADE_MS + 40))
-                    .await;
-                let _ = this.update(cx, |this, cx| {
-                    if this.immersive_chrome_animation == generation
-                        && !this.immersive_chrome_revealed
-                        && this.immersive_chrome_visible
-                    {
-                        this.immersive_chrome_visible = false;
-                        cx.notify();
-                    }
-                });
-            });
-            cx.notify();
+        if inside != self.immersive_chrome_target {
+            self.immersive_chrome_target = inside;
+            self.start_immersive_chrome_tween(cx);
         }
     }
 
@@ -98,9 +110,9 @@ impl AppShell {
             .is_some_and(|(w, h)| (w - size_key.0).abs() > 2.0 || (h - size_key.1).abs() > 2.0);
         self.last_window_fullscreen = Some(fullscreen);
         if !fullscreen {
-            self.immersive_chrome_visible = false;
-            self.immersive_chrome_revealed = false;
-            self.immersive_chrome_animation = self.immersive_chrome_animation.wrapping_add(1);
+            self.immersive_chrome_target = false;
+            self.immersive_chrome_progress = 0.0;
+            self.immersive_chrome_generation = self.immersive_chrome_generation.wrapping_add(1);
             self._immersive_chrome_task = Task::ready(());
         }
         if self.last_window_size.is_none() {
@@ -116,9 +128,9 @@ impl AppShell {
         // MoveWindow sees the settled stage rect (avoids top-left morph).
         self.video_host_bounds = None;
         self.video_geometry_settle = 4;
-        self.immersive_chrome_visible = false;
-        self.immersive_chrome_revealed = false;
-        self.immersive_chrome_animation = self.immersive_chrome_animation.wrapping_add(1);
+        self.immersive_chrome_target = false;
+        self.immersive_chrome_progress = 0.0;
+        self.immersive_chrome_generation = self.immersive_chrome_generation.wrapping_add(1);
         self._immersive_chrome_task = Task::ready(());
         if let Some(host) = self.video_host.as_mut() {
             host.prepare_for_geometry_jump();
@@ -232,8 +244,8 @@ impl AppShell {
         // strip so the overlaid transport bar can paint above the plate.
         let settling = self.video_geometry_settle > 0;
         let show_host = !load_pending && !settling;
-        let chrome_cutout = if window.is_fullscreen() && self.immersive_chrome_visible {
-            OVERLAY_CUTOUT_LOGICAL
+        let chrome_cutout = if window.is_fullscreen() {
+            OVERLAY_CUTOUT_LOGICAL * self.immersive_chrome_progress.clamp(0.0, 1.0)
         } else {
             0.0
         };

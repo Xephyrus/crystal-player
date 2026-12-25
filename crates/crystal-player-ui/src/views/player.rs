@@ -16,9 +16,8 @@ use crystal_player_application::{
 };
 use crystal_player_common::resolve_demo_cover_path;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, ClickEvent, ElementId, InteractiveElement,
-    IntoElement, ObjectFit, SharedString, StatefulInteractiveElement, Window, canvas, div,
-    ease_out_quint, img, prelude::*, relative,
+    AnyElement, App, ClickEvent, InteractiveElement, IntoElement, ObjectFit, SharedString,
+    StatefulInteractiveElement, Window, canvas, div, img, prelude::*, relative,
 };
 use std::rc::Rc;
 
@@ -191,49 +190,35 @@ where
                                 theme,
                             ))
                         })
-                        .when(immersive, |col| {
-                            let on_fullscreen = on_toggle_fullscreen.clone();
-                            let fullscreen_control = icon_button(
-                                "player-inline-exit-fullscreen",
-                                IconName::Minimize2,
-                                i18n::TIP_EXIT_FULLSCREEN(),
-                                theme.bg_tertiary(),
-                                true,
-                                move |event, window, app| on_fullscreen(event, window, app),
-                            )
-                            .into_any_element();
-                            col.child(
-                                div()
-                                    .absolute()
-                                    .left(size_px(0.0))
-                                    .right(size_px(0.0))
-                                    .bottom(size_px(0.0))
-                                    .with_animation(
-                                        ElementId::NamedInteger(
-                                            "player-immersive-controls".into(),
-                                            handlers.immersive_chrome_animation,
-                                        ),
-                                        Animation::new(std::time::Duration::from_millis(180))
-                                            .with_easing(ease_out_quint()),
-                                        {
-                                            let reveal = handlers.immersive_chrome_revealed;
-                                            move |wrapper, delta| {
-                                                wrapper.opacity(if reveal {
-                                                    delta
-                                                } else {
-                                                    1.0 - delta
-                                                })
-                                            }
-                                        },
-                                    )
-                                    .child(stage_playback_controls(
-                                        snapshot,
-                                        transport,
-                                        Some(fullscreen_control),
-                                        true,
-                                    )),
-                            )
-                        }),
+                        .when(
+                            immersive && handlers.immersive_chrome_progress > 0.001,
+                            |col| {
+                                let on_fullscreen = on_toggle_fullscreen.clone();
+                                let fullscreen_control = icon_button(
+                                    "player-inline-exit-fullscreen",
+                                    IconName::Minimize2,
+                                    i18n::TIP_EXIT_FULLSCREEN(),
+                                    theme.bg_tertiary(),
+                                    true,
+                                    move |event, window, app| on_fullscreen(event, window, app),
+                                )
+                                .into_any_element();
+                                col.child(
+                                    div()
+                                        .absolute()
+                                        .left(size_px(0.0))
+                                        .right(size_px(0.0))
+                                        .bottom(size_px(0.0))
+                                        .opacity(handlers.immersive_chrome_progress)
+                                        .child(stage_playback_controls(
+                                            snapshot,
+                                            transport,
+                                            Some(fullscreen_control),
+                                            true,
+                                        )),
+                                )
+                            },
+                        ),
                 )
                 .when(!immersive, |row| {
                     row.child(
