@@ -95,6 +95,11 @@ pub struct AppShell {
     /// Immersive fullscreen: pointer is in the bottom chrome hot-zone so the
     /// overlaid transport strip (and HWND bottom cutout) should be revealed.
     immersive_chrome_visible: bool,
+    /// Target visibility for the immersive fade animation (true = reveal).
+    immersive_chrome_revealed: bool,
+    /// Generation id so reveal and hide restart the GPUI fade animation.
+    immersive_chrome_animation: u64,
+    _immersive_chrome_task: Task<()>,
 }
 
 impl AppShell {
@@ -142,6 +147,9 @@ impl AppShell {
             last_window_maximized,
             video_geometry_settle: 0,
             immersive_chrome_visible: false,
+            immersive_chrome_revealed: false,
+            immersive_chrome_animation: 0,
+            _immersive_chrome_task: Task::ready(()),
         }
     }
 

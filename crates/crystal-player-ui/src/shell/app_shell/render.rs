@@ -746,6 +746,8 @@ impl Render for AppShell {
                                     video_fallback: self.video_attach_latched_failure,
                                     video_settling: self.video_geometry_settle > 0,
                                     immersive_chrome_visible: self.immersive_chrome_visible,
+                                    immersive_chrome_revealed: self.immersive_chrome_revealed,
+                                    immersive_chrome_animation: self.immersive_chrome_animation,
                                     on_toggle_play: transport.on_toggle.clone(),
                                     on_scan_music: {
                                         let weak = weak.clone();

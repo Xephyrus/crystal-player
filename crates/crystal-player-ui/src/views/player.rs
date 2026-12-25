@@ -16,8 +16,9 @@ use crystal_player_application::{
 };
 use crystal_player_common::resolve_demo_cover_path;
 use gpui::{
-    AnyElement, App, ClickEvent, InteractiveElement, IntoElement, ObjectFit, SharedString,
-    StatefulInteractiveElement, Window, canvas, div, img, prelude::*, relative,
+    Animation, AnimationExt, AnyElement, App, ClickEvent, ElementId, InteractiveElement,
+    IntoElement, ObjectFit, SharedString, StatefulInteractiveElement, Window, canvas, div,
+    ease_out_quint, img, prelude::*, relative,
 };
 use std::rc::Rc;
 
@@ -207,11 +208,24 @@ where
                                     .left(size_px(0.0))
                                     .right(size_px(0.0))
                                     .bottom(size_px(0.0))
-                                    .opacity(if handlers.immersive_chrome_visible {
-                                        1.0
-                                    } else {
-                                        0.0
-                                    })
+                                    .with_animation(
+                                        ElementId::NamedInteger(
+                                            "player-immersive-controls".into(),
+                                            handlers.immersive_chrome_animation,
+                                        ),
+                                        Animation::new(std::time::Duration::from_millis(180))
+                                            .with_easing(ease_out_quint()),
+                                        {
+                                            let reveal = handlers.immersive_chrome_revealed;
+                                            move |wrapper, delta| {
+                                                wrapper.opacity(if reveal {
+                                                    delta
+                                                } else {
+                                                    1.0 - delta
+                                                })
+                                            }
+                                        },
+                                    )
                                     .child(stage_playback_controls(
                                         snapshot,
                                         transport,
