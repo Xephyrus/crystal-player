@@ -9,7 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 use tracing::debug;
 
 use crate::platform::app_data_dir;
@@ -62,6 +62,53 @@ pub fn resolve_cover_path(media_path: &Path) -> Option<PathBuf> {
 
     debug!(path = %media_path.display(), "no cover art found");
     None
+}
+
+/// Probes a video duration without decoding frames.
+///
+/// Prefers the Windows Shell property system (works for AVI/MP4/etc. without
+/// extra binaries), then falls back to parsing ffmpeg's `Duration:` banner.
+pub fn probe_video_duration(media_path: &Path) -> Option<Duration> {
+    if !media_path.is_file() {
+        return None;
+    }
+    #[cfg(target_os = "windows")]
+    if let Some(duration) = crate::platform::windows_thumbnail::media_duration(media_path) {
+        return Some(duration);
+    }
+    ffmpeg_video_duration(media_path)
+}
+
+fn ffmpeg_video_duration(media_path: &Path) -> Option<Duration> {
+    let ffmpeg = ffmpeg_binary()?;
+    let output = Command::new(ffmpeg)
+        .arg("-hide_banner")
+        .arg("-i")
+        .arg(media_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .ok()?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    parse_ffmpeg_duration(&stderr)
+}
+
+fn parse_ffmpeg_duration(stderr: &str) -> Option<Duration> {
+    let marker = "Duration: ";
+    let start = stderr.find(marker)? + marker.len();
+    let value = stderr.get(start..)?.split(',').next()?.trim();
+    let mut parts = value.split(':');
+    let hours: u64 = parts.next()?.parse().ok()?;
+    let minutes: u64 = parts.next()?.parse().ok()?;
+    let seconds: f64 = parts.next()?.parse().ok()?;
+    if !seconds.is_finite() || seconds < 0.0 {
+        return None;
+    }
+    let whole = hours
+        .checked_mul(3600)?
+        .checked_add(minutes.checked_mul(60)?)?;
+    (whole > 0 || seconds > 0.0).then(|| Duration::from_secs_f64(whole as f64 + seconds))
 }
 
 fn find_sidecar_cover(media_path: &Path) -> Option<PathBuf> {
@@ -326,6 +373,28 @@ mod tests {
         assert_eq!(resolved, cover);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn should_parse_ffmpeg_duration_banner() {
+        let banner = "  Duration: 00:50:45.11, start: 0.000000, bitrate: 100 kb/s";
+        assert_eq!(
+            parse_ffmpeg_duration(banner),
+            Some(Duration::from_secs_f64(3045.11))
+        );
+        assert!(parse_ffmpeg_duration("  Duration: N/A, start: 0.000000").is_none());
+    }
+
+    #[test]
+    fn should_probe_configured_video_duration() {
+        let Some(path) = std::env::var_os("CRYSTAL_DURATION_FIXTURE") else {
+            return;
+        };
+        let duration = probe_video_duration(Path::new(&path)).expect("probe fixture duration");
+        assert!(
+            duration > Duration::from_secs(1),
+            "unexpected duration for fixture: {duration:?}"
+        );
     }
 
     #[test]

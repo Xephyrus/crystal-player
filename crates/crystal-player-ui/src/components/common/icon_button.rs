@@ -41,7 +41,11 @@ pub fn icon_button_themed(
     let id = id.into();
     let tooltip = tooltip.into();
     let icon_color = if enabled {
-        theme.text_primary()
+        if background == theme.accent() {
+            theme.on_accent()
+        } else {
+            theme.text_primary()
+        }
     } else {
         theme.text_muted()
     };

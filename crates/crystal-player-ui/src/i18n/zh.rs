@@ -107,7 +107,7 @@ pub const SETTINGS_APPEARANCE: &str = "外观";
 pub const SETTINGS_APPEARANCE_HINT: &str = "点击图标切换：浅色 / 深色 / 系统 / 默认深色。";
 pub const SETTINGS_PLAYBACK_MODE: &str = "播放模式";
 pub const SETTINGS_PLAYBACK_MODE_HINT: &str =
-    "音视频共用此连播策略；队列按媒体类型分开，随机不会跨类型串播。";
+    "音视频共用此连播策略；队列按媒体类型分开，随机不会跨类型串播，循环播放到队尾后回到第一项。";
 pub const SETTINGS_LOCALE_ZH: &str = "简体中文";
 pub const SETTINGS_LOCALE_EN: &str = "English";
 pub const SETTINGS_APPEARANCE_DARK: &str = "深色";
@@ -117,6 +117,7 @@ pub const SETTINGS_APPEARANCE_DEFAULT: &str = "默认深色";
 pub const SETTINGS_MODE_AUTO: &str = "自动连播";
 pub const SETTINGS_MODE_MANUAL: &str = "不自动连播";
 pub const SETTINGS_MODE_SHUFFLE: &str = "随机";
+pub const SETTINGS_MODE_LOOP: &str = "循环播放";
 
 pub const LIBRARY_EMPTY_TITLE: &str = "媒体库还是空的";
 pub const LIBRARY_EMPTY_BODY: &str = "使用扫描、选择文件夹或打开文件导入本地音视频。";
@@ -155,6 +156,7 @@ pub const TOAST_MORE: &str = "还有较早提示已折叠";
 pub const TOAST_CLEAR_ALL: &str = "全部关闭";
 pub const TIP_REVEAL_IN_EXPLORER: &str = "在文件资源管理器中显示";
 pub const TIP_CAPTURE_COVER: &str = "将当前画面设为封面";
+pub const TIP_REMOVE_FROM_LIBRARY: &str = "从媒体库移除（不会删除文件）";
 
 pub const PLAYLIST_HINT: &str =
     "启动时会恢复会话队列（不自动播放）。可在媒体库使用「打开文件」添加曲目。";

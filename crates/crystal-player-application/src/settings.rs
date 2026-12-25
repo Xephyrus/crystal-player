@@ -49,6 +49,8 @@ pub enum PlaybackAdvanceMode {
     Manual,
     /// Pick a random other queue item.
     Shuffle,
+    /// Replay the queue from the first item after the last item ends.
+    Loop,
 }
 
 /// Persisted window geometry in logical pixels.

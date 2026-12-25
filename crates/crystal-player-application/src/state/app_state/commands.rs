@@ -240,6 +240,9 @@ impl AppState {
             PlaybackCommand::ToggleFavorite(id) => {
                 self.toggle_favorite(id)?;
             }
+            PlaybackCommand::RemoveLibraryItem(id) => {
+                self.remove_library_item(id)?;
+            }
             PlaybackCommand::SetVideoTarget(target) => {
                 self.engine.set_video_target(target)?;
             }

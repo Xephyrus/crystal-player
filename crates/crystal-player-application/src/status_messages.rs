@@ -329,6 +329,16 @@ pub fn cover_captured(locale: UiLocale) -> String {
     }
 }
 
+/// Confirmation after manually unregistering a library row (file kept on disk).
+pub fn library_item_removed(locale: UiLocale, title: &str) -> String {
+    match locale {
+        UiLocale::Zh => format!("已从媒体库移除「{title}」，原文件仍然保留。"),
+        UiLocale::En => {
+            format!("Removed \"{title}\" from the library; the original file was kept.")
+        }
+    }
+}
+
 fn queue_error_message(locale: UiLocale, error: &QueueError) -> String {
     match error {
         QueueError::OutOfBounds { index, len } => match locale {

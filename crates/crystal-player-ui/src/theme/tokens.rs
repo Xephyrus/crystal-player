@@ -1,10 +1,10 @@
 //! Aggregated theme access helpers.
 
 use super::{
-    ACCENT, BG_CARD, BG_PRIMARY, BG_SECONDARY, BG_TERTIARY, BORDER, ERROR, LIGHT_BG_CARD,
-    LIGHT_BG_PRIMARY, LIGHT_BG_SECONDARY, LIGHT_BG_TERTIARY, LIGHT_BORDER, LIGHT_TEXT_MUTED,
-    LIGHT_TEXT_PRIMARY, LIGHT_TEXT_SECONDARY, SUCCESS, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
-    WINDOW_CLOSE, WINDOW_CLOSE_HOVER, token_rgb,
+    ACCENT, BG_CARD, BG_PRIMARY, BG_SECONDARY, BG_TERTIARY, BORDER, ERROR, LIGHT_ACCENT,
+    LIGHT_BG_CARD, LIGHT_BG_PRIMARY, LIGHT_BG_SECONDARY, LIGHT_BG_TERTIARY, LIGHT_BORDER,
+    LIGHT_TEXT_MUTED, LIGHT_TEXT_PRIMARY, LIGHT_TEXT_SECONDARY, SUCCESS, TEXT_MUTED, TEXT_PRIMARY,
+    TEXT_SECONDARY, WINDOW_CLOSE, WINDOW_CLOSE_HOVER, token_rgb,
 };
 use crystal_player_application::UiAppearance;
 use gpui::Rgba;
@@ -46,7 +46,8 @@ impl Theme {
         self.appearance
     }
 
-    fn is_light(self) -> bool {
+    /// Whether the explicit light palette is active.
+    pub fn is_light(self) -> bool {
         matches!(self.appearance, UiAppearance::Light)
     }
 
@@ -107,7 +108,17 @@ impl Theme {
     }
 
     pub fn accent(self) -> Rgba {
-        token_rgb(ACCENT)
+        token_rgb(if self.is_light() {
+            LIGHT_ACCENT
+        } else {
+            ACCENT
+        })
+    }
+
+    /// Foreground for solid accent backgrounds (primary buttons / selected
+    /// chips). White works with both the dark and the darker light accent.
+    pub fn on_accent(self) -> Rgba {
+        token_rgb(0xFFFFFF)
     }
 
     pub fn border(self) -> Rgba {

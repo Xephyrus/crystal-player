@@ -34,6 +34,13 @@ impl Render for AppShell {
         let status_message = self.state.status_message().map(str::to_owned);
         let weak = cx.weak_entity();
         let url_draft = self.url_draft.clone();
+        let search_input = super::search_input::library_search_canvas(
+            cx.entity(),
+            self.focus_handle.clone(),
+            theme,
+            i18n::LIBRARY_SEARCH_PLACEHOLDER().into(),
+        )
+        .into_any_element();
         let show_bottom_bar = current != NavigationSection::Player;
         let is_maximized = window.is_maximized();
         let is_fullscreen = window.is_fullscreen();
@@ -243,8 +250,8 @@ impl Render for AppShell {
                 "CrystalPlayerShell"
             })
             .on_key_down(cx.listener(
-                |this, event: &KeyDownEvent, _window, cx| {
-                    this.handle_library_search_key(event, cx);
+                |this, event: &KeyDownEvent, window, cx| {
+                    this.handle_library_search_key(event, window, cx);
                 },
             ))
             .on_drop(cx.listener(
@@ -862,6 +869,7 @@ impl Render for AppShell {
                                         )
                                     },
                                     url_draft,
+                                    search_input,
                                       on_play_library: {
                                         let weak = weak.clone();
                                         Rc::new(
@@ -911,7 +919,23 @@ impl Render for AppShell {
                                               },
                                           )
                                       },
-                                    on_play_history: {
+                                      on_remove_library: {
+                                          let weak = weak.clone();
+                                          Rc::new(
+                                              move |id: i64,
+                                                    _event: &ClickEvent,
+                                                    _window: &mut Window,
+                                                    app: &mut gpui::App| {
+                                                  let _ = weak.update(app, |this, cx| {
+                                                      this.dispatch(
+                                                          PlaybackCommand::RemoveLibraryItem(id),
+                                                          cx,
+                                                      );
+                                                  });
+                                              },
+                                          )
+                                      },
+                                      on_play_history: {
                                         let weak = weak.clone();
                                         Rc::new(
                                             move |id: i64,

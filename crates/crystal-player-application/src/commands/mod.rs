@@ -88,6 +88,8 @@ pub enum PlaybackCommand {
     ClearHistory,
     /// Add or remove a library item from favorites by id.
     ToggleFavorite(i64),
+    /// Unregister a media-library row without deleting the file on disk.
+    RemoveLibraryItem(i64),
     /// Bind or clear the native video embed host (Windows HWND child).
     SetVideoTarget(Option<VideoTarget>),
     /// Select an audio track by engine track id.

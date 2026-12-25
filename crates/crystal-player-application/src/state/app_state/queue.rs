@@ -53,23 +53,30 @@ impl AppState {
             return;
         }
 
-        let item = match self.settings.advance_mode {
+        let (item, wrap) = match self.settings.advance_mode {
             PlaybackAdvanceMode::Manual => return,
             PlaybackAdvanceMode::Auto => match self.queue.peek_next().cloned() {
-                Ok(item) => item,
+                Ok(item) => (item, false),
                 Err(_) => return,
             },
             PlaybackAdvanceMode::Shuffle => {
                 let Some(item) = shuffle_next_item(&self.queue, index) else {
                     return;
                 };
-                item
+                (item, false)
             }
+            PlaybackAdvanceMode::Loop => match self.queue.peek_next().cloned() {
+                Ok(item) => (item, false),
+                Err(_) => match self.queue.items().first().cloned() {
+                    Some(item) => (item, true),
+                    None => return,
+                },
+            },
         };
 
         // Remember the attempt so a failing next track does not spin forever.
         self.auto_advanced_from = Some(index);
-        if let Err(error) = self.begin_media_load(item, PendingLoadAction::AutoAdvance) {
+        if let Err(error) = self.begin_media_load(item, PendingLoadAction::AutoAdvance { wrap }) {
             self.status_message = Some(crate::status_messages::user_error(
                 self.settings.locale,
                 &error,

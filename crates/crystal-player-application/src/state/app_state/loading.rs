@@ -22,7 +22,9 @@ pub(super) enum PendingLoadAction {
     PlayLibraryItem,
     PlayHistoryItem,
     OpenUrl,
-    AutoAdvance,
+    AutoAdvance {
+        wrap: bool,
+    },
     OpenPaths {
         current_path: PathBuf,
         remaining: VecDeque<PathBuf>,
@@ -157,7 +159,7 @@ impl AppState {
             action,
             PendingLoadAction::PlayQueueIndex { .. }
                 | PendingLoadAction::PlayAdjacent { .. }
-                | PendingLoadAction::AutoAdvance
+                | PendingLoadAction::AutoAdvance { .. }
                 | PendingLoadAction::PlayCurrent { .. }
         );
         let engine_lane = self.lane_for_engine();
@@ -257,8 +259,12 @@ impl AppState {
                     Some(crate::status_messages::stream_opened(self.settings.locale));
                 self.navigate_to(NavigationSection::Player);
             }
-            PendingLoadAction::AutoAdvance => {
-                let _ = self.queue.select_next();
+            PendingLoadAction::AutoAdvance { wrap } => {
+                if wrap {
+                    let _ = self.queue.select(0);
+                } else {
+                    let _ = self.queue.select_next();
+                }
                 if let Err(error) = self.engine.play() {
                     self.status_message = Some(crate::status_messages::user_error(
                         self.settings.locale,

@@ -121,10 +121,14 @@ pub struct ContentHandlers<Select, Clear, Fullscreen> {
     pub on_play_url: ClickHandler,
     /// Current Open URL draft text.
     pub url_draft: String,
+    /// IME-aware inline Library search input (GPUI EntityInputHandler canvas).
+    pub search_input: AnyElement,
     /// Play a library row by id.
     pub on_play_library: IdClickHandler,
     /// Reveal a library file in the OS file manager.
     pub on_reveal_library: IdClickHandler,
+    /// Remove a library entry without deleting the file on disk.
+    pub on_remove_library: IdClickHandler,
     /// Play/resume a history row by id.
     pub on_play_history: IdClickHandler,
     /// Delete one history row by id.
@@ -175,6 +179,7 @@ where
             snapshot,
             LibraryViewHandlers {
                 url_draft: handlers.url_draft,
+                search_input: handlers.search_input,
                 on_scan_music: handlers.on_scan_music,
                 on_scan_demo: handlers.on_scan_demo,
                 on_choose_folder: handlers.on_choose_folder,
@@ -186,6 +191,7 @@ where
                 on_add_library_to_queue: handlers.on_add_library_to_queue,
                 on_play_next_library: handlers.on_play_next_library,
                 on_reveal_library: handlers.on_reveal_library,
+                on_remove_library: handlers.on_remove_library,
                 query: handlers.library_query,
                 search_active: handlers.library_search_active,
                 sort: handlers.library_sort,
@@ -218,6 +224,7 @@ where
             handlers.on_add_library_to_queue,
             handlers.on_play_next_library,
             handlers.on_reveal_library,
+            handlers.on_remove_library,
         )
         .into_any_element(),
         NavigationSection::Settings => settings_view(

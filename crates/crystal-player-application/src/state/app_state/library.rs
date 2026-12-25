@@ -292,6 +292,31 @@ impl AppState {
         true
     }
 
+    /// Manually unregisters a media-library row. The underlying file is left
+    /// untouched; playback history and saved positions remain separate.
+    pub(super) fn remove_library_item(&mut self, id: i64) -> Result<(), PlaybackCommandError> {
+        let Some(media) = self
+            .library_cache
+            .iter()
+            .find(|media| media.id == id)
+            .cloned()
+        else {
+            return Err(LibraryError::NotFound(id).into());
+        };
+        self.library_cache.retain(|media| media.id != id);
+        self.favorite_ids.remove(&id);
+        self.refresh_library_view_cache();
+        if let Some(io) = self.library_io.as_ref() {
+            io.enqueue_remove_media_by_path(media.source_path.clone());
+        }
+        self.status_message = Some(crate::status_messages::library_item_removed(
+            self.settings.locale,
+            &media.title,
+        ));
+        self.status_is_error = false;
+        Ok(())
+    }
+
     fn ensure_local_source_exists(&mut self, item: &MediaItem) -> Result<(), PlaybackCommandError> {
         if let MediaSource::File(path) = &item.source {
             if !path.exists() {

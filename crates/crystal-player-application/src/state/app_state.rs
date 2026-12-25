@@ -262,15 +262,24 @@ impl AppState {
         let Some(io) = self.library_io.as_ref() else {
             return;
         };
-        let paths: Vec<PathBuf> = self
-            .library_cache
-            .iter()
-            .filter(|media| has_video_extension(&media.source_path))
-            .filter(|media| !media.thumbnail.as_ref().is_some_and(|path| path.is_file()))
-            .filter(|media| media.source_path.is_file())
-            .map(|media| media.source_path.clone())
-            .collect();
-        for path in paths {
+        let mut upsert_paths = Vec::new();
+        let mut thumbnail_paths = Vec::new();
+        for media in &self.library_cache {
+            if !has_video_extension(&media.source_path) || !media.source_path.is_file() {
+                continue;
+            }
+            if media.duration.is_none() {
+                // Older rows were scanned before video duration probing existed;
+                // a full upsert backfills duration (and missing thumbnails).
+                upsert_paths.push(media.source_path.clone());
+            } else if !media.thumbnail.as_ref().is_some_and(|path| path.is_file()) {
+                thumbnail_paths.push(media.source_path.clone());
+            }
+        }
+        for path in upsert_paths {
+            io.enqueue_upsert_paths(vec![path]);
+        }
+        for path in thumbnail_paths {
             io.enqueue_refresh_thumbnail(path);
         }
     }

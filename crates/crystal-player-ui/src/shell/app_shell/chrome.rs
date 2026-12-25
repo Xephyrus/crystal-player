@@ -3,7 +3,6 @@
 use super::*;
 use crate::components::common::TextTooltip;
 use crate::components::icons::{IconName, icon};
-use crate::components::navigation::brand_text;
 use crate::i18n;
 use crate::theme::{SPACE_1, TITLE_BAR_HEIGHT, size_px, space};
 use crystal_player_application::UiAppearance;
@@ -61,7 +60,12 @@ pub(super) fn title_bar_strip(theme: Theme, is_maximized: bool) -> impl IntoElem
                 .min_w(size_px(0.0))
                 .pl(space(SPACE_1))
                 .window_control_area(WindowControlArea::Drag)
-                .child(brand_text(crate::theme::FONT_CAPTION)),
+                .child(
+                    div()
+                        .text_size(crate::theme::font_size(crate::theme::FONT_CAPTION))
+                        .text_color(theme.text_secondary())
+                        .child(i18n::BRAND_NAME()),
+                ),
         )
         .child(
             div()

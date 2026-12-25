@@ -151,6 +151,47 @@ fn should_refuse_filesystem_root_scans() {
     );
 }
 
+#[test]
+fn should_remove_library_item_manually_without_deleting_file() {
+    let dir = temp_test_dir("manual-library-remove");
+    let path = dir.join("keep-me.wav");
+    fs::write(&path, b"temporary audio").expect("write temp audio");
+    let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
+    library
+        .upsert_scanned_media(&[ScannedMedia {
+            source_path: path.clone(),
+            title: "Keep Me".into(),
+            artist: None,
+            album: None,
+            duration: Some(Duration::from_secs(4)),
+            thumbnail: None,
+            file_size_bytes: None,
+            mtime_ms: None,
+        }])
+        .expect("seed library");
+    let mut state = AppState::with_engine_and_library(Box::new(MockEngine::new()), library.clone());
+    let id = state.playback_snapshot().library[0].id;
+    state
+        .execute_playback(PlaybackCommand::RemoveLibraryItem(id))
+        .expect("remove library item");
+    assert!(state.playback_snapshot().library.is_empty());
+    assert!(
+        path.is_file(),
+        "manual removal must never delete the source file"
+    );
+    assert!(
+        state
+            .status_message()
+            .is_some_and(|message| message.contains("原文件仍然保留"))
+    );
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !library.list_library().expect("read library").is_empty() {
+        assert!(Instant::now() < deadline, "DB row was not removed");
+        thread::sleep(Duration::from_millis(10));
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
 fn temp_test_dir(label: &str) -> PathBuf {
     let dir =
         std::env::temp_dir().join(format!("crystal-player-app-{label}-{}", std::process::id()));

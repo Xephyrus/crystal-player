@@ -55,6 +55,9 @@ pub struct AppShell {
     url_draft: String,
     library_query: String,
     library_search_active: bool,
+    library_search_selection: std::ops::Range<usize>,
+    library_search_reversed: bool,
+    library_search_marked_range: Option<std::ops::Range<usize>>,
     library_sort: LibrarySort,
     library_filter: LibraryFilter,
     progress_pump_active: bool,
@@ -132,6 +135,9 @@ impl AppShell {
             url_draft: String::new(),
             library_query: String::new(),
             library_search_active: false,
+            library_search_selection: 0..0,
+            library_search_reversed: false,
+            library_search_marked_range: None,
             library_sort: LibrarySort::Default,
             library_filter: LibraryFilter::All,
             progress_pump_active: false,
@@ -283,6 +289,9 @@ impl AppShell {
     }
 
     fn begin_library_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.library_search_active {
+            self.prepare_library_search_input(window);
+        }
         self.library_search_active = true;
         cx.focus_self(window);
         cx.notify();
@@ -291,64 +300,122 @@ impl AppShell {
     fn clear_library_search(&mut self, cx: &mut Context<Self>) {
         self.library_query.clear();
         self.library_search_active = false;
+        self.library_search_selection = 0..0;
+        self.library_search_reversed = false;
+        self.library_search_marked_range = None;
         cx.notify();
     }
 
     fn cycle_library_sort(&mut self, cx: &mut Context<Self>) {
         self.library_sort = self.library_sort.next();
         self.library_search_active = false;
+        self.library_search_reversed = false;
+        self.library_search_marked_range = None;
         cx.notify();
     }
 
     fn set_library_filter(&mut self, filter: LibraryFilter, cx: &mut Context<Self>) {
         self.library_filter = filter;
         self.library_search_active = false;
+        self.library_search_reversed = false;
+        self.library_search_marked_range = None;
         cx.notify();
     }
 
-    /// Handles typed characters for the inline Library search field. Playback
-    /// keybindings are scoped to `CrystalPlayerShell`; while searching the root
-    /// context switches to `CrystalPlayerSearch` so letters reach this listener.
-    fn handle_library_search_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+    /// Handles editing/navigation keys for the inline Library search field.
+    ///
+    /// Printable text (including Chinese IME composition and commits) is
+    /// delivered by GPUI to `EntityInputHandler` via WM_CHAR/WM_IME, so this
+    /// listener must not insert `key_char` again (that would duplicate Latin
+    /// input and bypass the IME).
+    fn handle_library_search_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.is_library_search_typing() {
             return;
         }
         let keystroke = &event.keystroke;
-        if keystroke.modifiers.control || keystroke.modifiers.alt || keystroke.modifiers.platform {
+        if keystroke.modifiers.alt || keystroke.modifiers.platform {
             return;
         }
-        match keystroke.key.as_str() {
+        let key = keystroke.key.as_str();
+        if keystroke.modifiers.control {
+            match key {
+                "v" => self.library_search_paste(window, cx),
+                "a" => self.library_search_select_all(window, cx),
+                "c" => self.library_search_copy(cx),
+                "x" => self.library_search_cut(window, cx),
+                _ => {}
+            }
+            return;
+        }
+        let shift = keystroke.modifiers.shift;
+        match key {
             "escape" => {
-                self.library_search_active = false;
                 self.library_query.clear();
-                cx.notify();
-                return;
+                self.library_search_active = false;
+                self.finish_library_search_input(window, cx);
             }
             "enter" => {
                 self.library_search_active = false;
-                cx.notify();
-                return;
+                self.finish_library_search_input(window, cx);
             }
             "backspace" => {
-                if self.library_query.pop().is_some() {
-                    cx.notify();
+                self.library_search_backspace(window, cx);
+            }
+            "delete" => {
+                self.library_search_delete(window, cx);
+            }
+            "left" => {
+                if shift {
+                    self.library_search_select_to(
+                        self.library_search_previous_boundary(),
+                        window,
+                        cx,
+                    );
+                } else if self.library_search_selection.is_empty() {
+                    let offset = self.library_search_previous_boundary();
+                    self.library_search_move_to(offset, window, cx);
+                } else {
+                    let offset = self.library_search_selection.start;
+                    self.library_search_move_to(offset, window, cx);
                 }
-                return;
+            }
+            "right" => {
+                if shift {
+                    self.library_search_select_to(
+                        self.library_search_next_boundary_offset(),
+                        window,
+                        cx,
+                    );
+                } else if self.library_search_selection.is_empty() {
+                    let offset = self.library_search_next_boundary_offset();
+                    self.library_search_move_to(offset, window, cx);
+                } else {
+                    let offset = self.library_search_selection.end;
+                    self.library_search_move_to(offset, window, cx);
+                }
+            }
+            "home" => {
+                if shift {
+                    self.library_search_select_to(0, window, cx);
+                } else {
+                    self.library_search_move_to(0, window, cx);
+                }
+            }
+            "end" => {
+                if shift {
+                    self.library_search_select_to(self.library_query.len(), window, cx);
+                } else {
+                    let end = self.library_query.len();
+                    self.library_search_move_to(end, window, cx);
+                }
             }
             _ => {}
         }
-        let text = keystroke
-            .key_char
-            .as_deref()
-            .or_else(|| (keystroke.key == "space").then_some(" "));
-        let Some(text) = text else {
-            return;
-        };
-        if text.chars().any(char::is_control) || self.library_query.chars().count() >= 120 {
-            return;
-        }
-        self.library_query.push_str(text);
-        cx.notify();
     }
 
     /// Tracks non-fullscreen window geometry for the close-time settings save.
@@ -680,6 +747,7 @@ impl Drop for AppShell {
 
 mod chrome;
 mod render;
+mod search_input;
 mod toast;
 mod video;
 

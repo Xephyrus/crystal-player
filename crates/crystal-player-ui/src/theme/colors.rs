@@ -30,21 +30,24 @@ pub const WINDOW_CLOSE: u32 = 0xE81123;
 pub const WINDOW_CLOSE_HOVER: u32 = 0xC50F1F;
 
 /// Light theme primary background.
-pub const LIGHT_BG_PRIMARY: u32 = 0xF4F5F7;
+pub const LIGHT_BG_PRIMARY: u32 = 0xF3F5F9;
 /// Light theme secondary panel.
-pub const LIGHT_BG_SECONDARY: u32 = 0xE8EAED;
+pub const LIGHT_BG_SECONDARY: u32 = 0xE7ECF3;
 /// Light theme tertiary surface.
-pub const LIGHT_BG_TERTIARY: u32 = 0xDDDFE3;
+pub const LIGHT_BG_TERTIARY: u32 = 0xD8DFE9;
 /// Light theme card.
 pub const LIGHT_BG_CARD: u32 = 0xFFFFFF;
 /// Light theme primary text.
-pub const LIGHT_TEXT_PRIMARY: u32 = 0x1A1D23;
+pub const LIGHT_TEXT_PRIMARY: u32 = 0x17212C;
 /// Light theme secondary text.
-pub const LIGHT_TEXT_SECONDARY: u32 = 0x5C6370;
+pub const LIGHT_TEXT_SECONDARY: u32 = 0x3F4B5B;
 /// Light theme muted text.
-pub const LIGHT_TEXT_MUTED: u32 = 0x8A919C;
+pub const LIGHT_TEXT_MUTED: u32 = 0x5A6676;
 /// Light theme border.
-pub const LIGHT_BORDER: u32 = 0xC5CAD3;
+pub const LIGHT_BORDER: u32 = 0xBCC6D4;
+/// Light theme accent (darker blue so selected chips with white text meet
+/// normal-text contrast; the dark accent remains the design default).
+pub const LIGHT_ACCENT: u32 = 0x2E6BD6;
 
 /// Converts a packed RGB token into GPUI [`Rgba`].
 pub fn token_rgb(value: u32) -> Rgba {

@@ -258,6 +258,8 @@ crystal-player-app
 
 - 品牌 / Toast / 缺失文件 / 截图封面 / 占位图 / 队列 tooltip（最新体验优化批次）：品牌标题改逐字冰蓝→深石板灰 `StyledText::with_highlights` 渐变并去除蓝色下划线；状态/错误改右上角 Toast 栈（错误 `CircleAlert` 红边、信息 `Info`，重复 `×N`、最多 3 条、overflow 计数、单条/全部关闭），AppState 增加 `status_is_error` 并移除底部 inline 红字；`MediaLibrary::remove_media_by_path` + `RemoveMediaByPath` 清理缺失文件（播放/恢复/ reveal 时），Library/Favorites 增加 FolderOpen reveal 按钮；`CaptureFrameAsCover` + `save_video_frame`（mpv `screenshot-to-file`）+ `prepare_video_capture_cover_path` + `SetThumbnail`，Player 添加 Camera 按钮；libmpv Seek 改 `absolute+exact` 并启用 `hr-seek=yes` / `hr-seek-framedrop=no`；生成 256px 透明 `thumb-video.png` / `thumb-audio.png` 用于无封面占位与 idle Player 200px 三角形 logo；队列缩略图 hover 显示截断到 56 字符的文件名 Tooltip。
 
+- 第六批体验修复：视频时长探测（Windows Shell `PKEY_Media_Duration` + ffmpeg 回退 + 启动回填 duration=NULL 行，修复 AVI 等缺少时长）；媒体库手动移除条目（`RemoveLibraryItem`，Trash 按钮，不删磁盘文件且保留历史）；设置新增 `PlaybackAdvanceMode::Loop` 循环播放（队尾回第一项）；Library 搜索改 GPUI `EntityInputHandler`（IME 中文输入 / 组字 / 光标 / 选区 / Ctrl+A/C/X/V，移除 key_char 重复插入）；标题栏字标改回普通 `text_secondary()`，仅侧栏保留渐变；浅色模式新增 `on_accent()`、更深的 `LIGHT_ACCENT`/文本/边框 token，并调整浅色侧栏字标渐变。
+
 ### Phase 5 — 高级功能（规划）
 
 - 字幕 / 多音轨基础切换已完成；字幕延迟 / 样式 / 字体选项、音轨延迟、均衡器、截图、可视化仍待做；跨平台视频 / Render API

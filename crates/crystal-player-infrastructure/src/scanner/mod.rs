@@ -1,7 +1,7 @@
 //! Recursive local audio library scanning with lofty metadata probing.
 
 use crate::filesystem::normalize_library_path;
-use crate::metadata::resolve_cover_path;
+use crate::metadata::{probe_video_duration, resolve_cover_path};
 use crystal_player_domain::{ScanReport, ScannedMedia};
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::probe::Probe;
@@ -322,7 +322,7 @@ fn probe_video_file(path: &Path, path_key: &str, size: u64, mtime_ms: i64) -> Op
         title,
         artist: None,
         album: None,
-        duration: None,
+        duration: probe_video_duration(path),
         thumbnail: resolve_cover_path(path),
         file_size_bytes: Some(size),
         mtime_ms: Some(mtime_ms),

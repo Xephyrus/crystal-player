@@ -635,6 +635,30 @@ fn should_auto_advance_only_after_successful_load() {
 }
 
 #[test]
+fn should_loop_back_to_first_item_after_last_ends() {
+    let mut state = test_state();
+    let dir = open_two_demo_tracks(&mut state);
+    state.settings.advance_mode = crate::PlaybackAdvanceMode::Loop;
+    state
+        .execute_playback(PlaybackCommand::PlayQueueIndex(1))
+        .expect("select last queue item");
+    assert!(state.playback_snapshot().is_playing());
+    let duration = state.engine_duration().expect("duration");
+    state
+        .execute_playback(PlaybackCommand::Seek(duration))
+        .expect("seek last item to end");
+    state.poll_engine();
+    assert_eq!(state.queue.current_index(), Some(1));
+    let snapshot = state.playback_snapshot();
+    assert!(
+        snapshot.queue[0].is_current,
+        "loop mode should wrap from the last item to the first"
+    );
+    assert!(snapshot.is_playing());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn should_not_mutate_queue_when_reading_engine_duration() {
     let mut state = test_state();
     let dir = open_two_demo_tracks(&mut state);

@@ -62,6 +62,7 @@ fn brand_header() -> impl IntoElement {
 /// no large bitmap or underline decoration).
 pub fn brand_text(size: f32) -> impl IntoElement {
     let text = i18n::BRAND_NAME();
+    let light = Theme::current().is_light();
     let chars: Vec<char> = text.chars().collect();
     let count = chars.len();
     let mut offset = 0;
@@ -76,7 +77,7 @@ pub fn brand_text(size: f32) -> impl IntoElement {
         highlights.push((
             offset..next,
             HighlightStyle {
-                color: Some(brand_gradient_color(t)),
+                color: Some(brand_gradient_color(t, light)),
                 ..Default::default()
             },
         ));
@@ -88,10 +89,13 @@ pub fn brand_text(size: f32) -> impl IntoElement {
         .child(StyledText::new(text).with_highlights(highlights))
 }
 
-fn brand_gradient_color(t: f32) -> gpui::Hsla {
+fn brand_gradient_color(t: f32, light: bool) -> gpui::Hsla {
     // Ice blue → deep slate, matching the crystal logo faceting.
-    let start = 0xD8F4FFu32;
-    let end = 0x526273u32;
+    let (start, end) = if light {
+        (0x2E7F9A_u32, 0x334A5Cu32)
+    } else {
+        (0xD8F4FF, 0x526273)
+    };
     let t = t.clamp(0.0, 1.0);
     let mix = |shift: u32| {
         let a = ((start >> shift) & 0xFF) as f32;

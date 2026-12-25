@@ -163,6 +163,7 @@ bilingual!(
     TOAST_CLEAR_ALL,
     TIP_REVEAL_IN_EXPLORER,
     TIP_CAPTURE_COVER,
+    TIP_REMOVE_FROM_LIBRARY,
     PLAYLIST_HINT,
     PLAYLIST_HEADING,
     FAVORITES_EMPTY_TITLE,
@@ -196,6 +197,7 @@ bilingual!(
     SETTINGS_MODE_AUTO,
     SETTINGS_MODE_MANUAL,
     SETTINGS_MODE_SHUFFLE,
+    SETTINGS_MODE_LOOP,
 );
 
 /// Maps a navigation section to its short sidebar label.

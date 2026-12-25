@@ -68,6 +68,8 @@ impl LibrarySort {
 pub struct LibraryViewHandlers {
     /// Current Open URL draft text (static preview, paste-only).
     pub url_draft: String,
+    /// IME-aware inline search input supplied by the shell.
+    pub search_input: AnyElement,
     /// Scan the Music folder.
     pub on_scan_music: ClickHandler,
     /// Scan the demo folder.
@@ -90,6 +92,8 @@ pub struct LibraryViewHandlers {
     pub on_play_next_library: IdClickHandler,
     /// Reveal the local library file in the OS file manager.
     pub on_reveal_library: IdClickHandler,
+    /// Remove a library row without deleting the file on disk.
+    pub on_remove_library: IdClickHandler,
     /// Current search text (typed while search mode is active).
     pub query: String,
     /// Whether the search field currently captures keyboard input.
@@ -119,6 +123,7 @@ pub fn library_view(
 ) -> impl IntoElement {
     let LibraryViewHandlers {
         url_draft,
+        search_input,
         on_scan_music,
         on_scan_demo,
         on_choose_folder,
@@ -130,6 +135,7 @@ pub fn library_view(
         on_add_library_to_queue,
         on_play_next_library,
         on_reveal_library,
+        on_remove_library,
         query,
         search_active,
         sort,
@@ -239,6 +245,7 @@ pub fn library_view(
         let on_add = on_add_library_to_queue.clone();
         let on_next = on_play_next_library.clone();
         let on_reveal = on_reveal_library.clone();
+        let on_remove = on_remove_library.clone();
         uniform_list("library-list", entries.len(), move |range, _window, _cx| {
             range
                 .filter_map(|index| {
@@ -250,6 +257,7 @@ pub fn library_view(
                             on_add.clone(),
                             on_next.clone(),
                             on_reveal.clone(),
+                            on_remove.clone(),
                         )
                     })
                 })
@@ -276,6 +284,15 @@ pub fn library_view(
         theme.border()
     };
     let clear_search_id = SharedString::from("library-search-clear");
+    let search_content: AnyElement = if search_active {
+        search_input
+    } else {
+        div()
+            .text_size(font_size(FONT_CAPTION))
+            .text_color(search_color)
+            .child(search_text)
+            .into_any_element()
+    };
 
     div()
         .flex()
@@ -433,12 +450,7 @@ pub fn library_view(
                                     },
                                     ICON_SIZE - 2.0,
                                 ))
-                                .child(
-                                    div()
-                                        .text_size(font_size(FONT_CAPTION))
-                                        .text_color(search_color)
-                                        .child(search_text),
-                                ),
+                                .child(search_content),
                         )
                         .when(!query.is_empty() || search_active, |row| {
                             row.child(icon_button(
@@ -504,7 +516,7 @@ fn filter_chip(
         .focus_visible(|style| style.border_1().border_color(theme.accent()))
         .text_size(font_size(FONT_CAPTION))
         .text_color(if selected {
-            theme.text_primary()
+            theme.on_accent()
         } else {
             theme.text_secondary()
         })
@@ -573,6 +585,7 @@ pub(super) fn library_row(
     on_add_to_queue: IdClickHandler,
     on_play_next: IdClickHandler,
     on_reveal: IdClickHandler,
+    on_remove: IdClickHandler,
 ) -> AnyElement {
     let theme = Theme::current();
     let id = entry.id;
@@ -599,6 +612,7 @@ pub(super) fn library_row(
     let queue_id = SharedString::from(format!("library-queue-{id}"));
     let play_next_id = SharedString::from(format!("library-play-next-{id}"));
     let reveal_id = SharedString::from(format!("library-reveal-{id}"));
+    let remove_id = SharedString::from(format!("library-remove-{id}"));
     let star_group = SharedString::from(format!("favorite-star-{id}"));
     // Idle: outline / filled. Hover previews the opposite Lucide glyph
     // (StarFilled to add, StarOff to remove) — never text stand-ins.
@@ -620,7 +634,7 @@ pub(super) fn library_row(
     let hover_color = if is_favorite {
         theme.text_muted()
     } else {
-        theme.text_primary()
+        theme.on_accent()
     };
     let star_tip: SharedString = if is_favorite {
         i18n::TIP_UNFAVORITE().into()
@@ -810,6 +824,14 @@ pub(super) fn library_row(
                     theme.bg_tertiary(),
                     true,
                     move |event, window, cx| on_reveal(id, event, window, cx),
+                ))
+                .child(icon_button(
+                    remove_id,
+                    IconName::Trash2,
+                    i18n::TIP_REMOVE_FROM_LIBRARY(),
+                    theme.bg_tertiary(),
+                    true,
+                    move |event, window, cx| on_remove(id, event, window, cx),
                 )),
         )
         .into_any_element()

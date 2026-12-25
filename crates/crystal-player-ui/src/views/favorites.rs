@@ -17,6 +17,7 @@ pub fn favorites_view(
     on_add_library_to_queue: IdClickHandler,
     on_play_next_library: IdClickHandler,
     on_reveal_library: IdClickHandler,
+    on_remove_library: IdClickHandler,
 ) -> impl IntoElement {
     let theme = Theme::current();
     let favorites: Vec<_> = snapshot
@@ -55,6 +56,7 @@ pub fn favorites_view(
         let on_add = on_add_library_to_queue.clone();
         let on_next = on_play_next_library.clone();
         let on_reveal = on_reveal_library.clone();
+        let on_remove = on_remove_library.clone();
         uniform_list(
             "favorites-list",
             entries.len(),
@@ -69,6 +71,7 @@ pub fn favorites_view(
                                 on_add.clone(),
                                 on_next.clone(),
                                 on_reveal.clone(),
+                                on_remove.clone(),
                             )
                         })
                     })

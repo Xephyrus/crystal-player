@@ -226,6 +226,7 @@ fn mode_choices(
         (PlaybackAdvanceMode::Auto, i18n::SETTINGS_MODE_AUTO()),
         (PlaybackAdvanceMode::Manual, i18n::SETTINGS_MODE_MANUAL()),
         (PlaybackAdvanceMode::Shuffle, i18n::SETTINGS_MODE_SHUFFLE()),
+        (PlaybackAdvanceMode::Loop, i18n::SETTINGS_MODE_LOOP()),
     ];
     modes
         .into_iter()
@@ -315,7 +316,11 @@ fn text_choice(
         .tab_stop(true)
         .focus_visible(|style| style.border_1().border_color(theme.accent()))
         .text_size(font_size(FONT_CAPTION))
-        .text_color(theme.text_primary())
+        .text_color(if selected {
+            theme.on_accent()
+        } else {
+            theme.text_primary()
+        })
         .min_w(size_px(120.0))
         .text_center()
         .cursor_pointer()
@@ -341,7 +346,11 @@ fn appearance_icon(
     } else {
         theme.bg_tertiary()
     };
-    let icon_color = theme.text_primary();
+    let icon_color = if selected {
+        theme.on_accent()
+    } else {
+        theme.text_primary()
+    };
     div()
         .id(id)
         .aria_label(tooltip.clone())

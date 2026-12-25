@@ -139,6 +139,7 @@ pub const TOAST_MORE: &str = "Older notices hidden";
 pub const TOAST_CLEAR_ALL: &str = "Dismiss all";
 pub const TIP_REVEAL_IN_EXPLORER: &str = "Show in File Explorer";
 pub const TIP_CAPTURE_COVER: &str = "Set current frame as cover";
+pub const TIP_REMOVE_FROM_LIBRARY: &str = "Remove from library (keeps file)";
 
 pub const PLAYLIST_HINT: &str = "The session queue is restored on launch (without autoplay). Use Open files in the library to add tracks.";
 pub const PLAYLIST_HEADING: &str = "Playlist · Queue";
@@ -166,8 +167,7 @@ pub const SETTINGS_LANGUAGE: &str = "Language";
 pub const SETTINGS_APPEARANCE: &str = "Appearance";
 pub const SETTINGS_APPEARANCE_HINT: &str = "Tap an icon: Light / Dark / System / Default dark.";
 pub const SETTINGS_PLAYBACK_MODE: &str = "Playback mode";
-pub const SETTINGS_PLAYBACK_MODE_HINT: &str =
-    "Shared advance policy for audio and video; queues stay separate so shuffle never mixes kinds.";
+pub const SETTINGS_PLAYBACK_MODE_HINT: &str = "Shared advance policy for audio and video; queues stay separate, shuffle never mixes kinds, and loop wraps to the first item.";
 pub const SETTINGS_LOCALE_ZH: &str = "简体中文";
 pub const SETTINGS_LOCALE_EN: &str = "English";
 pub const SETTINGS_APPEARANCE_DARK: &str = "Dark";
@@ -177,6 +177,7 @@ pub const SETTINGS_APPEARANCE_DEFAULT: &str = "Default dark";
 pub const SETTINGS_MODE_AUTO: &str = "Auto advance";
 pub const SETTINGS_MODE_MANUAL: &str = "Don't auto-advance";
 pub const SETTINGS_MODE_SHUFFLE: &str = "Shuffle";
+pub const SETTINGS_MODE_LOOP: &str = "Loop";
 
 pub fn nav_label(section: NavigationSection) -> &'static str {
     match section {

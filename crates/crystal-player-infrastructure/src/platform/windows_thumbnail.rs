@@ -11,24 +11,30 @@ use std::fs;
 use std::mem::size_of;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
+use std::time::Duration;
 
-use windows::Win32::Foundation::{RPC_E_CHANGED_MODE, SIZE};
+use windows::Win32::Foundation::{PROPERTYKEY, RPC_E_CHANGED_MODE, SIZE};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits,
     GetObjectW, HDC, HGDIOBJ, ReleaseDC,
 };
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::UI::Shell::{
-    IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF, SIIGBF_BIGGERSIZEOK,
+    IShellItem2, IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF, SIIGBF_BIGGERSIZEOK,
     SIIGBF_THUMBNAILONLY,
 };
-use windows::core::PCWSTR;
+use windows::core::{GUID, PCWSTR};
 
 const THUMBNAIL_WIDTH: i32 = 320;
 const THUMBNAIL_HEIGHT: i32 = 180;
 const MAX_BITMAP_DIMENSION: i32 = 4096;
 const BMP_FILE_HEADER: u32 = 14;
 const BMP_INFO_HEADER: u32 = 40;
+/// `PKEY_Media_Duration` (100ns ticks) from the Windows property system.
+const PKEY_MEDIA_DURATION: PROPERTYKEY = PROPERTYKEY {
+    fmtid: GUID::from_u128(0x64440490_4c8b_11d1_8b70_080036b11a03),
+    pid: 3,
+};
 
 struct ComInitialization {
     needs_uninitialize: bool,
@@ -79,6 +85,43 @@ pub fn save_thumbnail(media_path: &Path, destination: &Path) -> bool {
     let result = try_save_thumbnail(media_path, destination);
     drop(com);
     result
+}
+
+/// Reads `System.Media.Duration` via the Shell property system.
+///
+/// This works for common video containers (including AVI) without requiring
+/// ffmpeg to be installed. The Shell returns 100ns ticks, which converts to
+/// `Duration` without floating-point rounding.
+pub fn media_duration(media_path: &Path) -> Option<Duration> {
+    if !media_path.is_file() {
+        return None;
+    }
+    let com = initialize_com()?;
+    let result = try_media_duration(media_path);
+    drop(com);
+    result
+}
+
+fn try_media_duration(media_path: &Path) -> Option<Duration> {
+    let wide: Vec<u16> = media_path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    // SAFETY: `wide` is NUL-terminated and valid for the duration of the call;
+    // COM has been initialized by `media_duration` on this thread.
+    let item: IShellItem2 =
+        unsafe { SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None) }.ok()?;
+    // SAFETY: the property key is static and the COM interface is valid.
+    let ticks = unsafe { item.GetUInt64(&PKEY_MEDIA_DURATION) }.ok()?;
+    if ticks == 0 {
+        return None;
+    }
+    // 10,000,000 ticks per second, each tick is 100ns.
+    Some(Duration::new(
+        ticks / 10_000_000,
+        ((ticks % 10_000_000) * 100) as u32,
+    ))
 }
 
 fn try_save_thumbnail(media_path: &Path, destination: &Path) -> bool {
