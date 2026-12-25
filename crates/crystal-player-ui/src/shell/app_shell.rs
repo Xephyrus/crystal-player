@@ -58,6 +58,10 @@ pub struct AppShell {
     library_search_selection: std::ops::Range<usize>,
     library_search_reversed: bool,
     library_search_marked_range: Option<std::ops::Range<usize>>,
+    search_caret_visible: bool,
+    search_caret_phase_start: Instant,
+    search_caret_generation: u64,
+    _search_caret_task: Task<()>,
     library_sort: LibrarySort,
     library_filter: LibraryFilter,
     progress_pump_active: bool,
@@ -138,6 +142,10 @@ impl AppShell {
             library_search_selection: 0..0,
             library_search_reversed: false,
             library_search_marked_range: None,
+            search_caret_visible: true,
+            search_caret_phase_start: Instant::now(),
+            search_caret_generation: 0,
+            _search_caret_task: Task::ready(()),
             library_sort: LibrarySort::Default,
             library_filter: LibraryFilter::All,
             progress_pump_active: false,
@@ -291,6 +299,7 @@ impl AppShell {
     fn begin_library_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.library_search_active {
             self.prepare_library_search_input(window);
+            self.start_library_search_caret_blink(cx);
         }
         self.library_search_active = true;
         cx.focus_self(window);

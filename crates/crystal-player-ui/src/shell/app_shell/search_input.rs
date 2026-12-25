@@ -6,13 +6,14 @@
 //! adapts the GPUI input example to AppShell's inline Library search field.
 
 use super::AppShell;
-use crate::theme::{FONT_CAPTION, Theme, font_size, size_px};
+use crate::theme::{FONT_BODY, Theme, font_size, size_px};
 use gpui::{
     Bounds, ClipboardItem, Context, ElementInputHandler, Entity, EntityInputHandler, FocusHandle,
     IntoElement, Pixels, SharedString, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window,
     canvas, fill, point, prelude::*, px, size,
 };
 use std::ops::Range;
+use std::time::{Duration, Instant};
 
 const MAX_SEARCH_CHARS: usize = 120;
 
@@ -226,6 +227,7 @@ impl AppShell {
         self.library_search_selection = start + search_utf16_to_byte(&cleaned, selected_start)
             ..start + search_utf16_to_byte(&cleaned, selected_end);
         self.library_search_reversed = false;
+        self.reset_library_search_caret();
 
         window.notify_text_input_changed(&self.focus_handle);
         window.notify_text_selection_changed(&self.focus_handle);
@@ -265,6 +267,7 @@ impl AppShell {
         }
         self.library_search_selection = offset..offset;
         self.library_search_reversed = false;
+        self.reset_library_search_caret();
         window.notify_text_selection_changed(&self.focus_handle);
         cx.notify();
     }
@@ -289,6 +292,7 @@ impl AppShell {
             self.library_search_selection =
                 self.library_search_selection.end..self.library_search_selection.start;
         }
+        self.reset_library_search_caret();
         window.notify_text_selection_changed(&self.focus_handle);
         cx.notify();
     }
@@ -347,6 +351,7 @@ impl AppShell {
         self.library_search_marked_range = None;
         self.library_search_selection = 0..self.library_query.len();
         self.library_search_reversed = false;
+        self.reset_library_search_caret();
         window.notify_text_selection_changed(&self.focus_handle);
         cx.notify();
     }
@@ -380,13 +385,57 @@ impl AppShell {
         self.library_search_selection = end..end;
         self.library_search_reversed = false;
         self.library_search_marked_range = None;
+        self.reset_library_search_caret();
         window.notify_text_input_changed(&self.focus_handle);
         window.request_virtual_keyboard();
+    }
+
+    fn reset_library_search_caret(&mut self) {
+        self.search_caret_phase_start = Instant::now();
+        self.search_caret_visible = true;
+    }
+
+    /// Starts the caret blink task for the current Library search session.
+    ///
+    /// Visibility is derived from elapsed time since the last edit so typing
+    /// restarts a solid caret phase without spawning a new task per keystroke.
+    pub(super) fn start_library_search_caret_blink(&mut self, cx: &mut Context<Self>) {
+        self.search_caret_generation = self.search_caret_generation.wrapping_add(1);
+        let generation = self.search_caret_generation;
+        self.reset_library_search_caret();
+        self._search_caret_task = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(70))
+                    .await;
+                let keep_going = this
+                    .update(cx, |this, cx| {
+                        if this.search_caret_generation != generation
+                            || !this.is_library_search_typing()
+                        {
+                            return false;
+                        }
+                        let elapsed_ms = this.search_caret_phase_start.elapsed().as_millis();
+                        let visible = search_caret_visible_at(elapsed_ms);
+                        if this.search_caret_visible != visible {
+                            this.search_caret_visible = visible;
+                            cx.notify();
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        });
     }
 
     /// Clear transient selection/IME state when search mode ends.
     pub(super) fn finish_library_search_input(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.library_search_marked_range = None;
+        self.search_caret_generation = self.search_caret_generation.wrapping_add(1);
+        self.search_caret_visible = false;
         let end = self.library_query.len();
         self.library_search_selection = end..end;
         self.library_search_reversed = false;
@@ -413,6 +462,10 @@ fn search_utf16_to_byte(text: &str, utf16_offset: usize) -> usize {
     byte
 }
 
+fn search_caret_visible_at(elapsed_ms: u128) -> bool {
+    (elapsed_ms % 1060) < 530
+}
+
 /// Painted single-line search input with selection highlight and caret.
 pub(super) fn library_search_canvas(
     view: Entity<AppShell>,
@@ -428,12 +481,13 @@ pub(super) fn library_search_canvas(
                 ElementInputHandler::new(bounds, view.clone()),
                 cx,
             );
-            let (content, selection, marked) = {
+            let (content, selection, marked, caret_visible) = {
                 let input = view.read(cx);
                 (
                     input.library_query.clone(),
                     input.library_search_selection.clone(),
                     input.library_search_marked_range.clone(),
+                    input.search_caret_visible,
                 )
             };
             let is_empty = content.is_empty();
@@ -510,7 +564,7 @@ pub(super) fn library_search_canvas(
                 window,
                 cx,
             );
-            if focus_handle.is_focused(window) {
+            if focus_handle.is_focused(window) && caret_visible && selection.is_empty() {
                 let cursor = if is_empty {
                     0
                 } else {
@@ -529,9 +583,9 @@ pub(super) fn library_search_canvas(
     )
     .flex_1()
     .min_w(size_px(0.0))
-    .h(size_px(20.0))
-    .line_height(size_px(20.0))
-    .text_size(font_size(FONT_CAPTION))
+    .h(size_px(22.0))
+    .line_height(size_px(22.0))
+    .text_size(font_size(FONT_BODY))
 }
 
 #[cfg(test)]
@@ -548,5 +602,14 @@ mod tests {
         assert_eq!(search_utf16_to_byte(text, 4), before_emoji);
         assert_eq!(search_byte_to_utf16(text, text.len()), 6);
         assert_eq!(search_utf16_to_byte(text, 6), text.len());
+    }
+
+    #[test]
+    fn should_blink_search_caret_with_visible_and_hidden_phases() {
+        assert!(search_caret_visible_at(0));
+        assert!(search_caret_visible_at(529));
+        assert!(!search_caret_visible_at(530));
+        assert!(!search_caret_visible_at(1059));
+        assert!(search_caret_visible_at(1060));
     }
 }

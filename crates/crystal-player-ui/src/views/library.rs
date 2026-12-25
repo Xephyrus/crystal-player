@@ -283,6 +283,11 @@ pub fn library_view(
     } else {
         theme.border()
     };
+    let search_bg = if search_active {
+        theme.bg_card()
+    } else {
+        theme.bg_secondary()
+    };
     let clear_search_id = SharedString::from("library-search-clear");
     let search_content: AnyElement = if search_active {
         search_input
@@ -420,47 +425,57 @@ pub fn library_view(
                 .gap(space(SPACE_2))
                 .child(
                     div()
+                        .id("library-search-field")
                         .flex()
                         .flex_1()
                         .min_w(size_px(0.0))
+                        .h(size_px(40.0))
                         .items_center()
                         .gap(space(SPACE_2))
-                        .child(
-                            div()
-                                .id("library-search-field")
-                                .flex()
-                                .flex_1()
-                                .min_w(size_px(0.0))
-                                .items_center()
-                                .gap(space(SPACE_2))
-                                .px(space(SPACE_3))
-                                .py(space(SPACE_2))
-                                .rounded(radius(RADIUS_MD))
-                                .bg(theme.bg_secondary())
-                                .border_1()
-                                .border_color(search_border)
-                                .cursor_pointer()
-                                .on_click(move |event, window, cx| on_search(event, window, cx))
-                                .child(icon(
-                                    IconName::Search,
-                                    if search_active {
-                                        theme.accent()
-                                    } else {
-                                        theme.text_muted()
-                                    },
-                                    ICON_SIZE - 2.0,
-                                ))
-                                .child(search_content),
-                        )
+                        .pl(space(SPACE_3))
+                        .pr(space(SPACE_2))
+                        .rounded(radius(RADIUS_MD))
+                        .bg(search_bg)
+                        .border_1()
+                        .border_color(search_border)
+                        .cursor(gpui::CursorStyle::IBeam)
+                        .on_click(move |event, window, cx| on_search(event, window, cx))
+                        .child(icon(
+                            IconName::Search,
+                            if search_active {
+                                theme.accent()
+                            } else {
+                                theme.text_muted()
+                            },
+                            16.0,
+                        ))
+                        .child(search_content)
                         .when(!query.is_empty() || search_active, |row| {
-                            row.child(icon_button(
-                                clear_search_id,
-                                IconName::X,
-                                i18n::TIP_LIBRARY_CLEAR_SEARCH(),
-                                theme.bg_tertiary(),
-                                true,
-                                move |event, window, cx| on_clear_search(event, window, cx),
-                            ))
+                            let clear = on_clear_search.clone();
+                            let tip: SharedString = i18n::TIP_LIBRARY_CLEAR_SEARCH().into();
+                            let tip_view = tip.clone();
+                            row.child(
+                                div()
+                                    .id(clear_search_id)
+                                    .aria_label(tip)
+                                    .focusable()
+                                    .tab_stop(true)
+                                    .focus_visible(|style| {
+                                        style.border_1().border_color(theme.accent())
+                                    })
+                                    .flex()
+                                    .flex_none()
+                                    .items_center()
+                                    .justify_center()
+                                    .w(size_px(24.0))
+                                    .h(size_px(24.0))
+                                    .rounded(radius(RADIUS_MD))
+                                    .cursor_pointer()
+                                    .hover(|style| style.bg(theme.bg_tertiary()))
+                                    .tooltip(move |_, cx| TextTooltip::view(tip_view.clone(), cx))
+                                    .on_click(move |event, window, cx| clear(event, window, cx))
+                                    .child(icon(IconName::X, theme.text_muted(), 14.0)),
+                            )
                         }),
                 )
                 .child(filter_chip(
