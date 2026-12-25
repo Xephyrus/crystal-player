@@ -38,8 +38,6 @@ pub type LaneClickHandler = Rc<dyn Fn(QueueLane, &ClickEvent, &mut Window, &mut 
 
 /// Layout bounds callback for the Player video host region.
 pub type BoundsHandler = Rc<dyn Fn(Bounds<Pixels>, &mut Window, &mut App) + 'static>;
-/// Reports whether the pointer entered/left the video stage.
-pub type HoverHandler = Rc<dyn Fn(bool, &mut Window, &mut App) + 'static>;
 
 /// Settings page callback that dispatches a [`PlaybackCommand`].
 pub type SettingsCommandHandler =
@@ -103,10 +101,6 @@ pub struct ContentHandlers<Select, Clear, Fullscreen> {
     pub video_fallback: bool,
     /// Whether a fullscreen / maximize geometry transition is settling.
     pub video_settling: bool,
-    /// Pointer is inside the Player video stage (derived from window mouse position).
-    pub video_stage_hovered: bool,
-    /// Reports hover state for revealing the video-corner fullscreen control.
-    pub on_video_hover: HoverHandler,
     /// Toggle play/pause (stage click).
     pub on_toggle_play: ClickHandler,
     /// Scan the platform Music folder.

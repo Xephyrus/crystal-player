@@ -148,22 +148,17 @@ where
                         .flex_1()
                         .min_w(size_px(240.0))
                         .when(!immersive, |col| col.gap(space(SPACE_3)))
-                        .child(media_stage(
-                            MediaStageProps {
-                                theme,
-                                cover_path,
-                                placeholder: artwork_label,
-                                has_video,
-                                is_load_pending,
-                                is_fullscreen: immersive,
-                                is_video_settling: handlers.video_settling,
-                                is_video_hovered: handlers.video_stage_hovered,
-                                on_bounds: on_video_bounds,
-                                on_hover: handlers.on_video_hover.clone(),
-                                on_toggle: on_toggle_play,
-                            },
-                            handlers.on_toggle_fullscreen,
-                        ))
+                        .child(media_stage(MediaStageProps {
+                            theme,
+                            cover_path,
+                            placeholder: artwork_label,
+                            has_video,
+                            is_load_pending,
+                            is_fullscreen: immersive,
+                            is_video_settling: handlers.video_settling,
+                            on_bounds: on_video_bounds,
+                            on_toggle: on_toggle_play,
+                        }))
                         // Immersive FS: stage fills the window; transport is
                         // keyboard + stage click + corner exit control.
                         .when(!immersive, |col| {
@@ -174,6 +169,16 @@ where
                                     handlers.on_add_subtitle_file.clone(),
                                     theme,
                                 ))
+                                .child(div().flex().justify_end().child(icon_button(
+                                    "player-inline-fullscreen",
+                                    IconName::Maximize,
+                                    i18n::TIP_FULLSCREEN(),
+                                    theme.bg_tertiary(),
+                                    true,
+                                    move |event, window, app| {
+                                        (handlers.on_toggle_fullscreen)(event, window, app)
+                                    },
+                                )))
                         }),
                 )
                 .when(!immersive, |row| {
@@ -394,16 +399,11 @@ struct MediaStageProps {
     is_load_pending: bool,
     is_fullscreen: bool,
     is_video_settling: bool,
-    is_video_hovered: bool,
     on_bounds: super::BoundsHandler,
-    on_hover: super::HoverHandler,
     on_toggle: ClickHandler,
 }
 
-fn media_stage(
-    props: MediaStageProps,
-    on_fullscreen: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> AnyElement {
+fn media_stage(props: MediaStageProps) -> AnyElement {
     let MediaStageProps {
         theme,
         cover_path,
@@ -412,9 +412,7 @@ fn media_stage(
         is_load_pending,
         is_fullscreen,
         is_video_settling,
-        is_video_hovered,
         on_bounds,
-        on_hover,
         on_toggle,
     } = props;
     // Outer shell keeps the fullscreen control outside `overflow_hidden` so the
@@ -425,9 +423,7 @@ fn media_stage(
         .flex()
         .flex_1()
         .min_w(size_px(240.0))
-        .min_h(size_px(180.0))
-        .group("video-stage")
-        .on_hover(move |hovered, window, app| on_hover(*hovered, window, app));
+        .min_h(size_px(180.0));
 
     let surface = div()
         .id("player-video-surface")
@@ -461,31 +457,6 @@ fn media_stage(
         .cursor_pointer()
         .on_click(move |event, window, app| on_toggle(event, window, app));
 
-    let (fs_icon, fs_tip) = if is_fullscreen {
-        (IconName::Minimize2, i18n::TIP_EXIT_FULLSCREEN())
-    } else {
-        (IconName::Maximize, i18n::TIP_FULLSCREEN())
-    };
-
-    // Sibling after the toggle layer. Video HWND covers the stage; a region
-    // hole in the host exposes this corner so the control stays visible.
-    let fullscreen_btn = div()
-        .id("player-stage-fullscreen-wrap")
-        .absolute()
-        .right(space(SPACE_2))
-        .bottom(space(SPACE_2))
-        .rounded(radius(RADIUS_MD))
-        .occlude()
-        .when(has_video && !is_video_hovered, |wrap| wrap.opacity(0.0))
-        .child(icon_button(
-            "player-stage-fullscreen",
-            fs_icon,
-            fs_tip,
-            theme.bg_tertiary(),
-            true,
-            on_fullscreen,
-        ));
-
     if has_video {
         // Full stage rect — HWND matches it; mpv keepaspect letterboxes inside.
         return shell
@@ -501,7 +472,6 @@ fn media_stage(
                 ),
             )
             .child(toggle_layer)
-            .child(fullscreen_btn)
             .when(is_load_pending || is_video_settling, |stage| {
                 stage.child(loading_overlay(theme))
             })
@@ -548,7 +518,6 @@ fn media_stage(
     shell
         .child(surface.child(cover))
         .child(toggle_layer)
-        .child(fullscreen_btn)
         .into_any_element()
 }
 

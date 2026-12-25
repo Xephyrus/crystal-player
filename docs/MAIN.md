@@ -250,6 +250,7 @@ crystal-player-app
 - Demo 音频：`LoadDemo` 改为流式打开 `DEMO_MEDIA_URL`（`https://xephyrus.github.io/audio/Sia-Unstoppable.mp3`）并使用品牌封面，复用音频车道已有 URL 队列行；本地 `resolve_demo_media_path()` 仅保留给本地扫描 / 离线 Open Files / 测试夹具。失败提示移除旧的「本地 demo 文件缺失」专用分支，统一走本地化媒体加载错误。
 - 体验版反馈修复：标题栏关闭按钮恢复透明正常态、仅 hover 变红；标题栏改用标准 Lucide `Minus` / `Square` / `Copy` / `X`；最大化 / 恢复通过 Win32 `IsZoomed` + `ShowWindowAsync` 实现闭环。视频舞台全屏切换 settle 显示 loading overlay；右下角全屏按钮及 native cutout 仅 hover 显示；native host / mpv 子窗口补 `WM_NCHITTEST` 透明与 `SWP_FRAMECHANGED` 让点击 / hover 穿透（恢复点击画面播放 / 暂停）。Library / History / Queue 行统一为全宽固定高度卡片（80 / 68px 含间距），操作按钮统一 32px，修复虚拟列表行无间隙、宽度不一致。
 - 全屏按钮 hover 修复：按钮 `occlude` 会阻断祖先命中，group_hover 在指针进入按钮时失效（tooltip 可见但按钮透明）。改为 `AppShell::render` 用 `window.mouse_position()` 与 `video_host_bounds` 计算 `video_stage_hovered`，渲染全屏按钮透明度和 native cutout 都使用该权威状态；hover 回调仅负责唤醒重绘。
+- 视频舞台彻底去除 native cutout：Win32 子 HWND 位于 GPUI 绘制层之上，区域挖洞必然露出底层背景并截断 GPUI Tooltip。已移除 `player-stage-fullscreen` 覆盖按钮、`video_stage_hovered` / `on_video_hover`、所有 `overlay_cutout` 使用（统一传 0，不设置窗口 region）；全屏按钮改为 GPUI 控制区的 `player-inline-fullscreen`，Tooltip 与其它控件同层。沉浸全屏使用 `F` / `Esc` 退出；loading overlay 与点击穿透保留。
 
 ### Phase 5 — 高级功能（规划）
 

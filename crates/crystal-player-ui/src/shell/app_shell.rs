@@ -92,8 +92,6 @@ pub struct AppShell {
     /// Frames to keep the embed plate hidden after a chrome size jump so the
     /// next show lands on the settled stage rect (no top-left morph).
     video_geometry_settle: u8,
-    /// Pointer is currently over the Player video stage (reveals corner control).
-    video_stage_hovered: bool,
 }
 
 impl AppShell {
@@ -140,7 +138,6 @@ impl AppShell {
             last_windowed_bounds,
             last_window_maximized,
             video_geometry_settle: 0,
-            video_stage_hovered: false,
         }
     }
 

@@ -1,18 +1,8 @@
 //! Video host orchestration for AppShell (async attach/detach, bounds, fallback).
 
 use super::*;
-use crate::platform::OVERLAY_CUTOUT_LOGICAL;
 
 impl AppShell {
-    /// Wakes the view when hover enters/leaves the stage. The authoritative
-    /// hovered state is derived in `render` from the mouse position and stage
-    /// bounds: the fullscreen button occludes its ancestors, so a parent hover
-    /// callback would turn false exactly when the pointer is on that button.
-    pub(super) fn set_video_stage_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
-        let _ = hovered;
-        cx.notify();
-    }
-
     /// Records Player video-host layout bounds; notifies only when they change.
     pub(super) fn apply_video_bounds(&mut self, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
         if self.video_host_bounds == Some(bounds) {
@@ -156,15 +146,10 @@ impl AppShell {
         let scale = window.scale_factor();
         // While a load / fullscreen geometry transition is settling, keep the
         // HWND hidden so the GPUI spinner overlay is not covered by libmpv
-        // paint (HWND_TOP). The corner cutout exists only while the stage is
-        // hovered; otherwise the native surface stays clean and uninterrupted.
+        // paint (HWND_TOP). The native video surface is never region-cut; all
+        // Player controls live in GPUI chrome around the video instead.
         let settling = self.video_geometry_settle > 0;
         let show_host = !load_pending && !settling;
-        let cutout = if show_host && self.video_stage_hovered {
-            OVERLAY_CUTOUT_LOGICAL
-        } else {
-            0.0
-        };
         if !has_video {
             self.video_attach_latched_failure = false;
             if self.video_target_request.is_none()
@@ -192,10 +177,6 @@ impl AppShell {
             // Leaving Player only hides the host; keep the engine target bound
             // so returning can show the same video surface without re-init.
             self.video_attach_latched_failure = false;
-            if self.video_stage_hovered {
-                self.video_stage_hovered = false;
-                cx.notify();
-            }
             if let (Some(host), Some(bounds)) = (self.video_host.as_mut(), self.video_host_bounds) {
                 if let Err(error) = host.set_bounds(bounds, scale, false, 0.0) {
                     warn!(%error, "failed to hide video host");
@@ -212,7 +193,7 @@ impl AppShell {
         if self.video_target_request.is_some() {
             // Keep a pending attach host geometry in sync without another RPC.
             if let (Some(host), Some(bounds)) = (self.video_host.as_mut(), self.video_host_bounds) {
-                if let Err(error) = host.set_bounds(bounds, scale, show_host, cutout) {
+                if let Err(error) = host.set_bounds(bounds, scale, show_host, 0.0) {
                     warn!(%error, "failed to show pending video host");
                 }
             }
@@ -292,7 +273,7 @@ impl AppShell {
             let Some(host) = self.video_host.as_mut() else {
                 return;
             };
-            match host.set_bounds(bounds, scale, show_host, cutout) {
+            match host.set_bounds(bounds, scale, show_host, 0.0) {
                 Ok(_) => host.hwnd_u64(),
                 Err(error) => {
                     warn!(%error, "failed to show video host");
