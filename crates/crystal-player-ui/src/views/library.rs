@@ -662,7 +662,6 @@ pub(super) fn library_row(
                         .gap(space(SPACE_3))
                         .pl(space(SPACE_3))
                         .pr(space(SPACE_2))
-                        .overflow_hidden()
                         .rounded(radius(RADIUS_MD))
                         .border_1()
                         .border_color(gpui::rgba(0x0000_0000))
@@ -684,8 +683,6 @@ pub(super) fn library_row(
                                         .min_w(size_px(0.0))
                                         .child(
                                             div()
-                                                .flex_1()
-                                                .min_w(size_px(0.0))
                                                 .text_size(font_size(FONT_BODY))
                                                 .text_color(theme.text_primary())
                                                 .whitespace_nowrap()

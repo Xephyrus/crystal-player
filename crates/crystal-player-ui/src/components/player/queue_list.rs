@@ -219,7 +219,6 @@ where
                                         .min_w(size_px(0.0))
                                         .child(
                                             div()
-                                                .flex_1()
                                                 .min_w(size_px(0.0))
                                                 .text_size(font_size(FONT_BODY))
                                                 .text_color(if is_current {
