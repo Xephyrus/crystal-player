@@ -44,11 +44,10 @@ pub struct VideoHost {
     click_through_tick: u8,
 }
 
-/// Bottom-right overlay reservation in logical pixels (fullscreen hit + margin).
-///
-/// The embed HWND still spans the full stage; a window-region hole exposes the
-/// GPUI fullscreen control without shrinking the video plate (letterboxing).
-pub const OVERLAY_CUTOUT_LOGICAL: f32 = 48.0;
+/// Full-width bottom strip height (logical px) punched out of the embed HWND
+/// while immersive chrome is revealed, so the GPUI transport strip can paint
+/// above libmpv without reserving a permanent black letterbox.
+pub const OVERLAY_CUTOUT_LOGICAL: f32 = 100.0;
 
 impl VideoHost {
     /// Creates a child of `parent_hwnd` (top-level GPUI window).
@@ -107,9 +106,9 @@ impl VideoHost {
     /// DPI awareness. Returns `Ok(true)` when a Win32 call was issued,
     /// `Ok(false)` when geometry is unchanged, or `Err` when Win32 rejected it.
     ///
-    /// `overlay_cutout` punches a bottom-right region hole (logical px) so the
-    /// stage fullscreen control stays visible above libmpv pixels. The HWND
-    /// itself always covers the full stage so keepaspect video can fill it.
+    /// `overlay_cutout` punches a full-width bottom strip (logical px) so an
+    /// overlaid GPUI control bar can show above libmpv while the HWND still
+    /// spans the full stage for keepaspect letterboxing.
     pub fn set_bounds(
         &mut self,
         bounds: Bounds<Pixels>,
@@ -121,7 +120,7 @@ impl VideoHost {
         let width = (f32::from(bounds.size.width) * scale).round().max(1.0) as i32;
         let height = (f32::from(bounds.size.height) * scale).round().max(1.0) as i32;
         let cutout = if overlay_cutout > 0.0 && visible {
-            ((overlay_cutout * scale).round() as i32).clamp(0, width.min(height).saturating_sub(1))
+            ((overlay_cutout * scale).round() as i32).clamp(0, height.saturating_sub(1))
         } else {
             0
         };
@@ -229,7 +228,7 @@ pub fn toggle_maximize_window(window: &Window) -> bool {
     unsafe { ShowWindowAsync(hwnd, command).as_bool() }
 }
 
-/// Full-stage region with an optional bottom-right hole for GPUI overlays.
+/// Full-stage region with an optional full-width bottom strip for GPUI chrome.
 ///
 /// Safety: `hwnd` must be a live window on the UI thread. On success
 /// `SetWindowRgn` takes ownership of the created HRGN.
@@ -248,14 +247,8 @@ unsafe fn apply_overlay_region(
     if full.is_invalid() {
         return Err("CreateRectRgn(full) failed".into());
     }
-    let hole = unsafe {
-        CreateRectRgn(
-            (width - cutout).max(0),
-            (height - cutout).max(0),
-            width,
-            height,
-        )
-    };
+    // Full-width bottom strip — immersive transport overlay, not a corner hole.
+    let hole = unsafe { CreateRectRgn(0, (height - cutout).max(0), width, height) };
     if hole.is_invalid() {
         let _ = unsafe { DeleteObject(HGDIOBJ(full.0)) };
         return Err("CreateRectRgn(hole) failed".into());

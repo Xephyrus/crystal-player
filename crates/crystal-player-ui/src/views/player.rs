@@ -19,6 +19,7 @@ use gpui::{
     AnyElement, App, ClickEvent, InteractiveElement, IntoElement, ObjectFit, SharedString,
     StatefulInteractiveElement, Window, canvas, div, img, prelude::*, relative,
 };
+use std::rc::Rc;
 
 use super::ContentHandlers;
 
@@ -82,27 +83,7 @@ where
     let on_video_bounds = handlers.on_video_bounds.clone();
     let on_toggle_play = handlers.on_toggle_play.clone();
     let immersive = handlers.is_fullscreen;
-    let fullscreen_control: AnyElement = icon_button(
-        if immersive {
-            "player-inline-exit-fullscreen"
-        } else {
-            "player-inline-fullscreen"
-        },
-        if immersive {
-            IconName::Minimize2
-        } else {
-            IconName::Maximize
-        },
-        if immersive {
-            i18n::TIP_EXIT_FULLSCREEN()
-        } else {
-            i18n::TIP_FULLSCREEN()
-        },
-        theme.bg_tertiary(),
-        true,
-        move |event, window, app| (handlers.on_toggle_fullscreen)(event, window, app),
-    )
-    .into_any_element();
+    let on_toggle_fullscreen: ClickHandler = Rc::new(handlers.on_toggle_fullscreen);
 
     div()
         .flex()
@@ -167,6 +148,7 @@ where
                         .flex()
                         .flex_col()
                         .flex_1()
+                        .relative()
                         .min_w(size_px(240.0))
                         .when(!immersive, |col| col.gap(space(SPACE_3)))
                         .child(media_stage(MediaStageProps {
@@ -180,21 +162,63 @@ where
                             on_bounds: on_video_bounds,
                             on_toggle: on_toggle_play,
                         }))
-                        // Immersive FS keeps the GPUI transport strip below the
-                        // stage so the exit-fullscreen control stays reachable
-                        // without overlaying the native video HWND.
-                        .child(stage_playback_controls(
-                            snapshot,
-                            transport,
-                            Some(fullscreen_control),
-                        ))
+                        // Windowed: the transport is part of layout. Immersive:
+                        // the strip is an absolute bottom overlay, so it no
+                        // longer reserves a permanent dark band; the native
+                        // host cutout is enabled only while hover-revealed.
                         .when(!immersive, |col| {
-                            col.child(track_controls(
+                            let on_fullscreen = on_toggle_fullscreen.clone();
+                            let fullscreen_control = icon_button(
+                                "player-inline-fullscreen",
+                                IconName::Maximize,
+                                i18n::TIP_FULLSCREEN(),
+                                theme.bg_tertiary(),
+                                true,
+                                move |event, window, app| on_fullscreen(event, window, app),
+                            )
+                            .into_any_element();
+                            col.child(stage_playback_controls(
+                                snapshot,
+                                transport,
+                                Some(fullscreen_control),
+                                false,
+                            ))
+                            .child(track_controls(
                                 snapshot,
                                 handlers.on_settings_command.clone(),
                                 handlers.on_add_subtitle_file.clone(),
                                 theme,
                             ))
+                        })
+                        .when(immersive, |col| {
+                            let on_fullscreen = on_toggle_fullscreen.clone();
+                            let fullscreen_control = icon_button(
+                                "player-inline-exit-fullscreen",
+                                IconName::Minimize2,
+                                i18n::TIP_EXIT_FULLSCREEN(),
+                                theme.bg_tertiary(),
+                                true,
+                                move |event, window, app| on_fullscreen(event, window, app),
+                            )
+                            .into_any_element();
+                            col.child(
+                                div()
+                                    .absolute()
+                                    .left(size_px(0.0))
+                                    .right(size_px(0.0))
+                                    .bottom(size_px(0.0))
+                                    .opacity(if handlers.immersive_chrome_visible {
+                                        1.0
+                                    } else {
+                                        0.0
+                                    })
+                                    .child(stage_playback_controls(
+                                        snapshot,
+                                        transport,
+                                        Some(fullscreen_control),
+                                        true,
+                                    )),
+                            )
                         }),
                 )
                 .when(!immersive, |row| {

@@ -101,6 +101,8 @@ pub struct ContentHandlers<Select, Clear, Fullscreen> {
     pub video_fallback: bool,
     /// Whether a fullscreen / maximize geometry transition is settling.
     pub video_settling: bool,
+    /// Immersive fullscreen bottom transport strip is currently hover-revealed.
+    pub immersive_chrome_visible: bool,
     /// Toggle play/pause (stage click).
     pub on_toggle_play: ClickHandler,
     /// Scan the platform Music folder.

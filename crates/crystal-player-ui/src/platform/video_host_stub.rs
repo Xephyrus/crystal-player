@@ -7,7 +7,7 @@ use gpui::{Bounds, Pixels, Window};
 pub struct VideoHost;
 
 /// Bottom-right overlay reservation (logical px); unused on stubs.
-pub const OVERLAY_CUTOUT_LOGICAL: f32 = 48.0;
+pub const OVERLAY_CUTOUT_LOGICAL: f32 = 100.0;
 
 impl VideoHost {
     /// Always fails outside Windows.

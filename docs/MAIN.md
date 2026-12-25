@@ -251,7 +251,8 @@ crystal-player-app
 - 体验版反馈修复：标题栏关闭按钮恢复透明正常态、仅 hover 变红；标题栏改用标准 Lucide `Minus` / `Square` / `Copy` / `X`；最大化 / 恢复通过 Win32 `IsZoomed` + `ShowWindowAsync` 实现闭环。视频舞台全屏切换 settle 显示 loading overlay；右下角全屏按钮及 native cutout 仅 hover 显示；native host / mpv 子窗口补 `WM_NCHITTEST` 透明与 `SWP_FRAMECHANGED` 让点击 / hover 穿透（恢复点击画面播放 / 暂停）。Library / History / Queue 行统一为全宽固定高度卡片（80 / 68px 含间距），操作按钮统一 32px，修复虚拟列表行无间隙、宽度不一致。
 - 全屏按钮 hover 修复：按钮 `occlude` 会阻断祖先命中，group_hover 在指针进入按钮时失效（tooltip 可见但按钮透明）。改为 `AppShell::render` 用 `window.mouse_position()` 与 `video_host_bounds` 计算 `video_stage_hovered`，渲染全屏按钮透明度和 native cutout 都使用该权威状态；hover 回调仅负责唤醒重绘。
 - 视频舞台彻底去除 native cutout：Win32 子 HWND 位于 GPUI 绘制层之上，区域挖洞必然露出底层背景并截断 GPUI Tooltip。已移除 `player-stage-fullscreen` 覆盖按钮、`video_stage_hovered` / `on_video_hover`、所有 `overlay_cutout` 使用（统一传 0，不设置窗口 region）；全屏按钮改为 GPUI 控制区的 `player-inline-fullscreen`，Tooltip 与其它控件同层。沉浸全屏使用 `F` / `Esc` 退出；loading overlay 与点击穿透保留。
-- 全屏退出与按钮位置修复：全屏按钮从舞台下方独立行移入 `stage_playback_controls` 传输条，紧挨速度 / 播放控制；沉浸全屏保留底部 GPUI 传输条并把同一按钮切为 `player-inline-exit-fullscreen`（Lucide minimize-2），可点击退出。`Esc` 的 `ExitFullscreen` 绑定改为全局 context，切换全屏后 `cx.focus_self(window)` 重新聚焦根 shell，避免焦点留在按钮造成快捷键失效；`F` / `Esc` 与退出按钮三路均可退出。
+- 全屏退出与按钮位置：全屏 / 退出全屏按钮在舞台控制条最右侧（音量百分比之后），尺寸与其它 `icon_button` 一致；沉浸全屏时控制条默认透明，悬停后恢复不透明。`Esc` 的 `ExitFullscreen` 绑定为全局 context，切换全屏后 `cx.focus_self(window)` 重新聚焦根 shell；`F` / `Esc` 与退出按钮三路均可退出。
+- 沉浸控制条黑带最终修复：传输条改为绝对定位底部叠层，不再占据布局高度（解决 opacity 0 仍留下黑带的问题）；`immersive_chrome_visible` 成为权威状态，同时控制 GPUI 条透明度与 HWND 底部 100px cutout。指针在底部热区时显示条并临时 cutout，离开即撤销；全屏期间 progress pump 持续运行以便暂停时轮询鼠标位置。沉浸条容器背景透明，全屏 / 退出按钮保持传输条最右侧。
 
 ### Phase 5 — 高级功能（规划）
 

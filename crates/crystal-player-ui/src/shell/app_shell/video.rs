@@ -1,6 +1,7 @@
 //! Video host orchestration for AppShell (async attach/detach, bounds, fallback).
 
 use super::*;
+use crate::platform::OVERLAY_CUTOUT_LOGICAL;
 
 impl AppShell {
     /// Records Player video-host layout bounds; notifies only when they change.
@@ -10,6 +11,42 @@ impl AppShell {
         }
         self.video_host_bounds = Some(bounds);
         cx.notify();
+    }
+
+    /// Reveals / hides immersive transport chrome from the pointer position.
+    ///
+    /// The hot-zone is the bottom [`OVERLAY_CUTOUT_LOGICAL`] of the video stage.
+    /// When revealed, [`Self::sync_video_host`] punches a matching HWND strip so
+    /// GPUI can paint over libmpv; when hidden the plate is full-bleed (no
+    /// reserved black bar).
+    pub(super) fn update_immersive_chrome_hotzone(
+        &mut self,
+        position: Point<Pixels>,
+        is_fullscreen: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !is_fullscreen {
+            if self.immersive_chrome_visible {
+                self.immersive_chrome_visible = false;
+                cx.notify();
+            }
+            return;
+        }
+        let Some(stage) = self.video_host_bounds else {
+            return;
+        };
+        let left = f32::from(stage.origin.x);
+        let top = f32::from(stage.origin.y);
+        let right = left + f32::from(stage.size.width);
+        let bottom = top + f32::from(stage.size.height);
+        let zone_top = (bottom - OVERLAY_CUTOUT_LOGICAL).max(top);
+        let x = f32::from(position.x);
+        let y = f32::from(position.y);
+        let inside = x >= left && x <= right && y >= zone_top && y <= bottom;
+        if inside != self.immersive_chrome_visible {
+            self.immersive_chrome_visible = inside;
+            cx.notify();
+        }
     }
 
     /// Hides the embed plate and drops cached bounds when the window chrome
@@ -25,6 +62,9 @@ impl AppShell {
             .last_window_size
             .is_some_and(|(w, h)| (w - size_key.0).abs() > 2.0 || (h - size_key.1).abs() > 2.0);
         self.last_window_fullscreen = Some(fullscreen);
+        if !fullscreen {
+            self.immersive_chrome_visible = false;
+        }
         if self.last_window_size.is_none() {
             self.last_window_size = Some(size_key);
             return;
@@ -38,6 +78,7 @@ impl AppShell {
         // MoveWindow sees the settled stage rect (avoids top-left morph).
         self.video_host_bounds = None;
         self.video_geometry_settle = 4;
+        self.immersive_chrome_visible = false;
         if let Some(host) = self.video_host.as_mut() {
             host.prepare_for_geometry_jump();
         }
@@ -146,10 +187,15 @@ impl AppShell {
         let scale = window.scale_factor();
         // While a load / fullscreen geometry transition is settling, keep the
         // HWND hidden so the GPUI spinner overlay is not covered by libmpv
-        // paint (HWND_TOP). The native video surface is never region-cut; all
-        // Player controls live in GPUI chrome around the video instead.
+        // paint (HWND_TOP). Immersive chrome (when revealed) punches a bottom
+        // strip so the overlaid transport bar can paint above the plate.
         let settling = self.video_geometry_settle > 0;
         let show_host = !load_pending && !settling;
+        let chrome_cutout = if window.is_fullscreen() && self.immersive_chrome_visible {
+            OVERLAY_CUTOUT_LOGICAL
+        } else {
+            0.0
+        };
         if !has_video {
             self.video_attach_latched_failure = false;
             if self.video_target_request.is_none()
@@ -193,7 +239,7 @@ impl AppShell {
         if self.video_target_request.is_some() {
             // Keep a pending attach host geometry in sync without another RPC.
             if let (Some(host), Some(bounds)) = (self.video_host.as_mut(), self.video_host_bounds) {
-                if let Err(error) = host.set_bounds(bounds, scale, show_host, 0.0) {
+                if let Err(error) = host.set_bounds(bounds, scale, show_host, chrome_cutout) {
                     warn!(%error, "failed to show pending video host");
                 }
             }
@@ -273,7 +319,7 @@ impl AppShell {
             let Some(host) = self.video_host.as_mut() else {
                 return;
             };
-            match host.set_bounds(bounds, scale, show_host, 0.0) {
+            match host.set_bounds(bounds, scale, show_host, chrome_cutout) {
                 Ok(_) => host.hwnd_u64(),
                 Err(error) => {
                     warn!(%error, "failed to show video host");

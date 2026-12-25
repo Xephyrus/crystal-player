@@ -92,6 +92,9 @@ pub struct AppShell {
     /// Frames to keep the embed plate hidden after a chrome size jump so the
     /// next show lands on the settled stage rect (no top-left morph).
     video_geometry_settle: u8,
+    /// Immersive fullscreen: pointer is in the bottom chrome hot-zone so the
+    /// overlaid transport strip (and HWND bottom cutout) should be revealed.
+    immersive_chrome_visible: bool,
 }
 
 impl AppShell {
@@ -138,6 +141,7 @@ impl AppShell {
             last_windowed_bounds,
             last_window_maximized,
             video_geometry_settle: 0,
+            immersive_chrome_visible: false,
         }
     }
 
@@ -176,10 +180,12 @@ impl AppShell {
             return;
         }
         let snapshot = self.state.playback_snapshot();
+        let fullscreen = self.last_window_fullscreen == Some(true);
         if !snapshot.is_playing()
             && !snapshot.is_scanning
             && !snapshot.is_refreshing
             && !snapshot.is_load_pending
+            && !fullscreen
         {
             return;
         }
@@ -200,7 +206,8 @@ impl AppShell {
                         let keep_going = snapshot.is_playing()
                             || snapshot.is_scanning
                             || snapshot.is_refreshing
-                            || snapshot.is_load_pending;
+                            || snapshot.is_load_pending
+                            || this.last_window_fullscreen == Some(true);
                         if !keep_going {
                             this.progress_pump_active = false;
                         }

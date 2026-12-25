@@ -29,6 +29,9 @@ impl Render for AppShell {
         let search_typing = self.is_library_search_typing();
 
         self.note_window_geometry(window, cx);
+        if is_fullscreen {
+            self.update_immersive_chrome_hotzone(window.mouse_position(), true, cx);
+        }
         self.handle_video_target_result(cx);
         self.ensure_progress_pump(cx);
         // ensure_progress_pump builds another snapshot (which may poll a reply
@@ -239,7 +242,12 @@ impl Render for AppShell {
                 },
             ))
             .size_full()
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                this.update_immersive_chrome_hotzone(
+                    event.position,
+                    window.is_fullscreen(),
+                    cx,
+                );
                 // Drag can end outside the window (no mouse-up). Finish at the
                 // last position seen while the button was held — never at this
                 // later hover position — and clear the drag.
@@ -737,6 +745,7 @@ impl Render for AppShell {
                                     },
                                     video_fallback: self.video_attach_latched_failure,
                                     video_settling: self.video_geometry_settle > 0,
+                                    immersive_chrome_visible: self.immersive_chrome_visible,
                                     on_toggle_play: transport.on_toggle.clone(),
                                     on_scan_music: {
                                         let weak = weak.clone();

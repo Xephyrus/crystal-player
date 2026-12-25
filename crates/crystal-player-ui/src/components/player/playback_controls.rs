@@ -63,16 +63,29 @@ pub fn playback_controls(
         ControlsLayout::BottomBar,
         handlers,
         None,
+        false,
     )
 }
 
 /// Stage-local transport used under the Player artwork / video host.
+///
+/// `trailing` is appended after the volume cluster (far right) — used for the
+/// fullscreen / exit-fullscreen control. When `immersive` is true the strip
+/// starts fully transparent and only paints at full opacity while hovered.
 pub fn stage_playback_controls(
     snapshot: &PlaybackSnapshot,
     handlers: &PlaybackControlHandlers,
-    extra: Option<gpui::AnyElement>,
+    trailing: Option<gpui::AnyElement>,
+    immersive: bool,
 ) -> impl IntoElement {
-    playback_controls_layout(snapshot, None, ControlsLayout::StageStrip, handlers, extra)
+    playback_controls_layout(
+        snapshot,
+        None,
+        ControlsLayout::StageStrip,
+        handlers,
+        trailing,
+        immersive,
+    )
 }
 
 fn playback_controls_layout(
@@ -80,7 +93,8 @@ fn playback_controls_layout(
     status_message: Option<&str>,
     layout: ControlsLayout,
     handlers: &PlaybackControlHandlers,
-    extra: Option<gpui::AnyElement>,
+    trailing: Option<gpui::AnyElement>,
+    immersive: bool,
 ) -> gpui::AnyElement {
     let theme = Theme::current();
     let title: SharedString = if snapshot.current_media.is_some() {
@@ -245,14 +259,14 @@ fn playback_controls_layout(
             theme.bg_tertiary(),
             true,
             move |e, w, a| on_cycle_speed(e, w, a),
-        ))
-        .when_some(extra, |row, extra| row.child(extra));
+        ));
 
+    // Volume cluster; optional trailing control (fullscreen) sits at the far right.
     let volume_row = div()
         .flex()
         .items_center()
         .gap(space(SPACE_2))
-        .min_w(size_px(200.0))
+        .flex_none()
         .child(icon_button(
             "ctrl-mute",
             mute_icon,
@@ -289,10 +303,16 @@ fn playback_controls_layout(
                 .text_color(theme.text_secondary())
                 .min_w(size_px(36.0))
                 .child(volume_label),
-        );
+        )
+        .when_some(trailing, |row, trailing| row.child(trailing));
 
     if is_stage {
         return div()
+            .id(if immersive {
+                "player-stage-controls-immersive"
+            } else {
+                "player-stage-controls"
+            })
             .flex()
             .flex_col()
             .w_full()
@@ -300,9 +320,17 @@ fn playback_controls_layout(
             .px(space(SPACE_2))
             .py(space(SPACE_2))
             .rounded(radius(RADIUS_MD))
-            .bg(theme.bg_secondary())
+            .bg(if immersive {
+                gpui::rgba(0x00000000)
+            } else {
+                theme.bg_secondary()
+            })
             .border_1()
-            .border_color(theme.border())
+            .border_color(if immersive {
+                gpui::rgba(0x00000000)
+            } else {
+                theme.border()
+            })
             .child(progress_row)
             .child(
                 div()
