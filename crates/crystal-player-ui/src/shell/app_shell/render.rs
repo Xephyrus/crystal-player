@@ -34,6 +34,11 @@ impl Render for AppShell {
         // ensure_progress_pump builds another snapshot (which may poll a reply
         // that just arrived), so drain once more before syncing the host.
         self.handle_video_target_result(cx);
+        let pointer_over_video = snapshot.has_video()
+            && self
+                .video_host_bounds
+                .is_some_and(|bounds| bounds.contains(&window.mouse_position()));
+        self.video_stage_hovered = pointer_over_video;
         self.sync_video_host(window, snapshot.has_video(), snapshot.is_load_pending, cx);
 
         let mut nav_items = Vec::new();
@@ -734,6 +739,7 @@ impl Render for AppShell {
                                     },
                                     video_fallback: self.video_attach_latched_failure,
                                     video_settling: self.video_geometry_settle > 0,
+                                    video_stage_hovered: self.video_stage_hovered,
                                     on_video_hover: {
                                         let weak = weak.clone();
                                         Rc::new(

@@ -157,6 +157,7 @@ where
                                 is_load_pending,
                                 is_fullscreen: immersive,
                                 is_video_settling: handlers.video_settling,
+                                is_video_hovered: handlers.video_stage_hovered,
                                 on_bounds: on_video_bounds,
                                 on_hover: handlers.on_video_hover.clone(),
                                 on_toggle: on_toggle_play,
@@ -393,6 +394,7 @@ struct MediaStageProps {
     is_load_pending: bool,
     is_fullscreen: bool,
     is_video_settling: bool,
+    is_video_hovered: bool,
     on_bounds: super::BoundsHandler,
     on_hover: super::HoverHandler,
     on_toggle: ClickHandler,
@@ -410,6 +412,7 @@ fn media_stage(
         is_load_pending,
         is_fullscreen,
         is_video_settling,
+        is_video_hovered,
         on_bounds,
         on_hover,
         on_toggle,
@@ -473,11 +476,7 @@ fn media_stage(
         .bottom(space(SPACE_2))
         .rounded(radius(RADIUS_MD))
         .occlude()
-        .when(has_video, |wrap| {
-            wrap.opacity(0.0)
-                .group_hover("video-stage", |style| style.opacity(1.0))
-                .hover(|style| style.opacity(1.0))
-        })
+        .when(has_video && !is_video_hovered, |wrap| wrap.opacity(0.0))
         .child(icon_button(
             "player-stage-fullscreen",
             fs_icon,

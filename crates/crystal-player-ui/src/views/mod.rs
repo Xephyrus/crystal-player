@@ -103,6 +103,8 @@ pub struct ContentHandlers<Select, Clear, Fullscreen> {
     pub video_fallback: bool,
     /// Whether a fullscreen / maximize geometry transition is settling.
     pub video_settling: bool,
+    /// Pointer is inside the Player video stage (derived from window mouse position).
+    pub video_stage_hovered: bool,
     /// Reports hover state for revealing the video-corner fullscreen control.
     pub on_video_hover: HoverHandler,
     /// Toggle play/pause (stage click).

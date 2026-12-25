@@ -4,13 +4,12 @@ use super::*;
 use crate::platform::OVERLAY_CUTOUT_LOGICAL;
 
 impl AppShell {
-    /// Updates hover state for the Player video stage; reveals the corner control
-    /// and punches the native-host cutout only while hovered.
+    /// Wakes the view when hover enters/leaves the stage. The authoritative
+    /// hovered state is derived in `render` from the mouse position and stage
+    /// bounds: the fullscreen button occludes its ancestors, so a parent hover
+    /// callback would turn false exactly when the pointer is on that button.
     pub(super) fn set_video_stage_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
-        if self.video_stage_hovered == hovered {
-            return;
-        }
-        self.video_stage_hovered = hovered;
+        let _ = hovered;
         cx.notify();
     }
 
