@@ -6,7 +6,7 @@
 //! adapts the GPUI input example to AppShell's inline Library search field.
 
 use super::AppShell;
-use crate::theme::{FONT_BODY, Theme, font_size, size_px};
+use crate::theme::{FONT_CAPTION, Theme, font_size, size_px};
 use gpui::{
     Bounds, ClipboardItem, Context, ElementInputHandler, Entity, EntityInputHandler, FocusHandle,
     IntoElement, Pixels, SharedString, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window,
@@ -432,7 +432,8 @@ impl AppShell {
     }
 
     /// Clear transient selection/IME state when search mode ends.
-    pub(super) fn finish_library_search_input(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub(super) fn blur_library_search(&mut self, window: &Window) {
+        self.library_search_active = false;
         self.library_search_marked_range = None;
         self.search_caret_generation = self.search_caret_generation.wrapping_add(1);
         self.search_caret_visible = false;
@@ -441,6 +442,11 @@ impl AppShell {
         self.library_search_reversed = false;
         window.notify_text_input_changed(&self.focus_handle);
         window.notify_text_selection_changed(&self.focus_handle);
+    }
+
+    /// Ends editing (Enter/Escape or an outside click) and repaints.
+    pub(super) fn finish_library_search_input(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.blur_library_search(window);
         cx.notify();
     }
 }
@@ -545,25 +551,23 @@ pub(super) fn library_search_canvas(
             let line = window
                 .text_system()
                 .shape_line(display, font_size, &runs, None);
+            let line_height = window.line_height();
+            // Vertically center the shaped line inside the fixed-height canvas,
+            // independent of whether placeholder or typed text is shown.
+            let text_top = bounds.top() + (bounds.size.height - line_height) * 0.5;
+            let text_origin = point(bounds.left(), text_top);
             if !is_empty && !selection.is_empty() {
                 let start = line.x_for_index(selection.start.min(content.len()));
                 let end = line.x_for_index(selection.end.min(content.len()));
                 window.paint_quad(fill(
                     Bounds::from_corners(
-                        point(bounds.left() + start, bounds.top()),
-                        point(bounds.left() + end, bounds.bottom()),
+                        point(bounds.left() + start, text_top),
+                        point(bounds.left() + end, text_top + line_height),
                     ),
                     theme.accent().opacity(0.22),
                 ));
             }
-            let _ = line.paint(
-                bounds.origin,
-                window.line_height(),
-                TextAlign::Left,
-                None,
-                window,
-                cx,
-            );
+            let _ = line.paint(text_origin, line_height, TextAlign::Left, None, window, cx);
             if focus_handle.is_focused(window) && caret_visible && selection.is_empty() {
                 let cursor = if is_empty {
                     0
@@ -573,8 +577,8 @@ pub(super) fn library_search_canvas(
                 let x = line.x_for_index(cursor);
                 window.paint_quad(fill(
                     Bounds::new(
-                        point(bounds.left() + x, bounds.top()),
-                        size(px(1.5), bounds.size.height),
+                        point(bounds.left() + x, text_top),
+                        size(px(1.25), line_height),
                     ),
                     theme.accent(),
                 ));
@@ -583,9 +587,9 @@ pub(super) fn library_search_canvas(
     )
     .flex_1()
     .min_w(size_px(0.0))
-    .h(size_px(22.0))
-    .line_height(size_px(22.0))
-    .text_size(font_size(FONT_BODY))
+    .h(size_px(20.0))
+    .line_height(size_px(18.0))
+    .text_size(font_size(FONT_CAPTION))
 }
 
 #[cfg(test)]

@@ -294,6 +294,7 @@ pub fn library_view(
     } else {
         div()
             .text_size(font_size(FONT_CAPTION))
+            .line_height(size_px(18.0))
             .text_color(search_color)
             .child(search_text)
             .into_any_element()
@@ -429,7 +430,7 @@ pub fn library_view(
                         .flex()
                         .flex_1()
                         .min_w(size_px(0.0))
-                        .h(size_px(40.0))
+                        .h(size_px(36.0))
                         .items_center()
                         .gap(space(SPACE_2))
                         .pl(space(SPACE_3))

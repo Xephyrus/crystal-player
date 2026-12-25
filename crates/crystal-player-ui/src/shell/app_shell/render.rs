@@ -13,6 +13,9 @@ impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let snapshot = self.state.playback_snapshot();
         self.sync_status_toast();
+        if self.library_search_active && !self.focus_handle.is_focused(window) {
+            self.blur_library_search(window);
+        }
         i18n::set_locale(snapshot.settings.locale);
         Theme::install(super::chrome::resolve_appearance(
             snapshot.settings.appearance,
@@ -254,6 +257,14 @@ impl Render for AppShell {
                     this.handle_library_search_key(event, window, cx);
                 },
             ))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _event: &MouseDownEvent, window, cx| {
+                    if this.library_search_active {
+                        this.finish_library_search_input(window, cx);
+                    }
+                }),
+            )
             .on_drop(cx.listener(
                 |this, paths: &ExternalPaths, _window, cx| {
                     this.open_dropped_files(paths, cx);
