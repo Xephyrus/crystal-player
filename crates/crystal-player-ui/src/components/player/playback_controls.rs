@@ -511,8 +511,11 @@ fn text_control_button(
 
     div()
         .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .h(size_px(CONTROL_HIT))
         .px(space(SPACE_3))
-        .py(space(SPACE_2))
         .rounded(radius(RADIUS_MD))
         .bg(background)
         .text_size(font_size(FONT_BODY))

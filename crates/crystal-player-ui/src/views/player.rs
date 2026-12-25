@@ -191,7 +191,7 @@ where
                             ))
                         })
                         .when(
-                            immersive && handlers.immersive_chrome_progress > 0.001,
+                            immersive && handlers.immersive_chrome_progress > 0.0,
                             |col| {
                                 let on_fullscreen = on_toggle_fullscreen.clone();
                                 let fullscreen_control = icon_button(

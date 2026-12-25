@@ -4,22 +4,38 @@ use super::*;
 use crate::platform::OVERLAY_CUTOUT_LOGICAL;
 
 /// Duration / frame step of the immersive transport reveal/hide tween.
-const IMMERSIVE_CHROME_FADE_MS: u64 = 180;
+const IMMERSIVE_CHROME_FADE_MS: u64 = 240;
 const IMMERSIVE_CHROME_TICK_MS: u64 = 16;
 
+/// Perceptually smooth quintic ease-in/out (zero velocity at both ends).
+fn smootherstep(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+}
+
 impl AppShell {
+    /// Eased visual progress shared by strip opacity and native cutout height.
+    pub(super) fn immersive_chrome_visual_progress(&self) -> f32 {
+        smootherstep(self.immersive_chrome_progress)
+    }
+
     /// Starts (or restarts) the progress tween toward the current target.
     /// A single progress value drives both the strip opacity and the native
     /// cutout height, so controls and revealed background never desync.
     fn start_immersive_chrome_tween(&mut self, cx: &mut Context<Self>) {
         self.immersive_chrome_generation = self.immersive_chrome_generation.wrapping_add(1);
         let generation = self.immersive_chrome_generation;
-        let step = IMMERSIVE_CHROME_TICK_MS as f32 / IMMERSIVE_CHROME_FADE_MS as f32;
+        let duration_secs = IMMERSIVE_CHROME_FADE_MS as f32 / 1000.0;
         self._immersive_chrome_task = cx.spawn(async move |this, cx| {
+            let mut last = std::time::Instant::now();
             loop {
                 cx.background_executor()
                     .timer(Duration::from_millis(IMMERSIVE_CHROME_TICK_MS))
                     .await;
+                let now = std::time::Instant::now();
+                let step =
+                    (now.duration_since(last).as_secs_f32() / duration_secs).clamp(0.0, 0.25);
+                last = now;
                 let keep_going = this
                     .update(cx, |this, cx| {
                         if this.immersive_chrome_generation != generation {
@@ -245,7 +261,7 @@ impl AppShell {
         let settling = self.video_geometry_settle > 0;
         let show_host = !load_pending && !settling;
         let chrome_cutout = if window.is_fullscreen() {
-            OVERLAY_CUTOUT_LOGICAL * self.immersive_chrome_progress.clamp(0.0, 1.0)
+            OVERLAY_CUTOUT_LOGICAL * self.immersive_chrome_visual_progress()
         } else {
             0.0
         };
