@@ -48,6 +48,13 @@ enum LibraryIoJob {
     },
     /// Delete every history row.
     ClearHistory,
+    /// Remove a library row whose local source file is missing.
+    RemoveMediaByPath(PathBuf),
+    /// Persist a user-captured cover path for an existing media row.
+    SetThumbnail {
+        path: PathBuf,
+        thumbnail: PathBuf,
+    },
     /// Load library / history / favorites lists for UI caches.
     LoadCaches(Sender<LibraryCacheSnapshot>),
     /// Load the persisted session queue.
@@ -140,6 +147,22 @@ impl LibraryIoQueue {
                             Ok(_) => dirty.store(true, Ordering::Release),
                             Err(error) => warn!(%error, "failed to clear history"),
                         },
+                        LibraryIoJob::RemoveMediaByPath(path) => {
+                            match library.remove_media_by_path(&path) {
+                                Ok(_) => dirty.store(true, Ordering::Release),
+                                Err(error) => {
+                                    warn!(%error, path = %path.display(), "failed to remove missing media row")
+                                }
+                            }
+                        }
+                        LibraryIoJob::SetThumbnail { path, thumbnail } => {
+                            match library.update_thumbnail_path(&path, Some(&thumbnail)) {
+                                Ok(()) => dirty.store(true, Ordering::Release),
+                                Err(error) => {
+                                    warn!(%error, path = %path.display(), "failed to persist captured cover")
+                                }
+                            }
+                        }
                         LibraryIoJob::LoadCaches(reply) => {
                             let _ = reply.send(load_cache_snapshot(library.as_ref()));
                         }
@@ -289,6 +312,24 @@ impl LibraryIoQueue {
     pub(crate) fn enqueue_clear_history(&self) {
         if self.tx.send(LibraryIoJob::ClearHistory).is_err() {
             warn!("library IO worker is not accepting clear-history");
+        }
+    }
+
+    /// Queues removal of one library row for a missing local source path.
+    pub(crate) fn enqueue_remove_media_by_path(&self, path: PathBuf) {
+        if self.tx.send(LibraryIoJob::RemoveMediaByPath(path)).is_err() {
+            warn!("library IO worker is not accepting missing-media deletions");
+        }
+    }
+
+    /// Persists a user-captured PNG cover path for one existing row.
+    pub(crate) fn enqueue_set_thumbnail(&self, path: PathBuf, thumbnail: PathBuf) {
+        if self
+            .tx
+            .send(LibraryIoJob::SetThumbnail { path, thumbnail })
+            .is_err()
+        {
+            warn!("library IO worker is not accepting captured cover writes");
         }
     }
 

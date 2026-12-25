@@ -374,8 +374,10 @@ fn should_scan_video_files_into_video_library_rows() {
 
 #[test]
 fn should_persist_progress_and_resume_library_item_and_history_entry() {
+    let dir = temp_test_dir("resume-library");
+    let source = dir.join("song.wav");
+    fs::write(&source, b"temporary audio").expect("write temp audio");
     let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
-    let source = PathBuf::from("F:/library/Song.wav");
     library
         .upsert_scanned_media(&[ScannedMedia {
             source_path: source.clone(),
@@ -482,4 +484,5 @@ fn should_persist_progress_and_resume_library_item_and_history_entry() {
     // Local files prefer the on-disk name (with extension) for chrome titles.
     assert_eq!(from_history_snapshot.title(), "song.wav");
     assert!(from_history_snapshot.position >= Duration::from_secs(42));
+    let _ = fs::remove_dir_all(&dir);
 }

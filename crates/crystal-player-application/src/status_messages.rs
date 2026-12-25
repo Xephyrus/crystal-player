@@ -311,6 +311,21 @@ pub fn library_error_message(locale: UiLocale, error: &LibraryError) -> String {
             UiLocale::Zh => format!("未找到媒体库条目（#{id}）。"),
             UiLocale::En => format!("Media library item not found (#{id})."),
         },
+        LibraryError::MissingFile(path) => match locale {
+            UiLocale::Zh => format!("文件已不存在：{}；已从媒体库移除。", path.display()),
+            UiLocale::En => format!(
+                "File no longer exists and was removed from the library: {}",
+                path.display()
+            ),
+        },
+    }
+}
+
+/// Success copy after saving the current video frame as a cover.
+pub fn cover_captured(locale: UiLocale) -> String {
+    match locale {
+        UiLocale::Zh => "已将当前画面保存为封面。".into(),
+        UiLocale::En => "Current video frame saved as cover.".into(),
     }
 }
 

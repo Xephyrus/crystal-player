@@ -307,6 +307,15 @@ impl MediaEngine for MpvEngine {
         self.drain_events();
         Ok(())
     }
+
+    fn save_video_frame(&mut self, path: &Path) -> Result<(), EngineError> {
+        self.call(|reply| EngineCommand::SaveVideoFrame {
+            path: path.to_path_buf(),
+            reply,
+        })?;
+        self.drain_events();
+        Ok(())
+    }
 }
 
 impl Drop for MpvEngine {

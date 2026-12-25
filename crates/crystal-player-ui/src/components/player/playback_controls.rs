@@ -105,7 +105,7 @@ fn playback_controls_layout(
     let state_label: SharedString = i18n::snapshot_state_label(snapshot).into();
     let position_label: SharedString = snapshot.position_label().into();
     let duration_label: SharedString = snapshot.duration_label().into();
-    let status: Option<SharedString> = status_message.map(SharedString::from);
+    let _ = status_message;
     let play_icon = if snapshot.is_playing() {
         IconName::Pause
     } else {
@@ -383,15 +383,7 @@ fn playback_controls_layout(
                                 .text_size(font_size(FONT_CAPTION))
                                 .text_color(theme.text_muted())
                                 .child(state_label),
-                        )
-                        .when_some(status, |this, message| {
-                            this.child(
-                                div()
-                                    .text_size(font_size(FONT_CAPTION))
-                                    .text_color(theme.error())
-                                    .child(message),
-                            )
-                        }),
+                        ),
                 )
                 .child(transport)
                 .child(volume_row),

@@ -43,6 +43,12 @@ pub enum IconName {
     ArrowDown,
     ListPlus,
     Search,
+    /// Lucide `circle-alert` — error toast.
+    CircleAlert,
+    /// Lucide `info` — informational toast.
+    Info,
+    /// Lucide `camera` — capture current video frame as cover.
+    Camera,
     /// Caption-bar minimize (balanced stroke for title chrome).
     CaptionMinus,
     /// Caption-bar maximize.
@@ -93,6 +99,9 @@ impl IconName {
             Self::ArrowDown => ARROW_DOWN,
             Self::ListPlus => LIST_PLUS,
             Self::Search => SEARCH,
+            Self::CircleAlert => CIRCLE_ALERT,
+            Self::Info => INFO,
+            Self::Camera => CAMERA,
             Self::CaptionMinus => CAPTION_MINUS,
             Self::CaptionMaximize => CAPTION_MAXIMIZE,
             Self::CaptionRestore => CAPTION_RESTORE,
@@ -187,6 +196,14 @@ const LOADER_CIRCLE: &[u8] = concat!(
 .as_bytes();
 const GAUGE: &[u8] = lucide!(r#"<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>"#);
 const X: &[u8] = lucide!(r#"<path d="M18 6 6 18"/><path d="m6 6 12 12"/>"#);
+const CIRCLE_ALERT: &[u8] = lucide!(
+    r#"<circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/>"#
+);
+const INFO: &[u8] =
+    lucide!(r#"<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>"#);
+const CAMERA: &[u8] = lucide!(
+    r#"<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>"#
+);
 const MINUS: &[u8] = lucide!(r#"<path d="M5 12h14"/>"#);
 const PLUS: &[u8] = lucide!(r#"<path d="M5 12h14"/><path d="M12 5v14"/>"#);
 const SUN: &[u8] = lucide!(

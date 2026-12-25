@@ -135,6 +135,10 @@ pub const SETTINGS_DATABASE: &str = "Library database";
 pub const BTN_COPY_DIAGNOSTICS: &str = "Copy diagnostics";
 pub const BTN_OPEN_DATA_DIR: &str = "Open data folder";
 pub const DIAGNOSTICS_COPIED: &str = "Diagnostics copied to clipboard.";
+pub const TOAST_MORE: &str = "Older notices hidden";
+pub const TOAST_CLEAR_ALL: &str = "Dismiss all";
+pub const TIP_REVEAL_IN_EXPLORER: &str = "Show in File Explorer";
+pub const TIP_CAPTURE_COVER: &str = "Set current frame as cover";
 
 pub const PLAYLIST_HINT: &str = "The session queue is restored on launch (without autoplay). Use Open files in the library to add tracks.";
 pub const PLAYLIST_HEADING: &str = "Playlist · Queue";

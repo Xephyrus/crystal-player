@@ -2,12 +2,13 @@
 
 use crate::components::icons::{ICON_SIZE, IconName, icon};
 use crate::theme::{FONT_CAPTION, RADIUS_MD, Theme, font_size, radius, size_px};
-use crystal_player_common::resolve_demo_cover_path;
+use crystal_player_common::{resolve_audio_placeholder_path, resolve_video_placeholder_path};
 use gpui::{AnyElement, IntoElement, ObjectFit, Rgba, SharedString, div, img, prelude::*};
 use std::path::{Path, PathBuf};
 
-/// Resolves a list-row cover: prefer on-disk thumbnail, else branded sound art
-/// for local audio. Video / stream rows keep an icon placeholder when missing.
+/// Resolves a list-row cover: prefer on-disk thumbnail, else the optimized
+/// transparent PNG placeholder derived from sound.png (audio) or logo.png
+/// (video). Streams keep their lightweight type icon.
 pub fn resolve_list_thumbnail(
     thumbnail: Option<&Path>,
     is_video: bool,
@@ -16,10 +17,12 @@ pub fn resolve_list_thumbnail(
     if let Some(path) = thumbnail.filter(|path| path.is_file()) {
         return Some(path.to_path_buf());
     }
-    if is_stream || is_video {
+    if is_stream {
         None
+    } else if is_video {
+        resolve_video_placeholder_path().filter(|path| path.is_file())
     } else {
-        resolve_demo_cover_path().filter(|path| path.is_file())
+        resolve_audio_placeholder_path().filter(|path| path.is_file())
     }
 }
 
@@ -117,13 +120,17 @@ mod tests {
         );
 
         let missing = dir.join("missing.png");
-        assert!(resolve_list_thumbnail(Some(&missing), true, false).is_none());
-        assert!(resolve_list_thumbnail(None, true, false).is_none());
+        let video_placeholder = resolve_video_placeholder_path();
+        assert_eq!(
+            resolve_list_thumbnail(Some(&missing), true, false),
+            video_placeholder
+        );
+        assert_eq!(resolve_list_thumbnail(None, true, false), video_placeholder);
         assert!(resolve_list_thumbnail(None, true, true).is_none());
-        if resolve_demo_cover_path().is_some() {
+        if resolve_audio_placeholder_path().is_some() {
             assert_eq!(
                 resolve_list_thumbnail(None, false, false),
-                resolve_demo_cover_path()
+                resolve_audio_placeholder_path()
             );
         }
         let _ = fs::remove_dir_all(&dir);

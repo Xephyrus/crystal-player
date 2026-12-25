@@ -151,6 +151,10 @@ pub const SETTINGS_DATABASE: &str = "媒体库数据库";
 pub const BTN_COPY_DIAGNOSTICS: &str = "复制诊断信息";
 pub const BTN_OPEN_DATA_DIR: &str = "打开数据目录";
 pub const DIAGNOSTICS_COPIED: &str = "诊断信息已复制到剪贴板。";
+pub const TOAST_MORE: &str = "还有较早提示已折叠";
+pub const TOAST_CLEAR_ALL: &str = "全部关闭";
+pub const TIP_REVEAL_IN_EXPLORER: &str = "在文件资源管理器中显示";
+pub const TIP_CAPTURE_COVER: &str = "将当前画面设为封面";
 
 pub const PLAYLIST_HINT: &str =
     "启动时会恢复会话队列（不自动播放）。可在媒体库使用「打开文件」添加曲目。";

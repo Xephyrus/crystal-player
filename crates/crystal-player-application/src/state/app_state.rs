@@ -61,6 +61,8 @@ pub struct AppState {
     /// Whether [`Self::queue`] currently holds the video lane.
     active_lane: QueueLane,
     status_message: Option<String>,
+    /// Whether the current status message represents an error (toast styling).
+    status_is_error: bool,
     /// Prevents repeatedly auto-advancing from the same ended index.
     auto_advanced_from: Option<usize>,
     /// Metadata overlay for the engine's current media (survives ClearQueue).
@@ -164,6 +166,7 @@ impl AppState {
                         state.settings.locale,
                         &PlaybackCommandError::Library(error),
                     ));
+                    state.status_is_error = true;
                 }
             }
         }
@@ -180,6 +183,7 @@ impl AppState {
             stashed_queue: PlaybackQueue::new(),
             active_lane: QueueLane::Audio,
             status_message: None,
+            status_is_error: false,
             auto_advanced_from: None,
             playing_item: None,
             library: None,
@@ -442,11 +446,18 @@ impl AppState {
     /// Clears any user-visible status message.
     pub fn clear_status_message(&mut self) {
         self.status_message = None;
+        self.status_is_error = false;
     }
 
     /// Stores a user-visible status message.
     pub fn set_status_message(&mut self, message: impl Into<String>) {
         self.status_message = Some(message.into());
+        self.status_is_error = false;
+    }
+
+    /// Whether the current status should be presented as an error.
+    pub fn status_is_error(&self) -> bool {
+        self.status_is_error
     }
 
     /// Builds a UI-facing playback snapshot from the engine.
@@ -516,6 +527,7 @@ impl AppState {
                         self.settings.locale,
                         &error,
                     ));
+                    self.status_is_error = true;
                     self.video_target_result = Some(Err(error.to_string()));
                 }
             }
@@ -525,6 +537,7 @@ impl AppState {
                 self.settings.locale,
                 error,
             ));
+            self.status_is_error = true;
         }
     }
 

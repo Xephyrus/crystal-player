@@ -247,6 +247,15 @@ fn cover_cache_dir() -> Option<PathBuf> {
     Some(base.join("covers"))
 }
 
+/// Destination path for "save current video frame as cover". Uses the same
+/// stable per-file cache key as other extracted covers, in PNG format.
+pub fn prepare_video_capture_cover_path(media_path: &Path) -> Option<PathBuf> {
+    let cache_dir = cover_cache_dir()?;
+    fs::create_dir_all(&cache_dir).ok()?;
+    let key = cover_cache_key(media_path)?;
+    Some(cache_dir.join(format!("{key}.capture.png")))
+}
+
 /// Stable cache key from canonical path + size + mtime (not `DefaultHasher`).
 fn cover_cache_key(media_path: &Path) -> Option<String> {
     let canonical = fs::canonicalize(media_path).unwrap_or_else(|_| media_path.to_path_buf());

@@ -261,6 +261,17 @@ impl MediaLibrary for SqliteMediaLibrary {
         Ok(())
     }
 
+    fn remove_media_by_path(&self, source_path: &Path) -> Result<bool, LibraryError> {
+        let connection = self.lock()?;
+        let deleted = connection
+            .execute(
+                "DELETE FROM media_items WHERE source_path = ?1",
+                params![path_to_db_string(source_path)],
+            )
+            .map_err(storage_error)?;
+        Ok(deleted > 0)
+    }
+
     fn prune_missing_under(
         &self,
         root: &Path,

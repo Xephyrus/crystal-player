@@ -39,6 +39,11 @@ pub(crate) fn create_mpv() -> Result<Mpv, EngineError> {
         init.set_option("idle", "yes")?;
         // Keep the last frame/file so Stop/Ended can resume without reloading.
         init.set_option("keep-open", "yes")?;
+        // Seeks must be frame-accurate for the video surface: flush/decode to
+        // the target instead of landing on a nearby keyframe, and do not show
+        // transient skipped frames while the exact frame is prepared.
+        init.set_option("hr-seek", "yes")?;
+        init.set_option("hr-seek-framedrop", "no")?;
         init.set_option("osc", "no")?;
         init.set_option("input-default-bindings", "no")?;
         init.set_option("input-vo-keyboard", "no")?;
@@ -330,7 +335,8 @@ pub(crate) fn stop(mpv: &Mpv) -> Result<(), EngineError> {
 
 pub(crate) fn seek(mpv: &Mpv, position: Duration) -> Result<(), EngineError> {
     let seconds = position.as_secs_f64();
-    mpv.set_property("time-pos", seconds)
+    let target = format!("{seconds:.3}");
+    mpv.command("seek", &[&target, "absolute+exact"])
         .map_err(|error| map_mpv_error("seek", error))?;
     Ok(())
 }

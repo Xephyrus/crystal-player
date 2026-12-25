@@ -15,7 +15,7 @@ use crate::views::{ClickHandler, SettingsCommandHandler};
 use crystal_player_application::{
     MediaTrack, MediaTrackKind, PlaybackCommand, PlaybackSnapshot, QueueLane,
 };
-use crystal_player_common::resolve_demo_cover_path;
+use crystal_player_common::{resolve_audio_placeholder_path, resolve_video_placeholder_path};
 use gpui::{
     AnyElement, App, ClickEvent, InteractiveElement, IntoElement, ObjectFit, SharedString,
     StatefulInteractiveElement, Window, canvas, div, img, prelude::*, relative,
@@ -43,6 +43,7 @@ where
     };
     let has_media = snapshot.current_media.is_some();
     let has_video = snapshot.has_video() && !handlers.video_fallback;
+    let is_idle_logo = !has_media;
     let is_stream = snapshot.is_streaming();
     let stream_url: Option<SharedString> = snapshot.stream_url().map(|url| url.to_owned().into());
     let cover_path = snapshot
@@ -51,12 +52,13 @@ where
         .and_then(|media| media.thumbnail.clone())
         .filter(|path| path.is_file())
         .or_else(|| {
-            if has_video {
-                None
+            if snapshot.has_video() || is_idle_logo {
+                resolve_video_placeholder_path()
             } else {
-                resolve_demo_cover_path().filter(|path| path.is_file())
+                resolve_audio_placeholder_path()
             }
-        });
+        })
+        .filter(|path| path.is_file());
     let is_load_pending = snapshot.is_load_pending;
     let artwork_label: SharedString = if has_video {
         if snapshot.is_playing() {
@@ -85,6 +87,7 @@ where
     let on_toggle_play = handlers.on_toggle_play.clone();
     let immersive = handlers.is_fullscreen;
     let on_toggle_fullscreen: ClickHandler = Rc::new(handlers.on_toggle_fullscreen);
+    let on_settings_command = handlers.on_settings_command.clone();
 
     div()
         .flex()
@@ -160,6 +163,7 @@ where
                             is_load_pending,
                             is_fullscreen: immersive,
                             is_video_settling: handlers.video_settling,
+                            is_idle_logo,
                             on_bounds: on_video_bounds,
                             on_toggle: on_toggle_play,
                         }))
@@ -168,38 +172,34 @@ where
                         // longer reserves a permanent dark band; the native
                         // host cutout is enabled only while hover-revealed.
                         .when(!immersive, |col| {
-                            let on_fullscreen = on_toggle_fullscreen.clone();
-                            let fullscreen_control = icon_button(
-                                "player-inline-fullscreen",
-                                IconName::Maximize,
-                                i18n::TIP_FULLSCREEN(),
-                                theme.bg_tertiary(),
-                                true,
-                                move |event, window, app| on_fullscreen(event, window, app),
+                            let trailing = player_trailing_controls(
+                                false,
+                                snapshot.has_video(),
+                                theme,
+                                on_toggle_fullscreen.clone(),
+                                on_settings_command.clone(),
                             )
                             .into_any_element();
                             col.child(stage_playback_controls(
                                 snapshot,
                                 transport,
-                                Some(fullscreen_control),
+                                Some(trailing),
                                 false,
                             ))
                             .child(track_controls(
                                 snapshot,
-                                handlers.on_settings_command.clone(),
+                                on_settings_command.clone(),
                                 handlers.on_add_subtitle_file.clone(),
                                 theme,
                             ))
                         })
                         .when(immersive && handlers.immersive_chrome_active, |col| {
-                            let on_fullscreen = on_toggle_fullscreen.clone();
-                            let fullscreen_control = icon_button(
-                                "player-inline-exit-fullscreen",
-                                IconName::Minimize2,
-                                i18n::TIP_EXIT_FULLSCREEN(),
-                                theme.bg_tertiary(),
+                            let trailing = player_trailing_controls(
                                 true,
-                                move |event, window, app| on_fullscreen(event, window, app),
+                                snapshot.has_video(),
+                                theme,
+                                on_toggle_fullscreen.clone(),
+                                on_settings_command.clone(),
                             )
                             .into_any_element();
                             let progress = handlers.immersive_chrome_progress.clamp(0.0, 1.0);
@@ -224,7 +224,7 @@ where
                                             .child(stage_playback_controls(
                                                 snapshot,
                                                 transport,
-                                                Some(fullscreen_control),
+                                                Some(trailing),
                                                 true,
                                             )),
                                     ),
@@ -449,6 +449,7 @@ struct MediaStageProps {
     is_load_pending: bool,
     is_fullscreen: bool,
     is_video_settling: bool,
+    is_idle_logo: bool,
     on_bounds: super::BoundsHandler,
     on_toggle: ClickHandler,
 }
@@ -462,6 +463,7 @@ fn media_stage(props: MediaStageProps) -> AnyElement {
         is_load_pending,
         is_fullscreen,
         is_video_settling,
+        is_idle_logo,
         on_bounds,
         on_toggle,
     } = props;
@@ -539,8 +541,8 @@ fn media_stage(props: MediaStageProps) -> AnyElement {
                 .size_full()
                 .child(
                     div()
-                        .w(size_px(320.0))
-                        .h(size_px(320.0))
+                        .w(size_px(if is_idle_logo { 200.0 } else { 320.0 }))
+                        .h(size_px(if is_idle_logo { 200.0 } else { 320.0 }))
                         .max_w(relative(0.9))
                         .max_h(relative(0.9))
                         .rounded(radius(RADIUS_LG))
@@ -548,7 +550,11 @@ fn media_stage(props: MediaStageProps) -> AnyElement {
                         .child(
                             img(path)
                                 .size_full()
-                                .object_fit(ObjectFit::Cover)
+                                .object_fit(if is_idle_logo {
+                                    ObjectFit::Contain
+                                } else {
+                                    ObjectFit::Cover
+                                })
                                 .rounded(radius(RADIUS_LG)),
                         ),
                 )
@@ -590,4 +596,48 @@ fn page_text_button(
         .cursor_pointer()
         .child(label)
         .on_click(on_click)
+}
+
+fn player_trailing_controls(
+    immersive: bool,
+    can_capture: bool,
+    theme: Theme,
+    on_fullscreen: ClickHandler,
+    on_command: SettingsCommandHandler,
+) -> impl IntoElement {
+    let (fullscreen_id, fullscreen_icon, fullscreen_tip) = if immersive {
+        (
+            "player-inline-exit-fullscreen",
+            IconName::Minimize2,
+            i18n::TIP_EXIT_FULLSCREEN(),
+        )
+    } else {
+        (
+            "player-inline-fullscreen",
+            IconName::Maximize,
+            i18n::TIP_FULLSCREEN(),
+        )
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(space(SPACE_2))
+        .child(icon_button(
+            "player-capture-cover",
+            IconName::Camera,
+            i18n::TIP_CAPTURE_COVER(),
+            theme.bg_tertiary(),
+            can_capture,
+            move |event, window, app| {
+                on_command(PlaybackCommand::CaptureFrameAsCover, event, window, app)
+            },
+        ))
+        .child(icon_button(
+            fullscreen_id,
+            fullscreen_icon,
+            fullscreen_tip,
+            theme.bg_tertiary(),
+            true,
+            move |event, window, app| on_fullscreen(event, window, app),
+        ))
 }

@@ -106,6 +106,10 @@ pub(crate) enum EngineCommand {
         path: std::path::PathBuf,
         reply: SyncSender<Result<(), EngineError>>,
     },
+    SaveVideoFrame {
+        path: std::path::PathBuf,
+        reply: SyncSender<Result<(), EngineError>>,
+    },
     SetVideoTarget {
         target: Option<VideoTarget>,
         reply: SyncSender<Result<(), EngineError>>,

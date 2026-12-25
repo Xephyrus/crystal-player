@@ -123,6 +123,8 @@ pub struct ContentHandlers<Select, Clear, Fullscreen> {
     pub url_draft: String,
     /// Play a library row by id.
     pub on_play_library: IdClickHandler,
+    /// Reveal a library file in the OS file manager.
+    pub on_reveal_library: IdClickHandler,
     /// Play/resume a history row by id.
     pub on_play_history: IdClickHandler,
     /// Delete one history row by id.
@@ -183,6 +185,7 @@ where
                 on_toggle_favorite: handlers.on_toggle_favorite,
                 on_add_library_to_queue: handlers.on_add_library_to_queue,
                 on_play_next_library: handlers.on_play_next_library,
+                on_reveal_library: handlers.on_reveal_library,
                 query: handlers.library_query,
                 search_active: handlers.library_search_active,
                 sort: handlers.library_sort,
@@ -214,6 +217,7 @@ where
             handlers.on_toggle_favorite,
             handlers.on_add_library_to_queue,
             handlers.on_play_next_library,
+            handlers.on_reveal_library,
         )
         .into_any_element(),
         NavigationSection::Settings => settings_view(

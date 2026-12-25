@@ -287,6 +287,13 @@ pub(super) fn handle_command(
             }
             let _ = reply.send(result);
         }
+        EngineCommand::SaveVideoFrame { path, reply } => {
+            let path = path.to_string_lossy().into_owned();
+            let result = mpv
+                .command("screenshot-to-file", &[&path, "video"])
+                .map_err(|error| backend::map_mpv_error("save video frame", error));
+            let _ = reply.send(result);
+        }
         EngineCommand::Refresh => {
             refresh_runtime_cache(mpv, cache, *eof_reached, false);
             maybe_emit_position(cache, event_tx, last_position_emit, true);

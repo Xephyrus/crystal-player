@@ -258,13 +258,114 @@ impl AppState {
                 let message = crate::status_messages::scan_failed(self.settings.locale, detail);
                 self.library_message = Some(message.clone());
                 self.status_message = Some(message);
+                self.status_is_error = true;
             }
         }
     }
 
     pub(super) fn play_library_item(&mut self, id: i64) -> Result<(), PlaybackCommandError> {
         let item = self.library_item_for_id(id)?;
+        self.ensure_local_source_exists(&item)?;
         self.begin_media_load(item, PendingLoadAction::PlayLibraryItem)
+    }
+
+    /// Source path for a library row, used by the "Reveal in Explorer" action.
+    pub fn library_source_path(&self, id: i64) -> Option<PathBuf> {
+        self.library_cache
+            .iter()
+            .find(|media| media.id == id)
+            .map(|media| media.source_path.clone())
+    }
+
+    /// Called by the Reveal-in-Explorer action when the file is already gone:
+    /// remove the stale row/history and make the localized error user-visible.
+    pub fn discard_missing_library_item(&mut self, id: i64) -> bool {
+        let Some(path) = self.library_source_path(id) else {
+            return false;
+        };
+        self.remove_missing_media(&path);
+        self.status_message = Some(crate::status_messages::library_error_message(
+            self.settings.locale,
+            &LibraryError::MissingFile(path),
+        ));
+        self.status_is_error = true;
+        true
+    }
+
+    fn ensure_local_source_exists(&mut self, item: &MediaItem) -> Result<(), PlaybackCommandError> {
+        if let MediaSource::File(path) = &item.source {
+            if !path.exists() {
+                self.remove_missing_media(path);
+                return Err(LibraryError::MissingFile(path.clone()).into());
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn capture_current_frame_cover(&mut self) -> Result<(), PlaybackCommandError> {
+        let Some(path) = self.playing_file_path() else {
+            return Err(EngineError::InvalidState("no local video is playing".into()).into());
+        };
+        if !self.engine.has_video_track() && !has_video_extension(&path) {
+            return Err(EngineError::InvalidState("current media has no video".into()).into());
+        }
+        let destination = crystal_player_infrastructure::prepare_video_capture_cover_path(&path)
+            .ok_or_else(|| {
+                EngineError::PlaybackFailed("cover cache directory is unavailable".into())
+            })?;
+        let _ = std::fs::remove_file(&destination);
+        self.engine.save_video_frame(&destination)?;
+        if !destination.is_file() {
+            return Err(EngineError::PlaybackFailed(
+                "the current video frame was not written".into(),
+            )
+            .into());
+        }
+        self.set_playing_thumbnail(Some(destination.clone()));
+        if let Some(io) = self.library_io.as_ref() {
+            io.enqueue_set_thumbnail(path, destination);
+        }
+        self.status_message = Some(crate::status_messages::cover_captured(self.settings.locale));
+        self.status_is_error = false;
+        Ok(())
+    }
+
+    /// Removes library/history rows whose local source file has disappeared and
+    /// persists the deletion through the fast library IO lane.
+    pub(super) fn remove_missing_media(&mut self, source_path: &Path) {
+        let key = normalize_library_path(source_path);
+        let library_ids: Vec<i64> = self
+            .library_cache
+            .iter()
+            .filter(|media| normalize_library_path(&media.source_path) == key)
+            .map(|media| media.id)
+            .collect();
+        for id in &library_ids {
+            self.favorite_ids.remove(id);
+        }
+        self.library_cache
+            .retain(|media| normalize_library_path(&media.source_path) != key);
+        if !library_ids.is_empty() {
+            self.refresh_library_view_cache();
+        }
+        let history_ids: Vec<i64> = self
+            .history_cache
+            .iter()
+            .filter(|entry| normalize_library_path(&entry.source_path) == key)
+            .map(|entry| entry.id)
+            .collect();
+        self.history_cache
+            .retain(|entry| normalize_library_path(&entry.source_path) != key);
+        if !history_ids.is_empty() {
+            self.refresh_history_view_cache();
+        }
+        self.resume_positions.remove(&resume_key(source_path));
+        if let Some(io) = self.library_io.as_ref() {
+            io.enqueue_remove_media_by_path(source_path.to_path_buf());
+            for id in history_ids {
+                io.enqueue_delete_history(id);
+            }
+        }
     }
 
     fn library_item_for_id(&self, id: i64) -> Result<MediaItem, PlaybackCommandError> {
@@ -278,6 +379,7 @@ impl AppState {
 
     pub(super) fn play_history_item(&mut self, id: i64) -> Result<(), PlaybackCommandError> {
         let item = self.history_item_for_id(id)?;
+        self.ensure_local_source_exists(&item)?;
         self.begin_media_load(item, PendingLoadAction::PlayHistoryItem)
     }
 

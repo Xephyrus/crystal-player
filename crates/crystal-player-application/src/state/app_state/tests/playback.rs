@@ -68,7 +68,7 @@ fn should_load_demo_and_navigate_to_player() {
             .as_ref()
             .and_then(|media| media.thumbnail.as_ref())
             .is_some(),
-        "LoadDemo stamps resources/images/sound.png as the audio cover"
+        "LoadDemo stamps the generated PNG audio placeholder as the cover"
     );
 }
 
@@ -389,6 +389,50 @@ fn should_queue_library_items_append_or_play_next() {
             .is_some_and(|message| message.contains("下一首播放")),
         "successful queueing should give visible feedback"
     );
+}
+
+#[test]
+fn should_remove_missing_library_item_when_played() {
+    let dir = temp_test_dir("missing-library-file");
+    let path = dir.join("gone.mp4");
+    fs::write(&path, b"temporary video").expect("write temp media");
+    let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
+    library
+        .upsert_scanned_media(&[ScannedMedia {
+            source_path: path.clone(),
+            title: "Gone".into(),
+            artist: None,
+            album: None,
+            duration: None,
+            thumbnail: None,
+            file_size_bytes: None,
+            mtime_ms: None,
+        }])
+        .expect("seed library");
+    let mut state = AppState::with_engine_and_library(
+        Box::new(MockEngine::new().with_video_track(true)),
+        library.clone(),
+    );
+    let id = state.playback_snapshot().library[0].id;
+    fs::remove_file(&path).expect("delete media");
+
+    let error = state
+        .execute_playback(PlaybackCommand::PlayLibraryItem(id))
+        .expect_err("missing media must fail");
+    assert!(matches!(
+        error,
+        PlaybackCommandError::Library(LibraryError::MissingFile(_))
+    ));
+    assert!(state.playback_snapshot().library.is_empty());
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while !library.list_library().expect("read library").is_empty() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "DB row was not deleted"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]

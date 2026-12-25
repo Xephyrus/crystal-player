@@ -74,6 +74,7 @@ impl AppState {
                 self.settings.locale,
                 &error,
             ));
+            self.status_is_error = true;
         }
     }
 

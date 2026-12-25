@@ -168,6 +168,9 @@ pub enum LibraryError {
     /// A library/history row was not found.
     #[error("media library item not found: {0}")]
     NotFound(i64),
+    /// The local source file was deleted or moved; the library row was removed.
+    #[error("media file no longer exists: {}", .0.display())]
+    MissingFile(PathBuf),
 }
 
 /// Persistence port for the local media library and playback history.
@@ -200,6 +203,8 @@ pub trait MediaLibrary: Send + Sync {
         source_path: &Path,
         thumbnail: Option<&Path>,
     ) -> Result<(), LibraryError>;
+    /// Removes one library row by normalized source path (missing-file cleanup).
+    fn remove_media_by_path(&self, source_path: &Path) -> Result<bool, LibraryError>;
     /// Lists stored file fingerprints for media rows under `root` (inclusive prefix).
     ///
     /// Missing fingerprint columns are returned as `None` so the scanner re-probes

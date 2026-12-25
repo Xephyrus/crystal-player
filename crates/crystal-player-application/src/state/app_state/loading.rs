@@ -62,9 +62,25 @@ impl AppState {
         };
         if pending.cancelled && result.is_err() {
             self.status_message = Some(crate::status_messages::load_canceled(self.settings.locale));
+            self.status_is_error = false;
+        } else if let Some(missing_path) = match &pending.item.source {
+            MediaSource::File(path) if result.is_err() && !path.exists() => Some(path.clone()),
+            _ => None,
+        } {
+            // The file vanished between the initial existence check and the
+            // asynchronous decoder open. Clean the library/history rows just
+            // like the synchronous missing-file path.
+            self.remove_missing_media(&missing_path);
+            let error: PlaybackCommandError =
+                LibraryError::MissingFile(missing_path.clone()).into();
+            let message = crate::status_messages::user_error(self.settings.locale, &error);
+            self.status_message = Some(message.clone());
+            self.status_is_error = true;
+            self.library_message = Some(message);
         } else if let Err(error) = self.finish_pending_load(pending, result) {
             let message = crate::status_messages::user_error(self.settings.locale, &error);
             self.status_message = Some(message.clone());
+            self.status_is_error = true;
             if matches!(error, PlaybackCommandError::Library(_)) {
                 self.library_message = Some(message);
             }
@@ -248,6 +264,7 @@ impl AppState {
                         self.settings.locale,
                         &PlaybackCommandError::Engine(error),
                     ));
+                    self.status_is_error = true;
                 }
                 self.persist_session_queue_async();
             }

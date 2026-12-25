@@ -33,6 +33,15 @@ enum TrackDrag {
     Volume,
 }
 
+/// One floating status toast. Duplicate messages coalesce via `count`.
+#[derive(Debug, Clone)]
+pub(super) struct ToastItem {
+    pub(super) id: u64,
+    pub(super) message: String,
+    pub(super) is_error: bool,
+    pub(super) count: u32,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum VideoTargetRequest {
     Attach(u64),
@@ -102,6 +111,10 @@ pub struct AppShell {
     /// Generation id cancels a stale tween loop when hover flips mid-fade.
     immersive_chrome_generation: u64,
     _immersive_chrome_task: Task<()>,
+    toasts: Vec<ToastItem>,
+    next_toast_id: u64,
+    toast_overflow: u32,
+    last_seen_status: Option<String>,
 }
 
 impl AppShell {
@@ -153,6 +166,10 @@ impl AppShell {
             immersive_chrome_velocity: 0.0,
             immersive_chrome_generation: 0,
             _immersive_chrome_task: Task::ready(()),
+            toasts: Vec::new(),
+            next_toast_id: 1,
+            toast_overflow: 0,
+            last_seen_status: None,
         }
     }
 
@@ -249,9 +266,11 @@ impl AppShell {
         resolve_cover: bool,
         cx: &mut Context<Self>,
     ) {
+        self.reset_status_toast_tracking();
         if let Err(error) = self.state.dispatch_playback(command) {
             warn!(error = %error, "playback command failed");
         }
+        self.sync_status_toast();
         self.ensure_progress_pump(cx);
         if resolve_cover {
             self.schedule_cover_resolve(cx);
@@ -661,6 +680,7 @@ impl Drop for AppShell {
 
 mod chrome;
 mod render;
+mod toast;
 mod video;
 
 #[cfg(test)]

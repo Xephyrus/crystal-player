@@ -88,8 +88,12 @@ pub const DEMO_MEDIA_URL: &str = "https://xephyrus.github.io/audio/Sia-Unstoppab
 /// Offline / CI fallback when the preferred demo MP3 is not present.
 pub const DEMO_MEDIA_FALLBACK_RELATIVE_PATH: &str = "resources/demo/sample.wav";
 
+/// Optimized transparent PNG placeholders generated from logo.png / sound.png.
+pub const VIDEO_PLACEHOLDER_RELATIVE_PATH: &str = "resources/images/thumb-video.png";
+/// Optimized audio placeholder (also used as the demo cover).
+pub const AUDIO_PLACEHOLDER_RELATIVE_PATH: &str = "resources/images/thumb-audio.png";
 /// Default audio cover art (optimized PNG under `resources/images/`).
-pub const DEMO_COVER_RELATIVE_PATH: &str = "resources/images/sound.png";
+pub const DEMO_COVER_RELATIVE_PATH: &str = AUDIO_PLACEHOLDER_RELATIVE_PATH;
 
 #[cfg(test)]
 mod tests {

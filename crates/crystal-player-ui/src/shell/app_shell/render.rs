@@ -12,6 +12,7 @@ use crate::theme::size_px;
 impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let snapshot = self.state.playback_snapshot();
+        self.sync_status_toast();
         i18n::set_locale(snapshot.settings.locale);
         Theme::install(super::chrome::resolve_appearance(
             snapshot.settings.appearance,
@@ -19,6 +20,16 @@ impl Render for AppShell {
         ));
 
         let theme = Theme::current();
+        let toast_layer = if self.toasts.is_empty() {
+            None
+        } else {
+            Some(super::toast::toast_host(
+                theme,
+                &self.toasts,
+                self.toast_overflow,
+                cx,
+            ))
+        };
         let current = self.state.current_section();
         let status_message = self.state.status_message().map(str::to_owned);
         let weak = cx.weak_entity();
@@ -242,6 +253,7 @@ impl Render for AppShell {
                 },
             ))
             .size_full()
+            .relative()
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                 this.update_immersive_chrome_hotzone(
                     event.position,
@@ -850,7 +862,7 @@ impl Render for AppShell {
                                         )
                                     },
                                     url_draft,
-                                    on_play_library: {
+                                      on_play_library: {
                                         let weak = weak.clone();
                                         Rc::new(
                                             move |id: i64,
@@ -864,8 +876,41 @@ impl Render for AppShell {
                                                     );
                                                 });
                                             },
-                                        )
-                                    },
+                                          )
+                                      },
+                                      on_reveal_library: {
+                                          let weak = weak.clone();
+                                          Rc::new(
+                                              move |id: i64,
+                                                    _event: &ClickEvent,
+                                                    _window: &mut Window,
+                                                    app: &mut gpui::App| {
+                                                  let path = weak
+                                                      .update(app, |this, _| {
+                                                          this.state.library_source_path(id)
+                                                      })
+                                                      .ok()
+                                                      .flatten();
+                                                  let Some(path) = path else {
+                                                      return;
+                                                  };
+                                                  if path.exists() {
+                                                      app.reveal_path(&path);
+                                                  } else {
+                                                      let _ = weak.update(app, |this, cx| {
+                                                          if this
+                                                              .state
+                                                              .discard_missing_library_item(id)
+                                                          {
+                                                              this.reset_status_toast_tracking();
+                                                              this.sync_status_toast();
+                                                              cx.notify();
+                                                          }
+                                                      });
+                                                  }
+                                              },
+                                          )
+                                      },
                                     on_play_history: {
                                         let weak = weak.clone();
                                         Rc::new(
@@ -991,5 +1036,6 @@ impl Render for AppShell {
                     &transport,
                 ))
             })
+            .when_some(toast_layer, |root, layer| root.child(layer))
     }
 }

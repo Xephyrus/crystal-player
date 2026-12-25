@@ -4,8 +4,8 @@ use std::env;
 use std::path::{Path, PathBuf};
 
 use crate::{
-    BRAND_LOGO_RELATIVE_PATH, DEMO_COVER_RELATIVE_PATH, DEMO_MEDIA_FALLBACK_RELATIVE_PATH,
-    DEMO_MEDIA_RELATIVE_PATH,
+    AUDIO_PLACEHOLDER_RELATIVE_PATH, BRAND_LOGO_RELATIVE_PATH, DEMO_COVER_RELATIVE_PATH,
+    DEMO_MEDIA_FALLBACK_RELATIVE_PATH, DEMO_MEDIA_RELATIVE_PATH, VIDEO_PLACEHOLDER_RELATIVE_PATH,
 };
 
 /// Resolves a local demo fixture / optional offline copy to an existing path.
@@ -29,6 +29,16 @@ pub fn resolve_demo_media_fallback_path() -> Option<PathBuf> {
 /// Resolves the demo cover image to an existing absolute path.
 pub fn resolve_demo_cover_path() -> Option<PathBuf> {
     resolve_workspace_relative(DEMO_COVER_RELATIVE_PATH)
+}
+
+/// Resolves the optimized transparent PNG placeholder for audio thumbnails.
+pub fn resolve_audio_placeholder_path() -> Option<PathBuf> {
+    resolve_workspace_relative(AUDIO_PLACEHOLDER_RELATIVE_PATH)
+}
+
+/// Resolves the optimized transparent PNG placeholder for video thumbnails.
+pub fn resolve_video_placeholder_path() -> Option<PathBuf> {
+    resolve_workspace_relative(VIDEO_PLACEHOLDER_RELATIVE_PATH)
 }
 
 /// Resolves the brand logo image used in the sidebar chrome.

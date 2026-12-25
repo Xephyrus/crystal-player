@@ -149,4 +149,11 @@ pub trait MediaEngine: Send {
             "external subtitles are not supported".into(),
         ))
     }
+
+    /// Saves the current decoded video frame to `path` as PNG when supported.
+    fn save_video_frame(&mut self, _path: &Path) -> Result<(), EngineError> {
+        Err(EngineError::InvalidState(
+            "video frame capture is not supported".into(),
+        ))
+    }
 }

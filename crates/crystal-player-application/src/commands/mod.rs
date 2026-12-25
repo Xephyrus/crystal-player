@@ -96,6 +96,8 @@ pub enum PlaybackCommand {
     SelectSubtitleTrack(Option<i64>),
     /// Add an external subtitle file and select it.
     AddSubtitleFile(PathBuf),
+    /// Save the current decoded video frame as the current media's cover.
+    CaptureFrameAsCover,
     /// Switch the viewed / active audio-video queue lane without loading media.
     SelectQueueLane(QueueLane),
     /// Update the UI language.

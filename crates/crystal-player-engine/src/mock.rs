@@ -188,6 +188,12 @@ impl MediaEngine for MockEngine {
         Ok(())
     }
 
+    fn save_video_frame(&mut self, path: &std::path::Path) -> Result<(), EngineError> {
+        std::fs::write(path, b"\x89PNG\r\n\x1a\nmock-frame").map_err(|error| {
+            EngineError::PlaybackFailed(format!("mock frame save failed: {error}"))
+        })
+    }
+
     fn load(&mut self, source: &MediaSource) -> Result<(), EngineError> {
         self.freeze_position();
         self.state = PlaybackState::Loading;

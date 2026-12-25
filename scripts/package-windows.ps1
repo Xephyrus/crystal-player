@@ -96,7 +96,8 @@ Copy-Item -LiteralPath $exe -Destination (Join-Path $OutputDir "CrystalPlayer.ex
 $resources = @(
     "resources/icons/app.ico",
     "resources/images/logo.png",
-    "resources/images/sound.png",
+    "resources/images/thumb-video.png",
+    "resources/images/thumb-audio.png",
     "resources/demo/sample.wav",
     "resources/demo/cover.png",
     "resources/audio/README.md"

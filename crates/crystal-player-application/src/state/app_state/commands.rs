@@ -12,11 +12,13 @@ impl AppState {
         // Drop stale messages first, then let a successful command keep any
         // status it wrote instead of unconditionally clearing it again.
         self.status_message = None;
+        self.status_is_error = false;
         match self.execute_playback(command) {
             Ok(()) => Ok(()),
             Err(error) => {
                 let message = crate::status_messages::user_error(self.settings.locale, &error);
                 self.status_message = Some(message.clone());
+                self.status_is_error = true;
                 if matches!(error, PlaybackCommandError::Library(_)) {
                     self.library_message = Some(message);
                 }
@@ -249,6 +251,9 @@ impl AppState {
             }
             PlaybackCommand::AddSubtitleFile(path) => {
                 self.engine.add_subtitle_file(&path)?;
+            }
+            PlaybackCommand::CaptureFrameAsCover => {
+                self.capture_current_frame_cover()?;
             }
             PlaybackCommand::SelectQueueLane(lane) => {
                 self.activate_lane(lane);

@@ -88,6 +88,8 @@ pub struct LibraryViewHandlers {
     pub on_add_library_to_queue: IdClickHandler,
     /// Promote a library row to play next in its queue lane.
     pub on_play_next_library: IdClickHandler,
+    /// Reveal the local library file in the OS file manager.
+    pub on_reveal_library: IdClickHandler,
     /// Current search text (typed while search mode is active).
     pub query: String,
     /// Whether the search field currently captures keyboard input.
@@ -127,6 +129,7 @@ pub fn library_view(
         on_toggle_favorite,
         on_add_library_to_queue,
         on_play_next_library,
+        on_reveal_library,
         query,
         search_active,
         sort,
@@ -235,6 +238,7 @@ pub fn library_view(
         let on_favorite = on_toggle_favorite.clone();
         let on_add = on_add_library_to_queue.clone();
         let on_next = on_play_next_library.clone();
+        let on_reveal = on_reveal_library.clone();
         uniform_list("library-list", entries.len(), move |range, _window, _cx| {
             range
                 .filter_map(|index| {
@@ -245,6 +249,7 @@ pub fn library_view(
                             on_favorite.clone(),
                             on_add.clone(),
                             on_next.clone(),
+                            on_reveal.clone(),
                         )
                     })
                 })
@@ -567,6 +572,7 @@ pub(super) fn library_row(
     on_toggle_favorite: IdClickHandler,
     on_add_to_queue: IdClickHandler,
     on_play_next: IdClickHandler,
+    on_reveal: IdClickHandler,
 ) -> AnyElement {
     let theme = Theme::current();
     let id = entry.id;
@@ -592,6 +598,7 @@ pub(super) fn library_row(
     let favorite_id = SharedString::from(format!("library-favorite-{id}"));
     let queue_id = SharedString::from(format!("library-queue-{id}"));
     let play_next_id = SharedString::from(format!("library-play-next-{id}"));
+    let reveal_id = SharedString::from(format!("library-reveal-{id}"));
     let star_group = SharedString::from(format!("favorite-star-{id}"));
     // Idle: outline / filled. Hover previews the opposite Lucide glyph
     // (StarFilled to add, StarOff to remove) — never text stand-ins.
@@ -795,6 +802,14 @@ pub(super) fn library_row(
                     theme.bg_tertiary(),
                     true,
                     move |event, window, cx| on_play_next(id, event, window, cx),
+                ))
+                .child(icon_button(
+                    reveal_id,
+                    IconName::FolderOpen,
+                    i18n::TIP_REVEAL_IN_EXPLORER(),
+                    theme.bg_tertiary(),
+                    true,
+                    move |event, window, cx| on_reveal(id, event, window, cx),
                 )),
         )
         .into_any_element()

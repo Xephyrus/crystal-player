@@ -81,6 +81,7 @@ where
 {
     let index = entry.index;
     let title: SharedString = entry.title.clone().into();
+    let title_tip = filename_tooltip(&entry.title);
     let on_select = on_select.clone();
     let is_current = entry.is_current;
     let is_video = entry.is_video;
@@ -203,7 +204,13 @@ where
                         .hover(|style| style.bg(theme.bg_tertiary()))
                         .cursor_pointer()
                         .on_click(move |event, window, cx| on_select(index, event, window, cx))
-                        .child(marker)
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("queue-thumb-{index}")))
+                                .flex_none()
+                                .tooltip(move |_, cx| TextTooltip::view(title_tip.clone(), cx))
+                                .child(marker),
+                        )
                         .child(
                             div()
                                 .flex()
@@ -241,6 +248,20 @@ where
                 .child(remove),
         )
         .into_any_element()
+}
+
+fn filename_tooltip(title: &str) -> SharedString {
+    const MAX_CHARS: usize = 56;
+    let single_line = title.replace(['\r', '\n'], " ");
+    if single_line.chars().count() > MAX_CHARS {
+        format!(
+            "{}…",
+            single_line.chars().take(MAX_CHARS).collect::<String>()
+        )
+        .into()
+    } else {
+        single_line.into()
+    }
 }
 
 fn queue_action_button(

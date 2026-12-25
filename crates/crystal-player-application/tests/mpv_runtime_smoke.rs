@@ -106,14 +106,18 @@ fn should_handle_real_mpv_eof_queue_replay_and_stop() {
     let mut state = AppState::with_engine_and_library(created.engine, library);
 
     state
-        .dispatch_playback(PlaybackCommand::LoadDemo)
-        .expect("load generated demo via real mpv");
-    wait_for(&mut state, "LoadDemo to finish loading", |snapshot| {
-        snapshot.state == PlaybackState::Paused && snapshot.current_media.is_some()
+        .dispatch_playback(PlaybackCommand::OpenPaths(vec![
+            demo_dir.join("sample.wav"),
+        ]))
+        .expect("open generated local fixture via real mpv");
+    wait_for(&mut state, "local fixture to start playing", |snapshot| {
+        snapshot.state == PlaybackState::Playing
+            && snapshot.current_media.is_some()
+            && snapshot.queue.len() == 1
     });
     assert_eq!(state.current_section(), NavigationSection::Player);
     let loaded = state.playback_snapshot();
-    assert_eq!(loaded.state, PlaybackState::Paused);
+    assert_eq!(loaded.state, PlaybackState::Playing);
     assert!(
         !loaded.has_video(),
         "sidecar cover art must not enter the video path: {loaded:?}"
@@ -129,10 +133,7 @@ fn should_handle_real_mpv_eof_queue_replay_and_stop() {
     state
         .dispatch_playback(PlaybackCommand::SetMuted(true))
         .expect("mute");
-    state
-        .dispatch_playback(PlaybackCommand::TogglePlayPause)
-        .expect("play via real mpv");
-    let playing = wait_for(&mut state, "Playing after TogglePlayPause", |snapshot| {
+    let playing = wait_for(&mut state, "Playing after opening fixture", |snapshot| {
         snapshot.state == PlaybackState::Playing
     });
     let position_before = playing.position;
@@ -200,13 +201,13 @@ fn should_handle_real_mpv_eof_queue_replay_and_stop() {
     );
     assert_eq!(stopped.position, Duration::ZERO);
 
-    // Repeating Load Demo must reuse the existing queue row (no duplicate).
+    // Replaying the stopped single-item queue must reuse its existing row.
     state
-        .dispatch_playback(PlaybackCommand::LoadDemo)
-        .expect("load demo a second time");
+        .dispatch_playback(PlaybackCommand::PlayQueueIndex(0))
+        .expect("replay the stopped queue row");
     wait_for(
         &mut state,
-        "second LoadDemo to finish loading",
+        "stopped queue row to start playing",
         |snapshot| {
             snapshot.state == PlaybackState::Playing
                 && snapshot.queue.len() == 1
@@ -345,4 +346,48 @@ fn should_report_real_mpv_audio_tracks_without_a_video_window() {
         "selected audio track should be reflected in track-list"
     );
     engine.stop().expect("stop lavfi audio");
+}
+
+#[test]
+fn should_seek_exactly_and_capture_png_frame_without_video_window() {
+    if env::var_os("CRYSTAL_MPV_SMOKE").is_none() {
+        eprintln!(
+            "skipping real mpv capture smoke test; set CRYSTAL_MPV_SMOKE=1 and enable the engine mpv feature"
+        );
+        return;
+    }
+    let created = create_default_engine();
+    assert!(
+        created.startup_notice.is_none(),
+        "libmpv did not start: {:?}",
+        created.startup_notice
+    );
+    let mut engine = created.engine;
+    engine
+        .load(&MediaSource::Url(
+            "av://lavfi:testsrc=size=320x240:rate=15:duration=2".into(),
+        ))
+        .expect("load lavfi video source");
+    engine.play().expect("start lavfi video");
+    thread::sleep(Duration::from_millis(120));
+    engine
+        .seek(Duration::from_millis(900))
+        .expect("exact seek on lavfi video");
+    thread::sleep(Duration::from_millis(120));
+    let path = env::temp_dir().join(format!(
+        "crystal-player-mpv-capture-{}.png",
+        std::process::id()
+    ));
+    let _ = fs::remove_file(&path);
+    engine
+        .save_video_frame(&path)
+        .expect("save current mpv video frame");
+    let bytes = fs::read(&path).expect("read captured frame");
+    assert!(
+        bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "capture must be PNG"
+    );
+    assert!(bytes.len() > 64, "capture must contain image data");
+    let _ = fs::remove_file(&path);
+    engine.stop().expect("stop lavfi video");
 }
