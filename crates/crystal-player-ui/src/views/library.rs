@@ -437,6 +437,8 @@ pub fn library_view(
                         .pr(space(SPACE_2))
                         .rounded(radius(RADIUS_MD))
                         .bg(search_bg)
+                        .text_size(font_size(FONT_CAPTION))
+                        .line_height(size_px(18.0))
                         .border_1()
                         .border_color(search_border)
                         .cursor(gpui::CursorStyle::IBeam)

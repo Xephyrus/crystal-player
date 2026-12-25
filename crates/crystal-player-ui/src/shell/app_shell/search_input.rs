@@ -547,11 +547,14 @@ pub(super) fn library_search_canvas(
             } else {
                 vec![run]
             };
-            let font_size = style.font_size.to_pixels(window.rem_size());
+            // Canvas paint does not install its own text style; use the same
+            // explicit 12px metrics as the blurred placeholder/static value so
+            // focusing can never enlarge either text.
+            let font_size = px(FONT_CAPTION);
             let line = window
                 .text_system()
                 .shape_line(display, font_size, &runs, None);
-            let line_height = window.line_height();
+            let line_height = px(18.0);
             // Vertically center the shaped line inside the fixed-height canvas,
             // independent of whether placeholder or typed text is shown.
             let text_top = bounds.top() + (bounds.size.height - line_height) * 0.5;
