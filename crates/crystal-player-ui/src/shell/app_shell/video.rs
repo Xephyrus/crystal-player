@@ -282,8 +282,10 @@ impl AppShell {
         // strip so the overlaid transport bar can paint above the plate.
         let settling = self.video_geometry_settle > 0;
         let show_host = !load_pending && !settling;
-        let chrome_cutout = if window.is_fullscreen() && self.immersive_chrome_active() {
-            OVERLAY_CUTOUT_LOGICAL
+        let chrome_cutout = if window.is_fullscreen() {
+            // Follow the same spring value as the bar translate/opacity so the
+            // revealed strip never appears before the bar or lingers after it.
+            OVERLAY_CUTOUT_LOGICAL * self.immersive_chrome_progress.clamp(0.0, 1.0)
         } else {
             0.0
         };

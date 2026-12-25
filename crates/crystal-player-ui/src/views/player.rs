@@ -204,8 +204,7 @@ where
                             .into_any_element();
                             let progress = handlers.immersive_chrome_progress.clamp(0.0, 1.0);
                             let content_opacity = ((progress - 0.12) / 0.68).clamp(0.0, 1.0);
-                            let offset = (OVERLAY_CUTOUT_LOGICAL + 8.0) * (1.0 - progress)
-                                + 6.0 * (1.0 - content_opacity);
+                            let offset = OVERLAY_CUTOUT_LOGICAL * (1.0 - progress);
                             col.child(
                                 div()
                                     .absolute()
