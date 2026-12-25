@@ -13,10 +13,11 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, EnumChildWindows, GWL_EXSTYLE, GetParent,
-    GetWindowLongPtrW, HWND_TOP, MoveWindow, RegisterClassW, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    WM_DESTROY, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_NOACTIVATE,
-    WS_EX_TRANSPARENT,
+    GetWindowLongPtrW, HTTRANSPARENT, HWND_TOP, IsZoomed, MoveWindow, RegisterClassW, SW_HIDE,
+    SW_MAXIMIZE, SW_RESTORE, SW_SHOWNA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SWP_SHOWWINDOW, SetWindowLongPtrW, SetWindowPos, ShowWindow, ShowWindowAsync,
+    WM_DESTROY, WM_NCHITTEST, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+    WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
 };
 use windows::core::{PCWSTR, w};
 
@@ -207,6 +208,27 @@ pub fn parent_hwnd_from_window(window: &Window) -> Option<u64> {
     }
 }
 
+/// Toggles Windows maximize / restore for the GPUI top-level window.
+///
+/// GPUI's `Window::zoom_window` maps to `SW_MAXIMIZE` on Windows (it does not
+/// restore), so the custom titlebar uses this helper to close the loop.
+/// Returns `false` when the HWND is unavailable so callers can fall back.
+pub fn toggle_maximize_window(window: &Window) -> bool {
+    let Some(hwnd) = parent_hwnd_from_window(window) else {
+        return false;
+    };
+    let hwnd = HWND(hwnd as *mut _);
+    // Safety: hwnd is the live top-level window owned by this UI thread.
+    let command = unsafe {
+        if IsZoomed(hwnd).as_bool() {
+            SW_RESTORE
+        } else {
+            SW_MAXIMIZE
+        }
+    };
+    unsafe { ShowWindowAsync(hwnd, command).as_bool() }
+}
+
 /// Full-stage region with an optional bottom-right hole for GPUI overlays.
 ///
 /// Safety: `hwnd` must be a live window on the UI thread. On success
@@ -289,6 +311,7 @@ unsafe extern "system" fn video_host_wnd_proc(
 ) -> LRESULT {
     match msg {
         WM_DESTROY => LRESULT(0),
+        WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
 }
@@ -339,5 +362,19 @@ unsafe fn apply_click_through(hwnd: HWND) {
     let next = prev | (WS_EX_TRANSPARENT.0 as isize) | (WS_EX_NOACTIVATE.0 as isize);
     if next != prev {
         let _ = unsafe { SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next) };
+        // GWL_EXSTYLE changes are not picked up by hit-testing until the
+        // window frame is recalculated; without this the host / mpv child
+        // keeps swallowing stage clicks even though WS_EX_TRANSPARENT is set.
+        let _ = unsafe {
+            SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            )
+        };
     }
 }

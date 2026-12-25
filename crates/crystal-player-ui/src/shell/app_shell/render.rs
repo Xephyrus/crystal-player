@@ -733,6 +733,19 @@ impl Render for AppShell {
                                         )
                                     },
                                     video_fallback: self.video_attach_latched_failure,
+                                    video_settling: self.video_geometry_settle > 0,
+                                    on_video_hover: {
+                                        let weak = weak.clone();
+                                        Rc::new(
+                                            move |hovered: bool,
+                                                  _window: &mut Window,
+                                                  app: &mut gpui::App| {
+                                                let _ = weak.update(app, |this, cx| {
+                                                    this.set_video_stage_hovered(hovered, cx);
+                                                });
+                                            },
+                                        )
+                                    },
                                     on_toggle_play: transport.on_toggle.clone(),
                                     on_scan_music: {
                                         let weak = weak.clone();

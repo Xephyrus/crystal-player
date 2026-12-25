@@ -4,6 +4,16 @@ use super::*;
 use crate::platform::OVERLAY_CUTOUT_LOGICAL;
 
 impl AppShell {
+    /// Updates hover state for the Player video stage; reveals the corner control
+    /// and punches the native-host cutout only while hovered.
+    pub(super) fn set_video_stage_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        if self.video_stage_hovered == hovered {
+            return;
+        }
+        self.video_stage_hovered = hovered;
+        cx.notify();
+    }
+
     /// Records Player video-host layout bounds; notifies only when they change.
     pub(super) fn apply_video_bounds(&mut self, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
         if self.video_host_bounds == Some(bounds) {
@@ -145,10 +155,13 @@ impl AppShell {
     ) {
         let on_player = self.state.current_section() == NavigationSection::Player;
         let scale = window.scale_factor();
-        // While a load is pending, keep the HWND hidden so the GPUI spinner
-        // overlay is not covered by libmpv paint (HWND_TOP).
-        let show_host = !load_pending;
-        let cutout = if show_host {
+        // While a load / fullscreen geometry transition is settling, keep the
+        // HWND hidden so the GPUI spinner overlay is not covered by libmpv
+        // paint (HWND_TOP). The corner cutout exists only while the stage is
+        // hovered; otherwise the native surface stays clean and uninterrupted.
+        let settling = self.video_geometry_settle > 0;
+        let show_host = !load_pending && !settling;
+        let cutout = if show_host && self.video_stage_hovered {
             OVERLAY_CUTOUT_LOGICAL
         } else {
             0.0
@@ -180,6 +193,10 @@ impl AppShell {
             // Leaving Player only hides the host; keep the engine target bound
             // so returning can show the same video surface without re-init.
             self.video_attach_latched_failure = false;
+            if self.video_stage_hovered {
+                self.video_stage_hovered = false;
+                cx.notify();
+            }
             if let (Some(host), Some(bounds)) = (self.video_host.as_mut(), self.video_host_bounds) {
                 if let Err(error) = host.set_bounds(bounds, scale, false, 0.0) {
                     warn!(%error, "failed to hide video host");

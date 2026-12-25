@@ -156,7 +156,9 @@ where
                                 has_video,
                                 is_load_pending,
                                 is_fullscreen: immersive,
+                                is_video_settling: handlers.video_settling,
                                 on_bounds: on_video_bounds,
+                                on_hover: handlers.on_video_hover.clone(),
                                 on_toggle: on_toggle_play,
                             },
                             handlers.on_toggle_fullscreen,
@@ -390,7 +392,9 @@ struct MediaStageProps {
     has_video: bool,
     is_load_pending: bool,
     is_fullscreen: bool,
+    is_video_settling: bool,
     on_bounds: super::BoundsHandler,
+    on_hover: super::HoverHandler,
     on_toggle: ClickHandler,
 }
 
@@ -405,7 +409,9 @@ fn media_stage(
         has_video,
         is_load_pending,
         is_fullscreen,
+        is_video_settling,
         on_bounds,
+        on_hover,
         on_toggle,
     } = props;
     // Outer shell keeps the fullscreen control outside `overflow_hidden` so the
@@ -416,7 +422,9 @@ fn media_stage(
         .flex()
         .flex_1()
         .min_w(size_px(240.0))
-        .min_h(size_px(180.0));
+        .min_h(size_px(180.0))
+        .group("video-stage")
+        .on_hover(move |hovered, window, app| on_hover(*hovered, window, app));
 
     let surface = div()
         .id("player-video-surface")
@@ -464,8 +472,12 @@ fn media_stage(
         .right(space(SPACE_2))
         .bottom(space(SPACE_2))
         .rounded(radius(RADIUS_MD))
-        .bg(theme.bg_secondary())
         .occlude()
+        .when(has_video, |wrap| {
+            wrap.opacity(0.0)
+                .group_hover("video-stage", |style| style.opacity(1.0))
+                .hover(|style| style.opacity(1.0))
+        })
         .child(icon_button(
             "player-stage-fullscreen",
             fs_icon,
@@ -490,8 +502,10 @@ fn media_stage(
                 ),
             )
             .child(toggle_layer)
-            .when(is_load_pending, |stage| stage.child(loading_overlay(theme)))
             .child(fullscreen_btn)
+            .when(is_load_pending || is_video_settling, |stage| {
+                stage.child(loading_overlay(theme))
+            })
             .into_any_element();
     }
 

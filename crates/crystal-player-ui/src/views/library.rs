@@ -633,150 +633,170 @@ pub(super) fn library_row(
     );
 
     div()
-        .flex()
-        .items_center()
-        .gap(space(SPACE_2))
+        .w_full()
+        .h(size_px(80.0))
+        .pb(space(SPACE_2))
         .child(
             div()
-                .id(play_id)
-                .aria_label(title.clone())
-                .focusable()
-                .tab_stop(true)
-                .focus_visible(|style| style.border_1().border_color(theme.accent()))
                 .flex()
-                .flex_1()
+                .w_full()
+                .h_full()
                 .items_center()
-                .gap(space(SPACE_3))
-                .px(space(SPACE_3))
-                .py(space(SPACE_2))
+                .gap(space(SPACE_2))
+                .pr(space(SPACE_2))
                 .rounded(radius(RADIUS_MD))
                 .bg(theme.bg_secondary())
                 .border_1()
-                .border_color(theme.bg_secondary())
-                .hover(|style| style.bg(theme.bg_tertiary()))
-                .cursor_pointer()
-                .child(thumb_el)
+                .border_color(theme.border())
                 .child(
                     div()
+                        .id(play_id)
+                        .aria_label(title.clone())
+                        .focusable()
+                        .tab_stop(true)
+                        .focus_visible(|style| style.border_1().border_color(theme.accent()))
                         .flex()
-                        .flex_col()
                         .flex_1()
-                        .min_w(size_px(0.0))
-                        .gap(space(SPACE_1))
+                        .h_full()
+                        .items_center()
+                        .gap(space(SPACE_3))
+                        .pl(space(SPACE_3))
+                        .pr(space(SPACE_2))
+                        .rounded(radius(RADIUS_MD))
+                        .border_1()
+                        .border_color(gpui::rgba(0x0000_0000))
+                        .hover(|style| style.bg(theme.bg_tertiary()))
+                        .cursor_pointer()
+                        .child(thumb_el)
                         .child(
                             div()
                                 .flex()
-                                .items_center()
-                                .gap(space(SPACE_2))
+                                .flex_col()
+                                .flex_1()
                                 .min_w(size_px(0.0))
+                                .gap(space(SPACE_1))
                                 .child(
                                     div()
-                                        .text_size(font_size(FONT_BODY))
-                                        .text_color(theme.text_primary())
-                                        .whitespace_nowrap()
-                                        .overflow_hidden()
-                                        .text_ellipsis()
-                                        .child(title),
+                                        .flex()
+                                        .items_center()
+                                        .gap(space(SPACE_2))
+                                        .min_w(size_px(0.0))
+                                        .child(
+                                            div()
+                                                .text_size(font_size(FONT_BODY))
+                                                .text_color(theme.text_primary())
+                                                .whitespace_nowrap()
+                                                .overflow_hidden()
+                                                .text_ellipsis()
+                                                .child(title),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_none()
+                                                .px(space(SPACE_2))
+                                                .py(space(SPACE_1))
+                                                .rounded(radius(RADIUS_MD))
+                                                .bg(theme.bg_tertiary())
+                                                .text_size(font_size(FONT_CAPTION))
+                                                .text_color(if is_video {
+                                                    theme.accent()
+                                                } else {
+                                                    theme.text_secondary()
+                                                })
+                                                .child(kind_badge),
+                                        ),
                                 )
                                 .child(
                                     div()
-                                        .flex_none()
-                                        .px(space(SPACE_2))
-                                        .py(space(SPACE_1))
-                                        .rounded(radius(RADIUS_MD))
-                                        .bg(theme.bg_tertiary())
                                         .text_size(font_size(FONT_CAPTION))
-                                        .text_color(if is_video {
-                                            theme.accent()
-                                        } else {
-                                            theme.text_secondary()
-                                        })
-                                        .child(kind_badge),
+                                        .text_color(theme.text_muted())
+                                        .whitespace_nowrap()
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .child(subtitle),
                                 ),
                         )
                         .child(
                             div()
+                                .flex_none()
                                 .text_size(font_size(FONT_CAPTION))
                                 .text_color(theme.text_muted())
-                                .whitespace_nowrap()
-                                .overflow_hidden()
-                                .text_ellipsis()
-                                .child(subtitle),
-                        ),
+                                .child(duration),
+                        )
+                        .on_click({
+                            let on_play = on_play.clone();
+                            move |event, window, cx| on_play(id, event, window, cx)
+                        }),
                 )
                 .child(
                     div()
-                        .text_size(font_size(FONT_CAPTION))
-                        .text_color(theme.text_muted())
-                        .child(duration),
-                )
-                .on_click({
-                    let on_play = on_play.clone();
-                    move |event, window, cx| on_play(id, event, window, cx)
-                }),
-        )
-        .child(
-            div()
-                .id(favorite_id)
-                .group(star_group.clone())
-                .relative()
-                .flex()
-                .items_center()
-                .justify_center()
-                .w(space(SPACE_6))
-                .h(space(SPACE_6))
-                .rounded(radius(RADIUS_MD))
-                .bg(theme.bg_tertiary())
-                .tooltip(move |_, cx| TextTooltip::view(star_tip.clone(), cx))
-                .hover(|style| {
-                    if is_favorite {
-                        style.bg(theme.bg_secondary())
-                    } else {
-                        style.bg(theme.accent())
-                    }
-                })
-                .active(|style| style.opacity(0.75))
-                .cursor_pointer()
-                .child(
-                    div()
+                        .id(favorite_id)
+                        .aria_label(star_tip.clone())
+                        .focusable()
+                        .tab_stop(true)
+                        .focus_visible(|style| style.border_1().border_color(theme.accent()))
+                        .group(star_group.clone())
+                        .relative()
                         .flex()
                         .items_center()
                         .justify_center()
-                        .group_hover(star_group.clone(), |style| style.invisible())
-                        .child(icon(idle_icon, idle_color, ICON_SIZE)),
+                        .w(size_px(32.0))
+                        .h(size_px(32.0))
+                        .rounded(radius(RADIUS_MD))
+                        .bg(theme.bg_tertiary())
+                        .border_1()
+                        .border_color(theme.bg_tertiary())
+                        .tooltip(move |_, cx| TextTooltip::view(star_tip.clone(), cx))
+                        .hover(|style| {
+                            if is_favorite {
+                                style.bg(theme.bg_tertiary())
+                            } else {
+                                style.bg(theme.accent())
+                            }
+                        })
+                        .active(|style| style.opacity(0.75))
+                        .cursor_pointer()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .group_hover(star_group.clone(), |style| style.invisible())
+                                .child(icon(idle_icon, idle_color, ICON_SIZE)),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .invisible()
+                                .group_hover(star_group, |style| style.visible())
+                                .child(icon(hover_icon, hover_color, ICON_SIZE)),
+                        )
+                        .on_click({
+                            let on_toggle_favorite = on_toggle_favorite.clone();
+                            move |event, window, cx| on_toggle_favorite(id, event, window, cx)
+                        }),
                 )
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .invisible()
-                        .group_hover(star_group, |style| style.visible())
-                        .child(icon(hover_icon, hover_color, ICON_SIZE)),
-                )
-                .on_click({
-                    let on_toggle_favorite = on_toggle_favorite.clone();
-                    move |event, window, cx| on_toggle_favorite(id, event, window, cx)
-                }),
+                .child(icon_button(
+                    queue_id,
+                    IconName::ListPlus,
+                    i18n::TIP_ADD_TO_QUEUE(),
+                    theme.bg_tertiary(),
+                    true,
+                    move |event, window, cx| on_add_to_queue(id, event, window, cx),
+                ))
+                .child(icon_button(
+                    play_next_id,
+                    IconName::SkipForward,
+                    i18n::TIP_PLAY_NEXT(),
+                    theme.bg_tertiary(),
+                    true,
+                    move |event, window, cx| on_play_next(id, event, window, cx),
+                )),
         )
-        .child(icon_button(
-            queue_id,
-            IconName::ListPlus,
-            i18n::TIP_ADD_TO_QUEUE(),
-            theme.bg_tertiary(),
-            true,
-            move |event, window, cx| on_add_to_queue(id, event, window, cx),
-        ))
-        .child(icon_button(
-            play_next_id,
-            IconName::SkipForward,
-            i18n::TIP_PLAY_NEXT(),
-            theme.bg_tertiary(),
-            true,
-            move |event, window, cx| on_play_next(id, event, window, cx),
-        ))
         .into_any_element()
 }
 

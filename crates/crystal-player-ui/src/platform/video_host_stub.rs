@@ -44,3 +44,8 @@ impl VideoHost {
 pub fn parent_hwnd_from_window(_window: &Window) -> Option<u64> {
     None
 }
+
+/// Not handled outside Windows; callers should use GPUI's window zoom fallback.
+pub fn toggle_maximize_window(_window: &Window) -> bool {
+    false
+}

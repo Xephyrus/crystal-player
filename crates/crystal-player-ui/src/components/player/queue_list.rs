@@ -1,7 +1,7 @@
 //! In-memory queue list for Player / Playlist pages.
 
 use crate::components::common::{TextTooltip, ThumbSpec, media_thumb};
-use crate::components::icons::{IconName, icon};
+use crate::components::icons::{ICON_SIZE, IconName, icon};
 use crate::i18n;
 use crate::theme::{
     FONT_BODY, FONT_CAPTION, RADIUS_MD, SPACE_1, SPACE_2, SPACE_3, Theme, font_size, radius,
@@ -30,8 +30,8 @@ pub struct QueueEditHandlers {
     pub on_play_next: QueueIndexHandler,
 }
 
-const QUEUE_ACTION_HIT: f32 = 20.0;
-const QUEUE_ACTION_ICON: f32 = 14.0;
+const QUEUE_ACTION_HIT: f32 = 32.0;
+const QUEUE_ACTION_ICON: f32 = ICON_SIZE;
 
 /// Renders queue rows; `on_select` receives the queue index.
 pub fn queue_list(
@@ -158,77 +158,86 @@ where
 
     div()
         .id(SharedString::from(format!("queue-row-{index}")))
-        .flex()
-        .items_center()
-        .gap(space(SPACE_1))
-        .mb(space(SPACE_2))
-        .rounded(radius(RADIUS_MD))
-        .border_1()
-        .border_color(if is_current {
-            theme.accent()
-        } else {
-            theme.border()
-        })
-        .bg(if is_current {
-            theme.bg_tertiary()
-        } else {
-            theme.bg_secondary()
-        })
+        .w_full()
+        .h(size_px(68.0))
+        .pb(space(SPACE_2))
         .child(
             div()
-                .id(SharedString::from(format!("queue-{index}")))
-                .aria_label(title.clone())
-                .focusable()
-                .tab_stop(true)
-                .focus_visible(|style| style.border_1().border_color(theme.accent()))
                 .flex()
-                .flex_1()
+                .w_full()
+                .h_full()
                 .items_center()
-                .gap(space(SPACE_3))
-                .min_w(size_px(0.0))
-                .px(space(SPACE_2))
-                .py(space(SPACE_2))
-                .border_1()
-                .border_color(theme.bg_secondary())
+                .gap(space(SPACE_1))
+                .pr(space(SPACE_2))
                 .rounded(radius(RADIUS_MD))
-                .hover(|style| style.bg(theme.bg_tertiary()))
-                .cursor_pointer()
-                .on_click(move |event, window, cx| on_select(index, event, window, cx))
-                .child(marker)
+                .border_1()
+                .border_color(if is_current {
+                    theme.accent()
+                } else {
+                    theme.border()
+                })
+                .bg(if is_current {
+                    theme.bg_tertiary()
+                } else {
+                    theme.bg_secondary()
+                })
                 .child(
                     div()
+                        .id(SharedString::from(format!("queue-{index}")))
+                        .aria_label(title.clone())
+                        .focusable()
+                        .tab_stop(true)
+                        .focus_visible(|style| style.border_1().border_color(theme.accent()))
                         .flex()
-                        .flex_col()
                         .flex_1()
+                        .h_full()
+                        .items_center()
+                        .gap(space(SPACE_3))
                         .min_w(size_px(0.0))
-                        .gap(space(SPACE_1))
+                        .pl(space(SPACE_2))
+                        .pr(space(SPACE_2))
+                        .border_1()
+                        .border_color(gpui::rgba(0x0000_0000))
+                        .rounded(radius(RADIUS_MD))
+                        .hover(|style| style.bg(theme.bg_tertiary()))
+                        .cursor_pointer()
+                        .on_click(move |event, window, cx| on_select(index, event, window, cx))
+                        .child(marker)
                         .child(
                             div()
                                 .flex()
-                                .items_center()
-                                .gap(space(SPACE_2))
+                                .flex_col()
+                                .flex_1()
                                 .min_w(size_px(0.0))
+                                .gap(space(SPACE_1))
                                 .child(
                                     div()
-                                        .text_size(font_size(FONT_BODY))
-                                        .text_color(if is_current {
-                                            theme.text_primary()
-                                        } else {
-                                            theme.text_secondary()
-                                        })
-                                        .whitespace_nowrap()
-                                        .overflow_hidden()
-                                        .text_ellipsis()
-                                        .child(title),
-                                )
-                                .child(kind_chip(kind_badge, is_video || is_stream, theme)),
+                                        .flex()
+                                        .items_center()
+                                        .gap(space(SPACE_2))
+                                        .min_w(size_px(0.0))
+                                        .child(
+                                            div()
+                                                .text_size(font_size(FONT_BODY))
+                                                .text_color(if is_current {
+                                                    theme.text_primary()
+                                                } else {
+                                                    theme.text_secondary()
+                                                })
+                                                .whitespace_nowrap()
+                                                .overflow_hidden()
+                                                .text_ellipsis()
+                                                .child(title),
+                                        )
+                                        .child(kind_chip(kind_badge, is_video || is_stream, theme)),
+                                ),
                         ),
-                ),
+                )
+                .child(play_next)
+                .child(move_up)
+                .child(move_down)
+                .child(remove),
         )
-        .child(play_next)
-        .child(move_up)
-        .child(move_down)
-        .child(remove)
         .into_any_element()
 }
 

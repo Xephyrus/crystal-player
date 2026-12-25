@@ -146,104 +146,115 @@ fn history_row(
 
     div()
         .id(SharedString::from(format!("history-{id}")))
-        .flex()
-        .items_center()
-        .gap(space(SPACE_2))
         .w_full()
-        .mb(space(SPACE_1))
+        .h(size_px(68.0))
+        .pb(space(SPACE_2))
         .child(
             div()
-                .id(SharedString::from(format!("history-play-{id}")))
-                .aria_label(title.clone())
-                .focusable()
-                .tab_stop(true)
-                .focus_visible(|style| style.border_1().border_color(theme.accent()))
                 .flex()
-                .flex_1()
+                .w_full()
+                .h_full()
                 .items_center()
-                .gap(space(SPACE_3))
-                .min_w(size_px(0.0))
-                .px(space(SPACE_3))
-                .py(space(SPACE_2))
+                .gap(space(SPACE_2))
+                .pr(space(SPACE_2))
                 .rounded(radius(RADIUS_MD))
-                .bg(theme.bg_card())
+                .bg(theme.bg_secondary())
                 .border_1()
-                .border_color(theme.bg_card())
-                .hover(|style| style.bg(theme.bg_tertiary()))
-                .cursor_pointer()
-                .on_click(move |event, window, cx| on_play(id, event, window, cx))
-                .child(thumb_el)
+                .border_color(theme.border())
                 .child(
                     div()
+                        .id(SharedString::from(format!("history-play-{id}")))
+                        .aria_label(title.clone())
+                        .focusable()
+                        .tab_stop(true)
+                        .focus_visible(|style| style.border_1().border_color(theme.accent()))
                         .flex()
-                        .flex_col()
                         .flex_1()
-                        .gap(space(SPACE_1))
+                        .h_full()
+                        .items_center()
+                        .gap(space(SPACE_3))
                         .min_w(size_px(0.0))
+                        .pl(space(SPACE_3))
+                        .pr(space(SPACE_2))
+                        .rounded(radius(RADIUS_MD))
+                        .border_1()
+                        .border_color(gpui::rgba(0x0000_0000))
+                        .hover(|style| style.bg(theme.bg_tertiary()))
+                        .cursor_pointer()
+                        .on_click(move |event, window, cx| on_play(id, event, window, cx))
+                        .child(thumb_el)
                         .child(
                             div()
                                 .flex()
-                                .items_center()
-                                .gap(space(SPACE_2))
+                                .flex_col()
+                                .flex_1()
+                                .gap(space(SPACE_1))
                                 .min_w(size_px(0.0))
                                 .child(
                                     div()
-                                        .text_size(font_size(FONT_BODY))
-                                        .text_color(theme.text_primary())
-                                        .whitespace_nowrap()
-                                        .overflow_hidden()
-                                        .text_ellipsis()
-                                        .child(title),
+                                        .flex()
+                                        .items_center()
+                                        .gap(space(SPACE_2))
+                                        .min_w(size_px(0.0))
+                                        .child(
+                                            div()
+                                                .text_size(font_size(FONT_BODY))
+                                                .text_color(theme.text_primary())
+                                                .whitespace_nowrap()
+                                                .overflow_hidden()
+                                                .text_ellipsis()
+                                                .child(title),
+                                        )
+                                        .when(is_stream, |row| {
+                                            row.child(kind_badge(i18n::BADGE_STREAM(), true, theme))
+                                        })
+                                        .when(is_video && !is_stream, |row| {
+                                            row.child(kind_badge(i18n::BADGE_VIDEO(), true, theme))
+                                        })
+                                        .when(!is_video && !is_stream, |row| {
+                                            row.child(kind_badge(i18n::BADGE_AUDIO(), false, theme))
+                                        }),
                                 )
-                                .when(is_stream, |row| {
-                                    row.child(kind_badge(i18n::BADGE_STREAM(), true, theme))
-                                })
-                                .when(is_video && !is_stream, |row| {
-                                    row.child(kind_badge(i18n::BADGE_VIDEO(), true, theme))
-                                })
-                                .when(!is_video && !is_stream, |row| {
-                                    row.child(kind_badge(i18n::BADGE_AUDIO(), false, theme))
-                                }),
+                                .child(
+                                    div()
+                                        .text_size(font_size(FONT_CAPTION))
+                                        .text_color(theme.text_muted())
+                                        .child(subtitle),
+                                ),
                         )
                         .child(
                             div()
+                                .flex_none()
                                 .text_size(font_size(FONT_CAPTION))
-                                .text_color(theme.text_muted())
-                                .child(subtitle),
+                                .text_color(theme.accent())
+                                .child(progress),
                         ),
                 )
-                .child(
-                    div()
-                        .flex_none()
-                        .text_size(font_size(FONT_CAPTION))
-                        .text_color(theme.accent())
-                        .child(progress),
-                ),
+                .child(icon_button(
+                    SharedString::from(format!("history-queue-{id}")),
+                    IconName::ListPlus,
+                    i18n::TIP_ADD_TO_QUEUE(),
+                    theme.bg_tertiary(),
+                    true,
+                    move |event, window, cx| on_add_to_queue(id, event, window, cx),
+                ))
+                .child(icon_button(
+                    SharedString::from(format!("history-play-next-{id}")),
+                    IconName::SkipForward,
+                    i18n::TIP_PLAY_NEXT(),
+                    theme.bg_tertiary(),
+                    true,
+                    move |event, window, cx| on_play_next(id, event, window, cx),
+                ))
+                .child(icon_button(
+                    SharedString::from(format!("history-delete-{id}")),
+                    IconName::X,
+                    i18n::TIP_DELETE_HISTORY(),
+                    theme.bg_tertiary(),
+                    true,
+                    move |event, window, cx| on_delete(id, event, window, cx),
+                )),
         )
-        .child(icon_button(
-            SharedString::from(format!("history-queue-{id}")),
-            IconName::ListPlus,
-            i18n::TIP_ADD_TO_QUEUE(),
-            theme.bg_tertiary(),
-            true,
-            move |event, window, cx| on_add_to_queue(id, event, window, cx),
-        ))
-        .child(icon_button(
-            SharedString::from(format!("history-play-next-{id}")),
-            IconName::SkipForward,
-            i18n::TIP_PLAY_NEXT(),
-            theme.bg_tertiary(),
-            true,
-            move |event, window, cx| on_play_next(id, event, window, cx),
-        ))
-        .child(icon_button(
-            SharedString::from(format!("history-delete-{id}")),
-            IconName::X,
-            i18n::TIP_DELETE_HISTORY(),
-            theme.bg_tertiary(),
-            true,
-            move |event, window, cx| on_delete(id, event, window, cx),
-        ))
         .into_any_element()
 }
 

@@ -31,9 +31,9 @@ pub(super) fn title_bar_strip(theme: Theme, is_maximized: bool) -> impl IntoElem
         i18n::TIP_WINDOW_MAXIMIZE().into()
     };
     let maximize_icon = if is_maximized {
-        IconName::CaptionRestore
+        IconName::Copy
     } else {
-        IconName::CaptionMaximize
+        IconName::Square
     };
 
     div()
@@ -76,7 +76,7 @@ pub(super) fn title_bar_strip(theme: Theme, is_maximized: bool) -> impl IntoElem
                 .h_full()
                 .child(caption_button(
                     "win-minimize",
-                    IconName::CaptionMinus,
+                    IconName::Minus,
                     i18n::TIP_WINDOW_MINIMIZE(),
                     theme,
                     false,
@@ -88,11 +88,15 @@ pub(super) fn title_bar_strip(theme: Theme, is_maximized: bool) -> impl IntoElem
                     maximize_tip,
                     theme,
                     false,
-                    |_, window, _| window.zoom_window(),
+                    |_, window, _| {
+                        if !crate::platform::toggle_maximize_window(window) {
+                            window.zoom_window();
+                        }
+                    },
                 ))
                 .child(caption_button(
                     "win-close",
-                    IconName::CaptionClose,
+                    IconName::X,
                     i18n::TIP_WINDOW_CLOSE(),
                     theme,
                     true,
@@ -117,20 +121,11 @@ fn caption_button(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
     let tooltip = tooltip.into();
-    // Close always paints white on `#E81123`; other captions follow theme text.
-    let icon_color = if is_close {
-        gpui::rgb(0xFFFFFF)
-    } else {
-        theme.text_primary()
-    };
-    // Classic Windows caption red at rest; slightly darker on hover.
+    // All captions share the same idle look; Close only turns red on hover.
     // Do NOT set WindowControlArea here — that maps to HTCLOSE/HTMINBUTTON and
     // makes Windows draw a second (white) system tooltip beside ours.
-    let idle_bg = if is_close {
-        theme.window_close()
-    } else {
-        gpui::rgba(0x0000_0000)
-    };
+    let icon_color = theme.text_primary();
+    let idle_bg = gpui::rgba(0x0000_0000);
     let hover_bg = if is_close {
         theme.window_close_hover()
     } else {
