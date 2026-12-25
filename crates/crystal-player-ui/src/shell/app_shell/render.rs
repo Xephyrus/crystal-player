@@ -327,11 +327,13 @@ impl Render for AppShell {
                 // Immersive chrome only makes sense on Player — jump there first.
                 this.state.navigate_to(NavigationSection::Player);
                 window.toggle_fullscreen();
+                cx.focus_self(window);
                 cx.notify();
             }))
             .on_action(cx.listener(|_this, _: &ExitFullscreen, window, cx| {
                 if window.is_fullscreen() {
                     window.toggle_fullscreen();
+                    cx.focus_self(window);
                     cx.notify();
                 }
             }))
@@ -715,6 +717,7 @@ impl Render for AppShell {
                                         let _ = weak.update(app, |this, cx| {
                                             this.state.navigate_to(NavigationSection::Player);
                                             window.toggle_fullscreen();
+                                            cx.focus_self(window);
                                             cx.notify();
                                         });
                                     }

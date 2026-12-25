@@ -62,6 +62,7 @@ pub fn playback_controls(
         status_message,
         ControlsLayout::BottomBar,
         handlers,
+        None,
     )
 }
 
@@ -69,8 +70,9 @@ pub fn playback_controls(
 pub fn stage_playback_controls(
     snapshot: &PlaybackSnapshot,
     handlers: &PlaybackControlHandlers,
+    extra: Option<gpui::AnyElement>,
 ) -> impl IntoElement {
-    playback_controls_layout(snapshot, None, ControlsLayout::StageStrip, handlers)
+    playback_controls_layout(snapshot, None, ControlsLayout::StageStrip, handlers, extra)
 }
 
 fn playback_controls_layout(
@@ -78,6 +80,7 @@ fn playback_controls_layout(
     status_message: Option<&str>,
     layout: ControlsLayout,
     handlers: &PlaybackControlHandlers,
+    extra: Option<gpui::AnyElement>,
 ) -> gpui::AnyElement {
     let theme = Theme::current();
     let title: SharedString = if snapshot.current_media.is_some() {
@@ -242,7 +245,8 @@ fn playback_controls_layout(
             theme.bg_tertiary(),
             true,
             move |e, w, a| on_cycle_speed(e, w, a),
-        ));
+        ))
+        .when_some(extra, |row, extra| row.child(extra));
 
     let volume_row = div()
         .flex()

@@ -154,7 +154,9 @@ impl AppShell {
             KeyBinding::new("n", PlayNext, Some("CrystalPlayerShell")),
             KeyBinding::new("p", PlayPrevious, Some("CrystalPlayerShell")),
             KeyBinding::new("f", ToggleFullscreen, Some("CrystalPlayerShell")),
-            KeyBinding::new("escape", ExitFullscreen, Some("CrystalPlayerShell")),
+            // Escape is a safety exit: keep it global so it works even if a
+            // focused button in immersive fullscreen changes the key context.
+            KeyBinding::new("escape", ExitFullscreen, None),
             KeyBinding::new("]", CycleSpeedForward, Some("CrystalPlayerShell")),
             KeyBinding::new("[", CycleSpeedBackward, Some("CrystalPlayerShell")),
             KeyBinding::new("a", CycleAudioTrack, Some("CrystalPlayerShell")),

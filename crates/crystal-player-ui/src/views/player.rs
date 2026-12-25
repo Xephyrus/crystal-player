@@ -82,6 +82,27 @@ where
     let on_video_bounds = handlers.on_video_bounds.clone();
     let on_toggle_play = handlers.on_toggle_play.clone();
     let immersive = handlers.is_fullscreen;
+    let fullscreen_control: AnyElement = icon_button(
+        if immersive {
+            "player-inline-exit-fullscreen"
+        } else {
+            "player-inline-fullscreen"
+        },
+        if immersive {
+            IconName::Minimize2
+        } else {
+            IconName::Maximize
+        },
+        if immersive {
+            i18n::TIP_EXIT_FULLSCREEN()
+        } else {
+            i18n::TIP_FULLSCREEN()
+        },
+        theme.bg_tertiary(),
+        true,
+        move |event, window, app| (handlers.on_toggle_fullscreen)(event, window, app),
+    )
+    .into_any_element();
 
     div()
         .flex()
@@ -159,26 +180,21 @@ where
                             on_bounds: on_video_bounds,
                             on_toggle: on_toggle_play,
                         }))
-                        // Immersive FS: stage fills the window; transport is
-                        // keyboard + stage click + corner exit control.
+                        // Immersive FS keeps the GPUI transport strip below the
+                        // stage so the exit-fullscreen control stays reachable
+                        // without overlaying the native video HWND.
+                        .child(stage_playback_controls(
+                            snapshot,
+                            transport,
+                            Some(fullscreen_control),
+                        ))
                         .when(!immersive, |col| {
-                            col.child(stage_playback_controls(snapshot, transport))
-                                .child(track_controls(
-                                    snapshot,
-                                    handlers.on_settings_command.clone(),
-                                    handlers.on_add_subtitle_file.clone(),
-                                    theme,
-                                ))
-                                .child(div().flex().justify_end().child(icon_button(
-                                    "player-inline-fullscreen",
-                                    IconName::Maximize,
-                                    i18n::TIP_FULLSCREEN(),
-                                    theme.bg_tertiary(),
-                                    true,
-                                    move |event, window, app| {
-                                        (handlers.on_toggle_fullscreen)(event, window, app)
-                                    },
-                                )))
+                            col.child(track_controls(
+                                snapshot,
+                                handlers.on_settings_command.clone(),
+                                handlers.on_add_subtitle_file.clone(),
+                                theme,
+                            ))
                         }),
                 )
                 .when(!immersive, |row| {
