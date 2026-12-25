@@ -518,7 +518,7 @@ fn text_control_button(
         .px(space(SPACE_3))
         .rounded(radius(RADIUS_MD))
         .bg(background)
-        .text_size(font_size(FONT_BODY))
+        .text_size(font_size(FONT_CAPTION))
         .text_color(theme.text_primary())
         .opacity(if enabled { 1.0 } else { 0.4 })
         .tooltip(move |_, cx| TextTooltip::view(tooltip.clone(), cx))

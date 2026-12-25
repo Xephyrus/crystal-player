@@ -101,8 +101,10 @@ pub struct ContentHandlers<Select, Clear, Fullscreen> {
     pub video_fallback: bool,
     /// Whether a fullscreen / maximize geometry transition is settling.
     pub video_settling: bool,
-    /// 0..1 progress shared by the immersive strip opacity and cutout height.
+    /// Spring value 0..1 driving the immersive bar slide / opacity.
     pub immersive_chrome_progress: f32,
+    /// Immersive bar is on-screen or still spring-settling.
+    pub immersive_chrome_active: bool,
     /// Toggle play/pause (stage click).
     pub on_toggle_play: ClickHandler,
     /// Scan the platform Music folder.

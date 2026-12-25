@@ -97,6 +97,8 @@ pub struct AppShell {
     /// Eased-free 0..1 progress used for BOTH strip opacity and cutout height,
     /// so controls and their revealed video area always move in lockstep.
     immersive_chrome_progress: f32,
+    /// Spring velocity for the immersive bar slide.
+    immersive_chrome_velocity: f32,
     /// Generation id cancels a stale tween loop when hover flips mid-fade.
     immersive_chrome_generation: u64,
     _immersive_chrome_task: Task<()>,
@@ -148,6 +150,7 @@ impl AppShell {
             video_geometry_settle: 0,
             immersive_chrome_target: false,
             immersive_chrome_progress: 0.0,
+            immersive_chrome_velocity: 0.0,
             immersive_chrome_generation: 0,
             _immersive_chrome_task: Task::ready(()),
         }

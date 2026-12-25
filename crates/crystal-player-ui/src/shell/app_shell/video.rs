@@ -3,29 +3,26 @@
 use super::*;
 use crate::platform::OVERLAY_CUTOUT_LOGICAL;
 
-/// Duration / frame step of the immersive transport reveal/hide tween.
-const IMMERSIVE_CHROME_FADE_MS: u64 = 240;
 const IMMERSIVE_CHROME_TICK_MS: u64 = 16;
-
-/// Perceptually smooth quintic ease-in/out (zero velocity at both ends).
-fn smootherstep(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
-}
+const IMMERSIVE_CHROME_ENTER_STIFFNESS: f32 = 320.0;
+const IMMERSIVE_CHROME_ENTER_DAMPING: f32 = 32.0;
+const IMMERSIVE_CHROME_EXIT_STIFFNESS: f32 = 380.0;
+const IMMERSIVE_CHROME_EXIT_DAMPING: f32 = 36.0;
+const IMMERSIVE_CHROME_SUBSTEPS: u32 = 4;
 
 impl AppShell {
-    /// Eased visual progress shared by strip opacity and native cutout height.
-    pub(super) fn immersive_chrome_visual_progress(&self) -> f32 {
-        smootherstep(self.immersive_chrome_progress)
+    /// Whether any part of the immersive bar animation is still on-screen.
+    pub(super) fn immersive_chrome_active(&self) -> bool {
+        self.immersive_chrome_target
+            || self.immersive_chrome_progress > 0.0001
+            || self.immersive_chrome_velocity.abs() > 0.001
     }
 
-    /// Starts (or restarts) the progress tween toward the current target.
-    /// A single progress value drives both the strip opacity and the native
-    /// cutout height, so controls and revealed background never desync.
+    /// Starts a spring toward the current target. Value and velocity are kept
+    /// when hover flips mid-flight, so the bar is naturally interruptible.
     fn start_immersive_chrome_tween(&mut self, cx: &mut Context<Self>) {
         self.immersive_chrome_generation = self.immersive_chrome_generation.wrapping_add(1);
         let generation = self.immersive_chrome_generation;
-        let duration_secs = IMMERSIVE_CHROME_FADE_MS as f32 / 1000.0;
         self._immersive_chrome_task = cx.spawn(async move |this, cx| {
             let mut last = std::time::Instant::now();
             loop {
@@ -33,8 +30,10 @@ impl AppShell {
                     .timer(Duration::from_millis(IMMERSIVE_CHROME_TICK_MS))
                     .await;
                 let now = std::time::Instant::now();
-                let step =
-                    (now.duration_since(last).as_secs_f32() / duration_secs).clamp(0.0, 0.25);
+                let dt = now
+                    .duration_since(last)
+                    .as_secs_f32()
+                    .clamp(0.0, 1.0 / 30.0);
                 last = now;
                 let keep_going = this
                     .update(cx, |this, cx| {
@@ -46,14 +45,34 @@ impl AppShell {
                         } else {
                             0.0
                         };
-                        let delta = target - this.immersive_chrome_progress;
-                        if delta.abs() <= step {
-                            this.immersive_chrome_progress = target;
+                        let (stiffness, damping) = if target > 0.5 {
+                            (
+                                IMMERSIVE_CHROME_ENTER_STIFFNESS,
+                                IMMERSIVE_CHROME_ENTER_DAMPING,
+                            )
                         } else {
-                            this.immersive_chrome_progress += delta.signum() * step;
+                            (
+                                IMMERSIVE_CHROME_EXIT_STIFFNESS,
+                                IMMERSIVE_CHROME_EXIT_DAMPING,
+                            )
+                        };
+                        let mut value = this.immersive_chrome_progress;
+                        let mut velocity = this.immersive_chrome_velocity;
+                        let sub_dt = dt / IMMERSIVE_CHROME_SUBSTEPS as f32;
+                        for _ in 0..IMMERSIVE_CHROME_SUBSTEPS {
+                            let accel = -stiffness * (value - target) - damping * velocity;
+                            velocity += accel * sub_dt;
+                            value += velocity * sub_dt;
                         }
+                        let settled = (value - target).abs() < 0.001 && velocity.abs() < 0.001;
+                        if settled {
+                            value = target;
+                            velocity = 0.0;
+                        }
+                        this.immersive_chrome_progress = value;
+                        this.immersive_chrome_velocity = velocity;
                         cx.notify();
-                        (this.immersive_chrome_progress - target).abs() > f32::EPSILON
+                        !settled
                     })
                     .unwrap_or(false);
                 if !keep_going {
@@ -86,9 +105,10 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         if !is_fullscreen {
-            if self.immersive_chrome_target || self.immersive_chrome_progress > 0.0 {
+            if self.immersive_chrome_active() {
                 self.immersive_chrome_target = false;
                 self.immersive_chrome_progress = 0.0;
+                self.immersive_chrome_velocity = 0.0;
                 self.immersive_chrome_generation = self.immersive_chrome_generation.wrapping_add(1);
                 self._immersive_chrome_task = Task::ready(());
                 cx.notify();
@@ -128,6 +148,7 @@ impl AppShell {
         if !fullscreen {
             self.immersive_chrome_target = false;
             self.immersive_chrome_progress = 0.0;
+            self.immersive_chrome_velocity = 0.0;
             self.immersive_chrome_generation = self.immersive_chrome_generation.wrapping_add(1);
             self._immersive_chrome_task = Task::ready(());
         }
@@ -146,6 +167,7 @@ impl AppShell {
         self.video_geometry_settle = 4;
         self.immersive_chrome_target = false;
         self.immersive_chrome_progress = 0.0;
+        self.immersive_chrome_velocity = 0.0;
         self.immersive_chrome_generation = self.immersive_chrome_generation.wrapping_add(1);
         self._immersive_chrome_task = Task::ready(());
         if let Some(host) = self.video_host.as_mut() {
@@ -260,8 +282,8 @@ impl AppShell {
         // strip so the overlaid transport bar can paint above the plate.
         let settling = self.video_geometry_settle > 0;
         let show_host = !load_pending && !settling;
-        let chrome_cutout = if window.is_fullscreen() {
-            OVERLAY_CUTOUT_LOGICAL * self.immersive_chrome_visual_progress()
+        let chrome_cutout = if window.is_fullscreen() && self.immersive_chrome_active() {
+            OVERLAY_CUTOUT_LOGICAL
         } else {
             0.0
         };
