@@ -18,10 +18,15 @@ pub(super) fn handle_command(
             cancel,
         } => {
             *eof_reached = false;
-            let previous = cache.lock().ok().map(|snap| snap.clone());
+            // `loadfile replace` unloads the previous playlist entry immediately.
+            // Clear media fields up front so lane/UI never treat the old item as
+            // still loaded with `has_video_track=false` during the wait.
             update_cache(cache, |snap| {
                 snap.state = PlaybackState::Loading;
                 snap.last_error = None;
+                snap.current_media = None;
+                snap.position = Duration::ZERO;
+                snap.duration = None;
                 snap.video_size = None;
                 snap.has_video_track = false;
                 snap.tracks.clear();
@@ -67,25 +72,38 @@ pub(super) fn handle_command(
                     Ok(())
                 }
                 Err(error) => {
-                    // Restore prior snapshot so we never leave the UI stuck in Loading.
-                    if let Some(previous) = previous {
-                        update_cache(cache, |snap| {
-                            *snap = previous;
-                            snap.last_error = Some(error.to_string());
-                        });
-                    } else {
-                        update_cache(cache, |snap| {
-                            snap.state = PlaybackState::Idle;
-                            snap.current_media = None;
-                            snap.position = Duration::ZERO;
-                            snap.duration = None;
-                            snap.last_error = Some(error.to_string());
-                        });
+                    // Some failures happen before mpv receives `loadfile`
+                    // (e.g. `ensure_local_file` rejecting a missing file), so
+                    // the previous media may still be playing. Always unload
+                    // it before declaring the engine Idle; otherwise the UI
+                    // rejects pause/stop while the old audio keeps playing.
+                    if let Err(cleanup_error) = backend::clear_media(mpv) {
+                        warn!(
+                            %cleanup_error,
+                            "failed to clear mpv media after a failed load"
+                        );
                     }
+                    // Do not restore the pre-load snapshot: the engine now
+                    // truly owns no media and transport must show Idle.
+                    update_cache(cache, |snap| {
+                        let volume = snap.volume;
+                        let speed = snap.speed;
+                        let is_muted = snap.is_muted;
+                        let video_target_attached = snap.video_target_attached;
+                        *snap = CachedSnapshot {
+                            state: PlaybackState::Idle,
+                            volume,
+                            speed,
+                            is_muted,
+                            video_target_attached,
+                            last_error: Some(error.to_string()),
+                            ..CachedSnapshot::default()
+                        };
+                    });
                     emit(event_tx, PlayerEvent::Error(error.clone()));
                     emit(
                         event_tx,
-                        PlayerEvent::PlaybackStateChanged(cache_state(cache)),
+                        PlayerEvent::PlaybackStateChanged(PlaybackState::Idle),
                     );
                     Err(error)
                 }
@@ -157,6 +175,30 @@ pub(super) fn handle_command(
                     emit(event_tx, PlayerEvent::PositionChanged(Duration::ZERO));
                 })
             };
+            let _ = reply.send(result);
+        }
+        EngineCommand::ClearMedia { reply } => {
+            *eof_reached = false;
+            let result = backend::clear_media(mpv).inspect(|_| {
+                update_cache(cache, |snap| {
+                    let volume = snap.volume;
+                    let speed = snap.speed;
+                    let is_muted = snap.is_muted;
+                    let video_target_attached = snap.video_target_attached;
+                    *snap = CachedSnapshot {
+                        state: PlaybackState::Idle,
+                        volume,
+                        speed,
+                        is_muted,
+                        video_target_attached,
+                        ..CachedSnapshot::default()
+                    };
+                });
+                emit(
+                    event_tx,
+                    PlayerEvent::PlaybackStateChanged(PlaybackState::Idle),
+                );
+            });
             let _ = reply.send(result);
         }
         EngineCommand::Seek { position, reply } => {

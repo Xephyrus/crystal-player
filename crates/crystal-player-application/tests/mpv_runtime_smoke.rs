@@ -16,7 +16,9 @@
 use crystal_player_application::{AppState, NavigationSection, PlaybackCommand, PlaybackSnapshot};
 use crystal_player_domain::{MediaSource, MediaTrackKind, PlaybackState};
 use crystal_player_engine::create_default_engine;
-use crystal_player_infrastructure::repositories::SqliteMediaLibrary;
+use crystal_player_infrastructure::{
+    FsLocalMediaMetadata, FsMediaScanner, repositories::SqliteMediaLibrary,
+};
 use std::env;
 use std::fs;
 use std::io::Write;
@@ -103,7 +105,12 @@ fn should_handle_real_mpv_eof_queue_replay_and_stop() {
     );
     // Hermetic library: never touch the user's real %APPDATA% database here.
     let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
-    let mut state = AppState::with_engine_and_library(created.engine, library);
+    let mut state = AppState::with_engine_and_library_ports(
+        created.engine,
+        library,
+        Arc::new(FsMediaScanner),
+        Arc::new(FsLocalMediaMetadata),
+    );
 
     state
         .dispatch_playback(PlaybackCommand::OpenPaths(vec![

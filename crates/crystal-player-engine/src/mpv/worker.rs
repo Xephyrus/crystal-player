@@ -78,6 +78,9 @@ pub(crate) enum EngineCommand {
     Stop {
         reply: SyncSender<Result<(), EngineError>>,
     },
+    ClearMedia {
+        reply: SyncSender<Result<(), EngineError>>,
+    },
     Seek {
         position: Duration,
         reply: SyncSender<Result<(), EngineError>>,

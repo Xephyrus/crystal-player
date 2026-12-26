@@ -1,0 +1,98 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+jobs:
+  build-release:
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      # Only Windows x64 is enabled for v0.1.0. Future platforms should be
+      # added as additional `include` entries with their own guarded steps.
+      matrix:
+        include:
+          - platform: windows-x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+          # - platform: macos-arm64
+          #   os: macos-14
+          #   target: aarch64-apple-darwin
+          # - platform: linux-x64
+          #   os: ubuntu-22.04
+          #   target: x86_64-unknown-linux-gnu
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-${{ matrix.platform }}
+          cache-targets: true
+          cache-all-crates: true
+
+      # Pinned shinchiro libmpv archive; the action generates the MSVC import
+      # library required by libmpv2-sys and exposes MPV_LIB_DIR.
+      - name: Install libmpv (Windows)
+        if: matrix.platform == 'windows-x64'
+        uses: PostPerfection/setup-libmpv@78c6abd9f5a4bde5b3950439d1e71a3a81c5c11c
+        with:
+          mpv-release: "20261210"
+          mpv-archive: "mpv-dev-x86_64-20261210-git-afd386480c.7z"
+
+      - name: Run tests
+        shell: pwsh
+        run: cargo test --workspace --locked
+
+      - name: Package Windows x64
+        if: matrix.platform == 'windows-x64'
+        shell: pwsh
+        run: |
+          if ($env:MPV_LIB_DIR) { $env:MPV_LIBRARY_DIR = $env:MPV_LIB_DIR }
+          pwsh -NoProfile -File .\scripts\package-windows.ps1
+
+      - name: Upload workflow artifact
+        if: matrix.platform == 'windows-x64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: player-windows-x64
+          path: dist/player-*-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Publish GitHub Release asset
+        if: matrix.platform == 'windows-x64'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $zip = Get-ChildItem -LiteralPath dist -Filter "player-*-windows-x64.zip" -File |
+            Select-Object -First 1
+          if (-not $zip) { throw "packaged ZIP was not found under dist/" }
+          gh release view $tag --json tagName | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title "Crystal Player $tag" --generate-notes
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          gh release upload $tag $zip.FullName --clobber

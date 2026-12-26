@@ -1,9 +1,11 @@
 use super::*;
 use crate::state::library_io::LibraryCacheSnapshot;
+use crystal_player_common::absolute_library_path;
 use crystal_player_domain::{PlaybackState, ScannedMedia};
 use crystal_player_engine::{EngineError, MediaEngine, MockEngine};
-use crystal_player_infrastructure::absolute_library_path;
-use crystal_player_infrastructure::repositories::SqliteMediaLibrary;
+use crystal_player_infrastructure::{
+    FsLocalMediaMetadata, FsMediaScanner, repositories::SqliteMediaLibrary,
+};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::thread;
@@ -16,6 +18,15 @@ mod session;
 
 fn test_state() -> AppState {
     AppState::with_engine(Box::new(MockEngine::new()))
+}
+
+fn with_fs_library(engine: Box<dyn MediaEngine>, library: Arc<dyn MediaLibrary>) -> AppState {
+    AppState::with_engine_and_library_ports(
+        engine,
+        library,
+        Arc::new(FsMediaScanner),
+        Arc::new(FsLocalMediaMetadata),
+    )
 }
 
 /// Opens the workspace demo plus a temp copy so tests get a two-item queue.
@@ -69,6 +80,10 @@ impl MediaEngine for FailingLoadEngine {
 
     fn stop(&mut self) -> Result<(), EngineError> {
         self.inner.stop()
+    }
+
+    fn clear_media(&mut self) -> Result<(), EngineError> {
+        self.inner.clear_media()
     }
 
     fn seek(&mut self, position: Duration) -> Result<(), EngineError> {
@@ -132,7 +147,7 @@ fn should_report_library_unavailable_without_a_store() {
 #[test]
 fn should_refuse_filesystem_root_scans() {
     let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
-    let mut state = AppState::with_engine_and_library(Box::new(MockEngine::new()), library);
+    let mut state = with_fs_library(Box::new(MockEngine::new()), library);
     #[cfg(windows)]
     let root = PathBuf::from(r"C:\");
     #[cfg(not(windows))]
@@ -169,7 +184,7 @@ fn should_remove_library_item_manually_without_deleting_file() {
             mtime_ms: None,
         }])
         .expect("seed library");
-    let mut state = AppState::with_engine_and_library(Box::new(MockEngine::new()), library.clone());
+    let mut state = with_fs_library(Box::new(MockEngine::new()), library.clone());
     let id = state.playback_snapshot().library[0].id;
     state
         .execute_playback(PlaybackCommand::RemoveLibraryItem(id))
@@ -283,7 +298,7 @@ fn should_scan_folder_in_background_and_show_library_in_snapshot() {
     fs::write(dir.join("readme.txt"), b"not audio").expect("write non-audio fixture");
 
     let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
-    let mut state = AppState::with_engine_and_library(Box::new(MockEngine::new()), library);
+    let mut state = with_fs_library(Box::new(MockEngine::new()), library);
     state
         .execute_playback(PlaybackCommand::ScanLibrary(LibraryScanScope::Folder(
             dir.clone(),
@@ -344,7 +359,7 @@ fn should_scan_folder_in_background_and_show_library_in_snapshot() {
 #[test]
 fn should_publish_scan_progress_and_handle_cancelled_completion() {
     let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
-    let mut state = AppState::with_engine_and_library(Box::new(MockEngine::new()), library);
+    let mut state = with_fs_library(Box::new(MockEngine::new()), library);
     let (sender, receiver) = std::sync::mpsc::channel();
     let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let shared = Arc::new(std::sync::Mutex::new(ScanProgressView {
@@ -398,7 +413,7 @@ fn should_scan_video_files_into_video_library_rows() {
     fs::write(dir.join("Clip.mp4"), b"placeholder video bytes").expect("write video fixture");
     fs::write(dir.join("Clip.jpg"), b"sidecar cover").expect("write cover fixture");
     let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
-    let mut state = AppState::with_engine_and_library(Box::new(MockEngine::new()), library);
+    let mut state = with_fs_library(Box::new(MockEngine::new()), library);
     state
         .execute_playback(PlaybackCommand::ScanLibrary(LibraryScanScope::Folder(
             dir.clone(),
@@ -432,7 +447,7 @@ fn should_persist_progress_and_resume_library_item_and_history_entry() {
         }])
         .expect("seed library");
 
-    let mut state = AppState::with_engine_and_library(Box::new(MockEngine::new()), library.clone());
+    let mut state = with_fs_library(Box::new(MockEngine::new()), library.clone());
     let snapshot = state.playback_snapshot();
     assert_eq!(snapshot.library.len(), 1);
     assert_eq!(snapshot.library[0].title, "Song Title");
@@ -498,8 +513,7 @@ fn should_persist_progress_and_resume_library_item_and_history_entry() {
     let history_id = history[0].id;
     drop(state);
 
-    let mut resumed =
-        AppState::with_engine_and_library(Box::new(MockEngine::new()), library.clone());
+    let mut resumed = with_fs_library(Box::new(MockEngine::new()), library.clone());
     let snapshot = resumed.playback_snapshot();
     assert_eq!(snapshot.history.len(), 1);
     assert_eq!(snapshot.history[0].id, history_id);
@@ -515,8 +529,7 @@ fn should_persist_progress_and_resume_library_item_and_history_entry() {
     );
     assert!(resumed_snapshot.position < Duration::from_secs(44));
 
-    let mut from_history =
-        AppState::with_engine_and_library(Box::new(MockEngine::new()), library.clone());
+    let mut from_history = with_fs_library(Box::new(MockEngine::new()), library.clone());
     from_history
         .execute_playback(PlaybackCommand::PlayHistoryItem(history_id))
         .expect("play history entry");

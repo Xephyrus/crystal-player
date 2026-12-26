@@ -30,7 +30,7 @@ scripts\package-windows.cmd
 4. 每次先安全清理 `dist/windows-x64/` 和旧版本 zip，避免残留旧文件；
 5. 把 `CrystalPlayer.exe`、`resources/`（图标 / 图片 / demo WAV / audio README）和 `libmpv-2.dll` 等运行时 DLL 放入 `dist/windows-x64/`；
 6. 生成 `version.json`、`VERSION.txt`、`README.txt`、`SHA256SUMS.txt`；
-7. 默认生成 `dist/CrystalPlayer-<version>-windows-x64.zip`。
+7. 默认生成 `dist/player-<version>-windows-x64.zip`。
 
 PowerShell 等价入口（同样无需参数）：
 

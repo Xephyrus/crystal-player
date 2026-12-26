@@ -1,11 +1,11 @@
 //! In-memory queue list for Player / Playlist pages.
 
-use crate::components::common::{TextTooltip, ThumbSpec, media_thumb};
+use crate::components::common::{TextTooltip, ThumbSpec, empty_state, media_thumb};
 use crate::components::icons::{ICON_SIZE, IconName, icon};
 use crate::i18n;
 use crate::theme::{
-    FONT_BODY, FONT_CAPTION, RADIUS_MD, SPACE_1, SPACE_2, SPACE_3, Theme, font_size, radius,
-    size_px, space,
+    CONTROL_HIT, FONT_BODY, FONT_CAPTION, HISTORY_ROW_H, RADIUS_MD, RADIUS_SM, SPACE_1, SPACE_2,
+    SPACE_3, Theme, font_size, radius, size_px, space,
 };
 use crystal_player_application::QueueEntryView;
 use gpui::{
@@ -30,23 +30,20 @@ pub struct QueueEditHandlers {
     pub on_play_next: QueueIndexHandler,
 }
 
-const QUEUE_ACTION_HIT: f32 = 32.0;
 const QUEUE_ACTION_ICON: f32 = ICON_SIZE;
+const QUEUE_THUMB_SIZE: f32 = 44.0;
 
 /// Renders queue rows; `on_select` receives the queue index.
 pub fn queue_list(
     entries: &[QueueEntryView],
-    on_select: impl Fn(usize, &ClickEvent, &mut Window, &mut App) + Clone + 'static,
+    on_select: QueueIndexHandler,
     edit: QueueEditHandlers,
 ) -> impl IntoElement {
     let theme = Theme::current();
 
     if entries.is_empty() {
-        return div()
-            .text_size(font_size(FONT_CAPTION))
-            .text_color(theme.text_muted())
-            .child(i18n::QUEUE_EMPTY())
-            .into_any_element();
+        // Compact: one localized sentence covers title + guidance.
+        return empty_state(i18n::QUEUE_EMPTY(), "").into_any_element();
     }
 
     let current_index = entries.iter().position(|entry| entry.is_current);
@@ -68,20 +65,20 @@ pub fn queue_list(
     .into_any_element()
 }
 
-fn queue_row<S>(
+fn queue_row(
     entry: &QueueEntryView,
     current_index: Option<usize>,
     row_count: usize,
     theme: Theme,
-    on_select: &S,
+    on_select: &QueueIndexHandler,
     edit: &QueueEditHandlers,
-) -> AnyElement
-where
-    S: Fn(usize, &ClickEvent, &mut Window, &mut App) + Clone + 'static,
-{
+) -> AnyElement {
     let index = entry.index;
-    let title: SharedString = entry.title.clone().into();
-    let title_tip = filename_tooltip(&entry.title);
+    let full_title = filename_tooltip(&entry.title);
+    let title: SharedString = full_title.clone();
+    let tip_body = format_queue_tooltip(&full_title);
+    let row_group = SharedString::from(format!("queue-row-group-{index}"));
+    let tip_left = space(SPACE_2) + size_px(QUEUE_THUMB_SIZE) + space(SPACE_3);
     let on_select = on_select.clone();
     let is_current = entry.is_current;
     let is_video = entry.is_video;
@@ -97,7 +94,7 @@ where
     let marker = media_thumb(
         ThumbSpec {
             thumbnail: entry.thumbnail.as_deref(),
-            size: 44.0,
+            size: QUEUE_THUMB_SIZE,
             is_video,
             is_stream,
             is_current,
@@ -158,12 +155,14 @@ where
     };
 
     div()
-        .id(SharedString::from(format!("queue-row-{index}")))
+        .id(SharedString::from(format!("queue-row-wrap-{index}")))
         .w_full()
-        .h(size_px(68.0))
+        .h(size_px(HISTORY_ROW_H))
         .pb(space(SPACE_2))
         .child(
             div()
+                .id(SharedString::from(format!("queue-row-{index}")))
+                .relative()
                 .flex()
                 .w_full()
                 .h_full()
@@ -185,7 +184,9 @@ where
                 .child(
                     div()
                         .id(SharedString::from(format!("queue-{index}")))
-                        .aria_label(title.clone())
+                        .aria_label(full_title.clone())
+                        .group(row_group.clone())
+                        .relative()
                         .focusable()
                         .tab_stop(true)
                         .focus_visible(|style| style.border_1().border_color(theme.accent()))
@@ -207,39 +208,58 @@ where
                         .child(
                             div()
                                 .id(SharedString::from(format!("queue-thumb-{index}")))
+                                .aria_label(full_title.clone())
                                 .flex_none()
-                                .tooltip(move |_, cx| TextTooltip::view(title_tip.clone(), cx))
                                 .child(marker),
                         )
                         .child(
                             div()
                                 .flex()
-                                .flex_col()
                                 .flex_1()
                                 .min_w(size_px(0.0))
-                                .gap(space(SPACE_1))
+                                .items_center()
+                                .gap(space(SPACE_2))
+                                .overflow_hidden()
                                 .child(
+                                    // HTML-style single-line ellipsis.
                                     div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(space(SPACE_2))
+                                        .flex_1()
                                         .min_w(size_px(0.0))
-                                        .child(
-                                            div()
-                                                .min_w(size_px(0.0))
-                                                .text_size(font_size(FONT_BODY))
-                                                .text_color(if is_current {
-                                                    theme.text_primary()
-                                                } else {
-                                                    theme.text_secondary()
-                                                })
-                                                .whitespace_nowrap()
-                                                .overflow_hidden()
-                                                .text_ellipsis()
-                                                .child(title),
-                                        )
-                                        .child(kind_chip(kind_badge, is_video || is_stream, theme)),
-                                ),
+                                        .text_size(font_size(FONT_BODY))
+                                        .text_color(if is_current {
+                                            theme.text_primary()
+                                        } else {
+                                            theme.text_secondary()
+                                        })
+                                        .truncate()
+                                        .child(title),
+                                )
+                                .child(kind_chip(kind_badge, is_video || is_stream, theme)),
+                        )
+                        // Keep the tip inside the title/thumbnail hit area so it
+                        // never covers the four row action buttons. It opens to
+                        // the RIGHT of the thumbnail, inside the queue panel.
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("queue-title-tip-{index}")))
+                                .absolute()
+                                .left(tip_left)
+                                .right(space(SPACE_1))
+                                .top(size_px(0.0))
+                                .max_h(size_px(56.0))
+                                .overflow_hidden()
+                                .invisible()
+                                .group_hover(row_group, |style| style.visible())
+                                .px(space(SPACE_1))
+                                .py(space(SPACE_1))
+                                .line_height(size_px(16.0))
+                                .rounded(radius(RADIUS_SM))
+                                .bg(theme.bg_card())
+                                .border_1()
+                                .border_color(theme.border())
+                                .text_size(font_size(FONT_CAPTION))
+                                .text_color(theme.text_primary())
+                                .child(tip_body),
                         ),
                 )
                 .child(play_next)
@@ -251,17 +271,30 @@ where
 }
 
 fn filename_tooltip(title: &str) -> SharedString {
-    const MAX_CHARS: usize = 56;
-    let single_line = title.replace(['\r', '\n'], " ");
-    if single_line.chars().count() > MAX_CHARS {
-        format!(
-            "{}…",
-            single_line.chars().take(MAX_CHARS).collect::<String>()
-        )
-        .into()
-    } else {
-        single_line.into()
+    title.replace(['\r', '\n'], " ").into()
+}
+
+/// Queue rows are narrow and the in-row tip must not grow beyond the title
+/// column. Wrap at a conservative CJK-safe width and cap at three lines.
+fn format_queue_tooltip(title: &SharedString) -> SharedString {
+    const LINE_CHARS: usize = 11;
+    const MAX_LINES: usize = 3;
+    let flat = title.replace(['\r', '\n'], " ");
+    let chars: Vec<char> = flat.chars().collect();
+    let limit = LINE_CHARS * MAX_LINES;
+    let truncated = chars.len() > limit;
+    let take = if truncated { limit - 1 } else { chars.len() };
+    let mut body = String::new();
+    for (index, character) in chars.iter().take(take).enumerate() {
+        if index > 0 && index % LINE_CHARS == 0 {
+            body.push('\n');
+        }
+        body.push(*character);
     }
+    if truncated {
+        body.push('…');
+    }
+    body.into()
 }
 
 fn queue_action_button(
@@ -280,18 +313,19 @@ fn queue_action_button(
         .flex()
         .items_center()
         .justify_center()
-        .w(size_px(QUEUE_ACTION_HIT))
-        .h(size_px(QUEUE_ACTION_HIT))
+        .w(size_px(CONTROL_HIT))
+        .h(size_px(CONTROL_HIT))
         .rounded(radius(RADIUS_MD))
         .border_1()
         .border_color(theme.bg_tertiary())
+        .bg(theme.bg_tertiary())
         .opacity(if enabled { 1.0 } else { 0.3 })
         .tooltip(move |_, cx| TextTooltip::view(tooltip.clone(), cx))
         .when(enabled, |this| {
             this.focusable()
                 .tab_stop(true)
                 .focus_visible(|style| style.border_1().border_color(theme.accent()))
-                .hover(|style| style.bg(theme.bg_tertiary()))
+                .hover(|style| style.opacity(0.9))
                 .active(|style| style.opacity(0.75))
                 .cursor_pointer()
                 .on_click(on_click)
@@ -324,4 +358,20 @@ fn kind_chip(label: SharedString, is_video: bool, theme: Theme) -> AnyElement {
         })
         .child(label)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn should_wrap_and_elide_long_queue_tooltip_titles() {
+        let title: SharedString = format!("{}很长很长的视频文件名.mp4", "甲".repeat(40)).into();
+        let body = format_queue_tooltip(&title).to_string();
+        assert_eq!(body.lines().count(), 3);
+        assert!(body.ends_with('…'));
+        assert!(body.lines().all(|line| line.chars().count() <= 11));
+        let short: SharedString = "clip.mp4".into();
+        assert_eq!(format_queue_tooltip(&short), "clip.mp4");
+    }
 }

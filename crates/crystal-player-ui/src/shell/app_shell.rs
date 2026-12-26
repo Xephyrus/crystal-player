@@ -4,19 +4,20 @@ use crate::components::navigation::{build_nav_item, sidebar};
 use crate::components::player::{PlaybackControlHandlers, playback_controls};
 use crate::platform::{VideoHost, parent_hwnd_from_window};
 use crate::theme::Theme;
-use crate::views::{ContentHandlers, LibraryFilter, LibrarySort, render_section};
+use crate::views::{LibraryFilter, LibrarySort, render_section};
 use crystal_player_application::{
-    AppState, LibraryScanScope, MediaTrack, MediaTrackKind, NavigationSection, PlaybackCommand,
-    QueueLane, VideoTarget, WindowGeometry, has_video_extension, resolve_cover_path,
+    AppState, LibraryScanScope, LocalMediaMetadata, MediaTrack, MediaTrackKind, NavigationSection,
+    PlaybackCommand, QueueLane, VideoTarget, WindowGeometry, has_video_extension,
 };
 use crystal_player_common::resolve_demo_cover_path;
 use gpui::{
     Bounds, ClickEvent, Context, ExternalPaths, FocusHandle, Focusable, IntoElement, KeyBinding,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions,
-    Pixels, Point, Render, SharedString, Task, Window, div, point, prelude::*, px, size,
+    KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point,
+    Render, SharedString, Task, Window, div, point, prelude::*, px, size,
 };
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tracing::warn;
 
@@ -27,12 +28,6 @@ use super::shortcuts::{
     TogglePlayPause, VolumeDown, VolumeUp,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TrackDrag {
-    Progress,
-    Volume,
-}
-
 /// One floating status toast. Duplicate messages coalesce via `count`.
 #[derive(Debug, Clone)]
 pub(super) struct ToastItem {
@@ -40,6 +35,7 @@ pub(super) struct ToastItem {
     pub(super) message: String,
     pub(super) is_error: bool,
     pub(super) count: u32,
+    pub(super) created_at: Instant,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,15 +66,20 @@ pub struct AppShell {
     _file_pick_task: Task<()>,
     _subtitle_pick_task: Task<()>,
     _cover_task: Task<()>,
-    progress_bounds: Option<Bounds<Pixels>>,
-    volume_bounds: Option<Bounds<Pixels>>,
-    track_drag: Option<TrackDrag>,
-    /// Last pointer position observed while the primary button was held.
-    drag_last_position: Option<Point<Pixels>>,
-    /// Seek/volume click that arrived before the track canvas reported bounds.
-    pending_progress_pointer: Option<Point<Pixels>>,
-    pending_volume_pointer: Option<Point<Pixels>>,
-    last_seek_at: Option<Instant>,
+    /// Progress / volume scrub geometry and explicit drag state.
+    scrub: scrub::ScrubState,
+    /// Library search field hit box — outside clicks blur; inside clicks do not.
+    library_search_bounds: Option<Bounds<Pixels>>,
+    /// Text canvas bounds inside the search field (for caret hit-testing / IME).
+    library_search_text_bounds: Option<Bounds<Pixels>>,
+    /// Horizontal scroll (logical px) so long queries keep the caret in view.
+    library_search_scroll_x: f32,
+    /// Previous immersive-chrome active flag (scrub clear + focus restore on hide).
+    last_immersive_chrome_active: bool,
+    /// After OS file/folder dialogs, restore shell key context on the next paint.
+    restore_shell_focus: bool,
+    /// Cover / probe port cloned from composed application state.
+    local_metadata: Arc<dyn LocalMediaMetadata>,
     /// Per-path cover results for this app session (`None` = known miss).
     cover_cache: HashMap<std::path::PathBuf, Option<std::path::PathBuf>>,
     /// Path whose cover resolve task is currently running.
@@ -122,17 +123,26 @@ pub struct AppShell {
     next_toast_id: u64,
     toast_overflow: u32,
     last_seen_status: Option<String>,
+    /// Last painted bounds of the fullscreen toast stack (for right-sized HWND cutout).
+    toast_bounds: Option<Bounds<Pixels>>,
+    /// Dismisses expired toasts; replaced whenever the toast set changes.
+    _toast_dismiss_task: Task<()>,
+    /// When the current media load became pending (UI gate for cancel reveal).
+    load_pending_since: Option<Instant>,
 }
 
+/// Delay before the cancel-load control appears on a slow pending load.
+const CANCEL_LOAD_REVEAL_AFTER: Duration = Duration::from_secs(3);
+
 impl AppShell {
-    /// Creates a shell with freshly initialized application state.
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        let state = AppState::new();
+    /// Creates a shell around already-composed application state.
+    pub fn new(state: AppState, cx: &mut Context<Self>) -> Self {
         let last_windowed_bounds = state.settings().window_geometry.map(|geometry| Bounds {
             origin: point(px(geometry.x), px(geometry.y)),
             size: size(px(geometry.width), px(geometry.height)),
         });
         let last_window_maximized = state.settings().window_maximized;
+        let local_metadata = state.local_metadata();
         Self {
             state,
             focus_handle: cx.focus_handle(),
@@ -142,7 +152,7 @@ impl AppShell {
             library_search_selection: 0..0,
             library_search_reversed: false,
             library_search_marked_range: None,
-            search_caret_visible: true,
+            search_caret_visible: false,
             search_caret_phase_start: Instant::now(),
             search_caret_generation: 0,
             _search_caret_task: Task::ready(()),
@@ -154,13 +164,13 @@ impl AppShell {
             _file_pick_task: Task::ready(()),
             _subtitle_pick_task: Task::ready(()),
             _cover_task: Task::ready(()),
-            progress_bounds: None,
-            volume_bounds: None,
-            track_drag: None,
-            drag_last_position: None,
-            pending_progress_pointer: None,
-            pending_volume_pointer: None,
-            last_seek_at: None,
+            scrub: scrub::ScrubState::default(),
+            library_search_bounds: None,
+            library_search_text_bounds: None,
+            library_search_scroll_x: 0.0,
+            last_immersive_chrome_active: false,
+            restore_shell_focus: false,
+            local_metadata,
             cover_cache: HashMap::new(),
             cover_in_flight: None,
             video_host: None,
@@ -184,7 +194,27 @@ impl AppShell {
             next_toast_id: 1,
             toast_overflow: 0,
             last_seen_status: None,
+            toast_bounds: None,
+            _toast_dismiss_task: Task::ready(()),
+            load_pending_since: None,
         }
+    }
+
+    /// Tracks load-pending start so the cancel control can wait for a delay.
+    pub(super) fn sync_load_pending_since(&mut self, is_load_pending: bool) {
+        if is_load_pending {
+            if self.load_pending_since.is_none() {
+                self.load_pending_since = Some(Instant::now());
+            }
+        } else {
+            self.load_pending_since = None;
+        }
+    }
+
+    /// Whether the cancel-load control should be visible for the current pending load.
+    pub(super) fn show_cancel_load(&self) -> bool {
+        self.load_pending_since
+            .is_some_and(|since| since.elapsed() >= CANCEL_LOAD_REVEAL_AFTER)
     }
 
     /// Registers global playback keybindings on the application.
@@ -284,7 +314,7 @@ impl AppShell {
         if let Err(error) = self.state.dispatch_playback(command) {
             warn!(error = %error, "playback command failed");
         }
-        self.sync_status_toast();
+        self.sync_status_toast(cx);
         self.ensure_progress_pump(cx);
         if resolve_cover {
             self.schedule_cover_resolve(cx);
@@ -306,12 +336,47 @@ impl AppShell {
         cx.notify();
     }
 
-    fn clear_library_search(&mut self, cx: &mut Context<Self>) {
+    fn clear_library_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.library_query.clear();
-        self.library_search_active = false;
-        self.library_search_selection = 0..0;
-        self.library_search_reversed = false;
-        self.library_search_marked_range = None;
+        self.finish_library_search_input(window, cx);
+        cx.focus_self(window);
+    }
+
+    /// Shared navigation path: scrub clear on transport remount, blur sticky
+    /// search when leaving Library, restore shell key context focus.
+    pub(super) fn navigate_shell(
+        &mut self,
+        section: NavigationSection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let was_player = self.state.current_section() == NavigationSection::Player;
+        let will_player = section == NavigationSection::Player;
+        if was_player != will_player {
+            self.clear_track_scrub_state();
+        }
+        if section != NavigationSection::Library && self.library_search_active {
+            self.blur_library_search(window);
+        }
+        let previous = self.state.current_section();
+        self.state.navigate_to(section);
+        // Drop sticky Library/History banners when leaving those pages so they
+        // do not reappear later; keep them on same-page re-clicks and while
+        // moving Library ↔ History (both surfaces show the banner).
+        if previous != section {
+            let leaving_banner = matches!(
+                previous,
+                NavigationSection::Library | NavigationSection::History
+            );
+            let staying_on_banner = matches!(
+                section,
+                NavigationSection::Library | NavigationSection::History
+            );
+            if leaving_banner && !staying_on_banner {
+                self.state.clear_library_message();
+            }
+        }
+        cx.focus_self(window);
         cx.notify();
     }
 
@@ -364,8 +429,7 @@ impl AppShell {
         let shift = keystroke.modifiers.shift;
         match key {
             "escape" => {
-                self.library_query.clear();
-                self.library_search_active = false;
+                // Blur only — clearing a long filter via Esc is too easy to undo.
                 self.finish_library_search_input(window, cx);
             }
             "enter" => {
@@ -473,12 +537,13 @@ impl AppShell {
         }
         // Mark before spawn so scrub/dispatch storms do not re-enter lofty.
         self.cover_in_flight = Some(path.clone());
+        let metadata = Arc::clone(&self.local_metadata);
         self._cover_task = cx.spawn(async move |this, cx| {
             let path_for_work = path.clone();
             let thumbnail = cx
                 .background_executor()
                 .spawn(async move {
-                    let resolved = resolve_cover_path(&path_for_work);
+                    let resolved = metadata.resolve_cover_path(&path_for_work);
                     if resolved.is_some() {
                         return resolved;
                     }
@@ -505,61 +570,108 @@ impl AppShell {
 
     fn seek_from_position(
         &mut self,
-        bounds: Option<Bounds<Pixels>>,
         position: Point<Pixels>,
         throttle: bool,
+        dragging: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(bounds) = bounds else {
-            // First paint may not have reported canvas bounds yet; apply when
-            // on_bounds arrives with this pointer retained.
-            self.pending_progress_pointer = Some(position);
+        let Some(target) = self.scrub.resolve_progress(
+            position,
+            self.state.engine_duration(),
+            throttle,
+            Instant::now(),
+            dragging,
+        ) else {
             return;
         };
-        self.pending_progress_pointer = None;
-        let Some(duration) = self.state.engine_duration() else {
-            return;
-        };
-        if throttle
-            && self
-                .last_seek_at
-                .is_some_and(|at| at.elapsed() < Duration::from_millis(80))
-        {
-            return;
-        }
-        let ratio = track_ratio(bounds, position);
-        let target = Duration::from_secs_f64(duration.as_secs_f64() * f64::from(ratio));
-        self.last_seek_at = Some(Instant::now());
         self.dispatch_scrub(PlaybackCommand::Seek(target), cx);
     }
 
     fn volume_from_position(
         &mut self,
-        bounds: Option<Bounds<Pixels>>,
         position: Point<Pixels>,
+        dragging: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(bounds) = bounds else {
-            self.pending_volume_pointer = Some(position);
+        let Some(volume) = self.scrub.resolve_volume(position, dragging) else {
             return;
         };
-        self.pending_volume_pointer = None;
-        let volume = track_ratio(bounds, position);
         self.dispatch_scrub(PlaybackCommand::SetVolume(volume), cx);
     }
 
+    /// Drops progress / volume scrub geometry and in-flight pointer state.
+    ///
+    /// Fullscreen and maximize remount the transport at new coordinates; keeping
+    /// a prior pointer or drag would remap onto the new track and often clamp to
+    /// 100% volume / end-of-media.
+    pub(super) fn clear_track_scrub_state(&mut self) {
+        self.scrub.clear();
+    }
+
+    /// Applies a scrub release: pure clicks already acted on mouse-down; real
+    /// drags settle once more with mid-drag hit rules (vertical drift OK).
+    fn apply_scrub_release(&mut self, release: scrub::ScrubRelease, cx: &mut Context<Self>) {
+        if !release.should_settle {
+            return;
+        }
+        match release.target {
+            scrub::ScrubTarget::Progress => {
+                self.seek_from_position(release.position, false, true, cx);
+            }
+            scrub::ScrubTarget::Volume => {
+                self.volume_from_position(release.position, true, cx);
+            }
+        }
+    }
+
+    /// Global pointer move handler for an active scrub. Registered as a window
+    /// listener during paint, so it still runs when the pointer is over the
+    /// occluding immersive strip (where the root div is not the hovered hitbox).
+    pub(super) fn handle_scrub_pointer_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        cx: &mut Context<Self>,
+    ) {
+        if event.pressed_button != Some(MouseButton::Left) {
+            if let Some(release) = self.scrub.release_lost_capture() {
+                self.apply_scrub_release(release, cx);
+            }
+            return;
+        }
+        match self.scrub.active_target() {
+            Some(scrub::ScrubTarget::Progress) => {
+                self.scrub.note_move(event.position);
+                self.seek_from_position(event.position, true, true, cx);
+            }
+            Some(scrub::ScrubTarget::Volume) => {
+                self.scrub.note_move(event.position);
+                self.volume_from_position(event.position, true, cx);
+            }
+            None => {}
+        }
+    }
+
+    /// Global pointer release handler paired with [`Self::handle_scrub_pointer_move`].
+    pub(super) fn handle_scrub_pointer_up(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
+        if let Some(release) = self.scrub.release_at(event.position) {
+            self.apply_scrub_release(release, cx);
+        }
+    }
+
     fn apply_progress_bounds(&mut self, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
-        self.progress_bounds = Some(bounds);
-        if let Some(position) = self.pending_progress_pointer.take() {
-            self.seek_from_position(Some(bounds), position, false, cx);
+        if let Some(position) = self.scrub.apply_progress_bounds(bounds) {
+            self.seek_from_position(position, false, false, cx);
         }
     }
 
     fn apply_volume_bounds(&mut self, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
-        self.volume_bounds = Some(bounds);
-        if let Some(position) = self.pending_volume_pointer.take() {
-            self.volume_from_position(Some(bounds), position, cx);
+        if let Some(position) = self.scrub.apply_volume_bounds(bounds) {
+            self.volume_from_position(position, false, cx);
         }
+    }
+
+    pub(super) fn apply_library_search_bounds(&mut self, bounds: Bounds<Pixels>) {
+        self.library_search_bounds = Some(bounds);
     }
 
     fn begin_open_files(&mut self, cx: &mut Context<Self>) {
@@ -571,17 +683,20 @@ impl AppShell {
         });
         self._file_pick_task = cx.spawn(async move |this, cx| {
             let outcome = receiver.await;
-            let _ = this.update(cx, |this, cx| match outcome {
-                Ok(Ok(Some(paths))) => {
-                    this.dispatch(PlaybackCommand::OpenPaths(paths), cx);
+            let _ = this.update(cx, |this, cx| {
+                this.restore_shell_focus = true;
+                match outcome {
+                    Ok(Ok(Some(paths))) => {
+                        this.dispatch(PlaybackCommand::OpenPaths(paths), cx);
+                    }
+                    Ok(Ok(None)) => cx.notify(),
+                    Ok(Err(error)) => {
+                        this.state
+                            .set_library_message(crate::i18n::file_picker_failed(error));
+                        cx.notify();
+                    }
+                    Err(_canceled) => cx.notify(),
                 }
-                Ok(Ok(None)) => {}
-                Ok(Err(error)) => {
-                    this.state
-                        .set_library_message(crate::i18n::file_picker_failed(error));
-                    cx.notify();
-                }
-                Err(_canceled) => {}
             });
         });
     }
@@ -595,19 +710,22 @@ impl AppShell {
         });
         self._subtitle_pick_task = cx.spawn(async move |this, cx| {
             let outcome = receiver.await;
-            let _ = this.update(cx, |this, cx| match outcome {
-                Ok(Ok(Some(paths))) => {
-                    if let Some(path) = paths.into_iter().next() {
-                        this.dispatch(PlaybackCommand::AddSubtitleFile(path), cx);
+            let _ = this.update(cx, |this, cx| {
+                this.restore_shell_focus = true;
+                match outcome {
+                    Ok(Ok(Some(paths))) => {
+                        if let Some(path) = paths.into_iter().next() {
+                            this.dispatch(PlaybackCommand::AddSubtitleFile(path), cx);
+                        }
                     }
+                    Ok(Ok(None)) => cx.notify(),
+                    Ok(Err(error)) => {
+                        this.state
+                            .set_library_message(crate::i18n::file_picker_failed(error));
+                        cx.notify();
+                    }
+                    Err(_) => cx.notify(),
                 }
-                Ok(Ok(None)) => {}
-                Ok(Err(error)) => {
-                    this.state
-                        .set_library_message(crate::i18n::file_picker_failed(error));
-                    cx.notify();
-                }
-                Err(_) => {}
             });
         });
     }
@@ -644,22 +762,25 @@ impl AppShell {
         });
         self._folder_pick_task = cx.spawn(async move |this, cx| {
             let outcome = receiver.await;
-            let _ = this.update(cx, |this, cx| match outcome {
-                Ok(Ok(Some(paths))) => {
-                    if let Some(path) = paths.into_iter().next() {
-                        this.dispatch(
-                            PlaybackCommand::ScanLibrary(LibraryScanScope::Folder(path)),
-                            cx,
-                        );
+            let _ = this.update(cx, |this, cx| {
+                this.restore_shell_focus = true;
+                match outcome {
+                    Ok(Ok(Some(paths))) => {
+                        if let Some(path) = paths.into_iter().next() {
+                            this.dispatch(
+                                PlaybackCommand::ScanLibrary(LibraryScanScope::Folder(path)),
+                                cx,
+                            );
+                        }
                     }
+                    Ok(Ok(None)) => cx.notify(),
+                    Ok(Err(error)) => {
+                        this.state
+                            .set_library_message(crate::i18n::file_picker_failed(error));
+                        cx.notify();
+                    }
+                    Err(_canceled) => cx.notify(),
                 }
-                Ok(Ok(None)) => {}
-                Ok(Err(error)) => {
-                    this.state
-                        .set_library_message(crate::i18n::file_picker_failed(error));
-                    cx.notify();
-                }
-                Err(_canceled) => {}
             });
         });
     }
@@ -681,15 +802,6 @@ impl AppShell {
 
 fn this_is_scanning(state: &mut AppState) -> bool {
     state.playback_snapshot().is_scanning
-}
-
-fn track_ratio(bounds: Bounds<Pixels>, position: Point<Pixels>) -> f32 {
-    let width: f32 = bounds.size.width.into();
-    if width <= f32::EPSILON {
-        return 0.0;
-    }
-    let x: f32 = (position.x - bounds.origin.x).into();
-    (x / width).clamp(0.0, 1.0)
 }
 
 fn next_audio_track_id(tracks: &[MediaTrack]) -> Option<i64> {
@@ -755,25 +867,17 @@ impl Drop for AppShell {
 }
 
 mod chrome;
+mod content_handlers;
 mod render;
+mod scrub;
 mod search_input;
 mod toast;
 mod video;
 
 #[cfg(test)]
 mod tests {
-    use super::{next_audio_track_id, next_subtitle_track_selection, track_ratio};
+    use super::{next_audio_track_id, next_subtitle_track_selection};
     use crystal_player_application::{MediaTrack, MediaTrackKind};
-    use gpui::{bounds, point, px, size};
-
-    #[test]
-    fn should_compute_track_ratio_from_pointer() {
-        let track = bounds(point(px(10.0), px(0.0)), size(px(100.0), px(10.0)));
-        assert!((track_ratio(track, point(px(10.0), px(0.0))) - 0.0).abs() < 0.001);
-        assert!((track_ratio(track, point(px(60.0), px(0.0))) - 0.5).abs() < 0.001);
-        assert!((track_ratio(track, point(px(110.0), px(0.0))) - 1.0).abs() < 0.001);
-        assert!((track_ratio(track, point(px(0.0), px(0.0))) - 0.0).abs() < 0.001);
-    }
 
     fn track(id: i64, kind: MediaTrackKind, selected: bool) -> MediaTrack {
         MediaTrack {

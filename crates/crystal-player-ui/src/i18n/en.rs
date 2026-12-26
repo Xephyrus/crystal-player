@@ -124,6 +124,8 @@ pub const PROMPT_ADD_SUBTITLE: &str = "Choose subtitle file";
 pub const TRACK_AUDIO: &str = "Audio";
 pub const TRACK_SUBTITLE: &str = "Subtitles";
 pub const SUBTITLE_OFF: &str = "Subtitles: off";
+/// Suffix appended to external (file) track labels.
+pub const TRACK_EXTERNAL_SUFFIX: &str = " · ext";
 pub const BTN_ADD_SUBTITLE: &str = "Load subtitles";
 pub const TIP_CYCLE_AUDIO_TRACK: &str = "Switch audio track";
 pub const TIP_CYCLE_SUBTITLE_TRACK: &str = "Switch subtitle track";

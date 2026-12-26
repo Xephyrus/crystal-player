@@ -32,7 +32,7 @@ pub enum PlaybackCommand {
     CancelLoad,
     /// Toggle between play and pause.
     TogglePlayPause,
-    /// Seek to an absolute position.
+    /// Seek to an absolute position (frame-accurate).
     Seek(Duration),
     /// Seek by a signed offset (clamped to media bounds).
     SeekBy(i64),

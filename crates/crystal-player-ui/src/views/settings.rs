@@ -5,8 +5,8 @@ use crate::components::common::TextTooltip;
 use crate::components::icons::{ICON_SIZE, IconName, icon};
 use crate::i18n;
 use crate::theme::{
-    FONT_BODY, FONT_BRAND, FONT_CAPTION, RADIUS_MD, SPACE_2, SPACE_3, SPACE_4, SPACE_6, Theme,
-    font_size, radius, size_px, space,
+    FONT_BODY, FONT_BRAND, FONT_CAPTION, RADIUS_MD, SETTINGS_APPEARANCE_HIT, SETTINGS_CHOICE_MIN_W,
+    SPACE_2, SPACE_3, SPACE_4, SPACE_6, Theme, font_size, radius, size_px, space,
 };
 use crystal_player_application::diagnostics::{AppDiagnostics, app_diagnostics};
 use crystal_player_application::{
@@ -321,7 +321,7 @@ fn text_choice(
         } else {
             theme.text_primary()
         })
-        .min_w(size_px(120.0))
+        .min_w(size_px(SETTINGS_CHOICE_MIN_W))
         .text_center()
         .cursor_pointer()
         .hover(|style| style.opacity(0.9))
@@ -357,8 +357,8 @@ fn appearance_icon(
         .flex()
         .items_center()
         .justify_center()
-        .w(size_px(44.0))
-        .h(size_px(44.0))
+        .w(size_px(SETTINGS_APPEARANCE_HIT))
+        .h(size_px(SETTINGS_APPEARANCE_HIT))
         .rounded(radius(RADIUS_MD))
         .bg(background)
         .border_1()

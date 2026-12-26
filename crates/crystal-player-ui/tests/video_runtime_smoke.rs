@@ -13,7 +13,7 @@
 use crystal_player_application::VideoTarget;
 use crystal_player_domain::MediaSource;
 use crystal_player_engine::create_default_engine;
-use crystal_player_ui::platform::VideoHost;
+use crystal_player_ui::platform::{OverlayCutouts, VideoHost};
 use gpui::{bounds, point, px, size};
 use std::env;
 use std::thread;
@@ -85,7 +85,7 @@ fn should_embed_real_mpv_video_into_video_host_hwnd() {
     let mut host = VideoHost::create(parent.0.0 as u64).expect("create video host child");
     let host_bounds = bounds(point(px(0.0), px(0.0)), size(px(320.0), px(180.0)));
     assert!(
-        host.set_bounds(host_bounds, 1.0, true, 0.0)
+        host.set_bounds(host_bounds, 1.0, true, OverlayCutouts::default())
             .expect("show video host")
     );
 
@@ -157,7 +157,7 @@ fn should_embed_real_mpv_video_into_video_host_hwnd() {
     engine.stop().expect("stop lavfi video");
 
     assert!(
-        host.set_bounds(host_bounds, 1.0, false, 0.0)
+        host.set_bounds(host_bounds, 1.0, false, OverlayCutouts::default())
             .expect("hide video host")
     );
     drop(host);

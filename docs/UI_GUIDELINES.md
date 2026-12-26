@@ -51,9 +51,7 @@ Colors (dark default):
 
 Spacing is a **4px grid** (`SPACE_1` … `SPACE_10`). Radii: SM 6 / MD 8 / LG 12 / XL 16.
 
-Do not scatter hard-coded colors or spacing in views; map tokens through `Theme` helpers to GPUI types.
-
-Known debt: a few controls still use raw pixel literals (e.g. `px(10.0)`, `size_px(44.0)`, `size_px(280.0)`); moving them into named size/spacing tokens is follow-up work.
+Do not scatter hard-coded colors or spacing in views; map tokens through `Theme` helpers to GPUI types. Prefer named size tokens in `theme/sizes.rs` (and spacing/radius/typography) over raw `px` / `size_px` literals in shell and components; `size_px(0.0)` flex mins and unit-test geometry are fine.
 
 ## Components
 
@@ -97,9 +95,9 @@ Brand / errors / thumbnails (latest pass): the sidebar wordmark is per-glyph gra
 
 Missing local files: playing / resuming a library or history item first checks the local path; a missing file removes matching library/history rows and resume state, queues SQLite deletion via `RemoveMediaByPath` / `DeleteHistory`, and reports localized `MissingFile`. `library-reveal-{id}` (Lucide `FolderOpen`) in Library/Favorites reveals the file in Explorer; if the path has disappeared the same cleanup runs instead. Video current-frame cover capture uses `player-capture-cover` (Lucide Camera) -> `CaptureFrameAsCover` -> mpv `screenshot-to-file <png> video`, stores a PNG under the app cover cache and persists via `SetThumbnail`.
 
-Placeholders / queue hover: `resources/images/thumb-video.png` and `thumb-audio.png` are 256×256 optimized RGBA PNGs generated from logo.png / sound.png with transparent margins preserved (corner alpha 0), used for missing list covers and for the idle Player 200px triangle-logo placeholder. Queue thumbnail wrappers (`queue-thumb-{index}`) show the filename on hover, capped at 56 characters with `…`.
+Placeholders / queue hover: `resources/images/thumb-video.png` and `thumb-audio.png` are 256×256 optimized RGBA PNGs generated from logo.png / sound.png with transparent margins preserved (corner alpha 0), used for missing list covers and for the idle Player 200px triangle-logo placeholder. Queue rows show the filename in an in-panel hover tip (`queue-title-tip-{index}`) inside the thumbnail/title select area, anchored to the RIGHT of the 44px thumbnail and aligned with the title column. The tip is bounded to the title area (never covers the four action buttons), capped at 56px height / 3 lines × 11 chars with `…` overflow elision, and always opens toward the queue content instead of using GPUI's native tooltip (which flips left into the video stage near the right edge). The thumbnail/title keep the full filename in `aria_label`.
 
-Seek: libmpv sets `hr-seek=yes` and `hr-seek-framedrop=no`; Seek sends `seek <seconds> absolute+exact` (frame-accurate, lets libmpv flush decoders) instead of writing `time-pos`.
+Seek: libmpv sets `hr-seek=yes` and `hr-seek-framedrop=yes` (drop frames before the target so they are not painted into the HWND). Seeks send `seek <seconds> absolute+exact`. Decoder flush is owned by libmpv — the app does not call FFmpeg `avcodec_flush_buffers` directly. Video presents via HWND `vo=gpu`, not GPUI `RenderImage`.
 
 Latest issues pass: video scan now probes real duration (`probe_video_duration`: Windows Shell `PKEY_Media_Duration`, ffmpeg banner fallback) and startup backfills existing video rows with `duration IS NULL`; `RemoveLibraryItem` unregisters a library row without touching the file (Trash button `library-remove-{id}` in Library/Favorites, history kept); `PlaybackAdvanceMode::Loop` wraps to the first queue item at EOF; the Library search field uses GPUI `EntityInputHandler` + paint-time `window.handle_input` for Chinese IME and caret/selection (do not insert `key_char` again in keydown; the painted caret blinks 530ms on/off, resets to visible on edits/moves, and hides while a selection exists; the 36px search card follows HTML input focus semantics: bg_card + accent border and blinking caret only while focused, plain border/bg + static text on blur while the value/filter is retained; placeholder and value share FONT_CAPTION 12px in a fixed 18px line box vertically centered, with a 16px search icon and inline 24px clear button); the titlebar wordmark is plain `text_secondary()` while only the sidebar keeps the gradient; light mode uses a darker accent (`LIGHT_ACCENT=#2E6BD6`), darker text/border tokens and `theme.on_accent()` white foreground for accent backgrounds, with a dark-cyan→slate gradient on the light sidebar wordmark.
 

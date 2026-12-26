@@ -71,7 +71,7 @@ $volumeRoot = [System.IO.Path]::GetPathRoot($OutputDir).TrimEnd("\")
 if ($OutputDir -eq $rootFull -or $OutputDir -eq $volumeRoot -or $OutputDir.Length -le 3) {
     throw "refusing to clean unsafe OutputDir: $OutputDir"
 }
-$zipPath = Join-Path (Split-Path -Parent $OutputDir) ("CrystalPlayer-$version-windows-x64.zip")
+$zipPath = Join-Path (Split-Path -Parent $OutputDir) ("player-$version-windows-x64.zip")
 if (-not $NoZip -and (Test-Path -LiteralPath $zipPath)) {
     Remove-Item -LiteralPath $zipPath -Force
 }
@@ -82,7 +82,7 @@ New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
 
 if (-not $SkipBuild) {
     . (Join-Path $PSScriptRoot "setup-mpv-windows.ps1")
-    cargo build -p crystal-player-app --release --features mpv
+    cargo build -p crystal-player-app --release --features mpv --locked
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 

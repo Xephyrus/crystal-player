@@ -1,6 +1,7 @@
 //! Media library and playback-history models and ports.
 
 use crate::media::MediaItem;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use thiserror::Error;
@@ -173,6 +174,106 @@ pub enum LibraryError {
     MissingFile(PathBuf),
 }
 
+/// Which phase a library folder scan is currently in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScanPhase {
+    /// Walking directories and collecting audio/video candidates.
+    Enumerating,
+    /// Probing candidate files for metadata.
+    Probing,
+}
+
+/// Coalescable progress snapshot emitted by a background folder scan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScanProgress {
+    /// Current scan phase.
+    pub phase: ScanPhase,
+    /// Candidates found so far (or the total once probing starts).
+    pub candidates: usize,
+    /// Candidate files already processed while probing.
+    pub processed: usize,
+    /// File or directory currently being inspected.
+    pub current_path: Option<PathBuf>,
+}
+
+impl Default for ScanProgress {
+    fn default() -> Self {
+        Self {
+            phase: ScanPhase::Enumerating,
+            candidates: 0,
+            processed: 0,
+            current_path: None,
+        }
+    }
+}
+
+/// Folder-walk + metadata probe port (runs off the UI thread).
+pub trait MediaScanner: Send + Sync {
+    /// Scans `root` while reporting coarse progress and honoring cancel.
+    fn scan_folder_with_progress(
+        &self,
+        root: &Path,
+        fingerprints: &HashMap<String, (u64, i64)>,
+        on_progress: &mut dyn FnMut(&ScanProgress),
+        should_cancel: &dyn Fn() -> bool,
+    ) -> ScanReport;
+}
+
+/// Local-file metadata / cover-art port (probe, resolve, capture destination).
+pub trait LocalMediaMetadata: Send + Sync {
+    /// Probes one local media path into a [`ScannedMedia`] row when possible.
+    fn probe_local_media(&self, path: &Path) -> Option<ScannedMedia>;
+    /// Resolves a cover/thumbnail path for a local media file.
+    fn resolve_cover_path(&self, media_path: &Path) -> Option<PathBuf>;
+    /// Prepares a writable path for capturing the current video frame as cover.
+    fn prepare_video_capture_cover_path(&self, media_path: &Path) -> Option<PathBuf>;
+}
+
+/// No-op [`MediaScanner`] for tests and engine-only construction.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NullMediaScanner;
+
+impl MediaScanner for NullMediaScanner {
+    fn scan_folder_with_progress(
+        &self,
+        _root: &Path,
+        _fingerprints: &HashMap<String, (u64, i64)>,
+        _on_progress: &mut dyn FnMut(&ScanProgress),
+        _should_cancel: &dyn Fn() -> bool,
+    ) -> ScanReport {
+        ScanReport {
+            scanned_files: 0,
+            skipped_files: 0,
+            unchanged_files: 0,
+            seen_paths: Vec::new(),
+            items: Vec::new(),
+            errors: Vec::new(),
+            // A no-op port must never authorize prune: an empty `seen_paths`
+            // with a "complete inventory" flag would delete every row under
+            // the scan root.
+            inventory_complete: false,
+        }
+    }
+}
+
+/// No-op [`LocalMediaMetadata`] for tests and engine-only construction.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NullLocalMediaMetadata;
+
+impl LocalMediaMetadata for NullLocalMediaMetadata {
+    fn probe_local_media(&self, _path: &Path) -> Option<ScannedMedia> {
+        None
+    }
+
+    fn resolve_cover_path(&self, _media_path: &Path) -> Option<PathBuf> {
+        None
+    }
+
+    fn prepare_video_capture_cover_path(&self, _media_path: &Path) -> Option<PathBuf> {
+        None
+    }
+}
+
 /// Persistence port for the local media library and playback history.
 ///
 /// Implementations must be safe to share across the UI and scanner threads
@@ -199,6 +300,13 @@ pub trait MediaLibrary: Send + Sync {
     /// Used by the background thumbnail backfill without re-probing metadata
     /// (which would erase a known duration for video containers).
     fn update_thumbnail_path(
+        &self,
+        source_path: &Path,
+        thumbnail: Option<&Path>,
+    ) -> Result<(), LibraryError>;
+    /// Stores a user-selected thumbnail and marks it as custom so automated
+    /// scanner/probe refreshes never overwrite it.
+    fn set_user_thumbnail_path(
         &self,
         source_path: &Path,
         thumbnail: Option<&Path>,
@@ -257,5 +365,16 @@ mod tests {
         assert_eq!(item.duration, Some(Duration::from_secs(42)));
         assert_eq!(item.thumbnail, Some(PathBuf::from("F:/media/cover.png")));
         assert_eq!(item.source, crate::MediaSource::File(media.source_path));
+    }
+
+    #[test]
+    fn null_scanner_must_not_authorize_prune() {
+        let report = NullMediaScanner.scan_folder_with_progress(
+            Path::new("F:/media"),
+            &HashMap::new(),
+            &mut |_| {},
+            &|| false,
+        );
+        assert!(!report.inventory_complete);
     }
 }

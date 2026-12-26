@@ -25,7 +25,7 @@ fn should_validate_http_urls_for_open_url() {
 fn should_open_paths_and_play_first_audio_file() {
     let path = resolve_demo_media_path().expect("demo path");
     let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
-    let mut state = AppState::with_engine_and_library(Box::new(MockEngine::new()), library.clone());
+    let mut state = with_fs_library(Box::new(MockEngine::new()), library.clone());
     state
         .execute_playback(PlaybackCommand::OpenPaths(vec![
             path.clone(),
@@ -110,6 +110,10 @@ impl MediaEngine for RejectTxtEngine {
         self.inner.stop()
     }
 
+    fn clear_media(&mut self) -> Result<(), EngineError> {
+        self.inner.clear_media()
+    }
+
     fn seek(&mut self, position: Duration) -> Result<(), EngineError> {
         self.inner.seek(position)
     }
@@ -173,8 +177,7 @@ fn should_skip_leading_unplayable_file_and_open_next() {
     fs::write(&reject, b"not audio").expect("write txt");
 
     let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
-    let mut state =
-        AppState::with_engine_and_library(Box::new(RejectTxtEngine::new()), library.clone());
+    let mut state = with_fs_library(Box::new(RejectTxtEngine::new()), library.clone());
     state
         .execute_playback(PlaybackCommand::OpenPaths(vec![
             reject.clone(),
@@ -226,6 +229,10 @@ impl MediaEngine for RejectPathEngine {
 
     fn stop(&mut self) -> Result<(), EngineError> {
         self.inner.stop()
+    }
+
+    fn clear_media(&mut self) -> Result<(), EngineError> {
+        self.inner.clear_media()
     }
 
     fn seek(&mut self, position: Duration) -> Result<(), EngineError> {
@@ -291,7 +298,7 @@ fn should_skip_leading_audio_file_when_engine_load_fails() {
     fs::copy(&demo, &bad).expect("copy wav with audio extension");
 
     let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
-    let mut state = AppState::with_engine_and_library(
+    let mut state = with_fs_library(
         Box::new(RejectPathEngine::new(absolute_library_path(&bad))),
         library,
     );

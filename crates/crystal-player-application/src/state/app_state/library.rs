@@ -67,10 +67,16 @@ impl AppState {
             .collect()
     }
 
-    /// Builds one normalized-path → thumbnail map per snapshot so history and
-    /// queue views do not linearly scan the whole library for every row.
-    pub(super) fn library_thumbnail_lookup(&self) -> HashMap<String, Option<PathBuf>> {
-        self.library_cache
+    /// Precomputed normalized-path → thumbnail map; refreshed together with
+    /// the library view cache so hot snapshot paths do not rescan the library.
+    pub(super) fn library_thumbnail_lookup(&self) -> &HashMap<String, Option<PathBuf>> {
+        &self.thumbnail_lookup_cache
+    }
+
+    pub(super) fn refresh_library_view_cache(&mut self) {
+        self.library_view_cache = self.library_views().into();
+        self.thumbnail_lookup_cache = self
+            .library_cache
             .iter()
             .map(|media| {
                 (
@@ -78,11 +84,7 @@ impl AppState {
                     media.thumbnail.clone(),
                 )
             })
-            .collect()
-    }
-
-    pub(super) fn refresh_library_view_cache(&mut self) {
-        self.library_view_cache = self.library_views().into();
+            .collect();
     }
 
     pub(super) fn refresh_history_view_cache(&mut self) {
@@ -121,6 +123,7 @@ impl AppState {
         let progress = Arc::new(Mutex::new(ScanProgressView::default()));
         let thread_cancel = cancel.clone();
         let thread_progress = progress.clone();
+        let scanner = Arc::clone(&self.media_scanner);
         std::thread::Builder::new()
             .name("crystal-library-scan".into())
             .spawn(move || {
@@ -135,15 +138,15 @@ impl AppState {
                             ))
                         })
                         .collect();
-                    let report = scan_media_folder_with_progress(
+                    let report = scanner.scan_folder_with_progress(
                         &thread_root,
                         &fingerprints,
-                        |event| {
+                        &mut |event| {
                             if let Ok(mut snapshot) = thread_progress.lock() {
                                 *snapshot = scan_progress_view(event);
                             }
                         },
-                        || thread_cancel.load(Ordering::Relaxed),
+                        &|| thread_cancel.load(Ordering::Relaxed),
                     );
                     if thread_cancel.load(Ordering::Relaxed) {
                         return Ok(ScanCompletion {
@@ -334,7 +337,9 @@ impl AppState {
         if !self.engine.has_video_track() && !has_video_extension(&path) {
             return Err(EngineError::InvalidState("current media has no video".into()).into());
         }
-        let destination = crystal_player_infrastructure::prepare_video_capture_cover_path(&path)
+        let destination = self
+            .local_metadata
+            .prepare_video_capture_cover_path(&path)
             .ok_or_else(|| {
                 EngineError::PlaybackFailed("cover cache directory is unavailable".into())
             })?;
@@ -602,21 +607,64 @@ impl AppState {
 
     pub(super) fn apply_saved_resume_position(&mut self) {
         let Some(media) = self.engine.current_media() else {
+            self.pending_stream_resume = None;
             return;
         };
+        if !matches!(
+            self.engine.get_state(),
+            PlaybackState::Playing | PlaybackState::Paused | PlaybackState::Buffering
+        ) {
+            self.pending_stream_resume = None;
+            return;
+        }
         let key = resume_key_for_source(&media.source);
-        if let Some(position) = self.resume_positions.get(&key).copied() {
-            let is_stream = matches!(&media.source, MediaSource::Url(_));
-            if should_resume(position, self.engine.get_duration(), is_stream) {
-                if let Err(error) = self.engine.seek(position) {
-                    warn!(%error, key = %key.display(), "failed to seek to saved resume position");
+        let is_stream = matches!(&media.source, MediaSource::Url(_));
+        let duration = self.engine.get_duration();
+
+        // A pending resume is an immutable snapshot of the original target.
+        // Never re-read the mutable resume map here: autosave / pause may have
+        // overwritten it with the current playback position while duration was
+        // still unknown. If history was cleared meanwhile, cancel the pending
+        // target instead of seeking to stale data.
+        let pending = self.pending_stream_resume.take().filter(|pending| {
+            sources_match(&pending.source, &media.source)
+                && self.resume_positions.contains_key(&key)
+        });
+        let position = if let Some(pending) = pending {
+            if is_stream && duration.is_none() {
+                self.pending_stream_resume = Some(pending);
+                return;
+            }
+            pending.target
+        } else {
+            let Some(position) = self.resume_positions.get(&key).copied() else {
+                self.pending_stream_resume = None;
+                return;
+            };
+            if is_stream && duration.is_none() {
+                if should_resume(position, None, false) {
+                    self.pending_stream_resume = Some(PendingStreamResume {
+                        source: media.source.clone(),
+                        target: position,
+                    });
                 }
+                return;
+            }
+            position
+        };
+        self.pending_stream_resume = None;
+        if should_resume(position, duration, is_stream) {
+            if let Err(error) = self.engine.seek(position) {
+                warn!(%error, key = %key.display(), "failed to seek to saved resume position");
             }
         }
     }
 
     /// Persists the current position for file/URL playback (best effort, async).
     pub(super) fn persist_current_progress(&mut self) {
+        if self.pending_stream_resume.is_some() {
+            return;
+        }
         let Some(progress) = self.current_progress_payload() else {
             return;
         };
@@ -627,6 +675,9 @@ impl AppState {
     }
 
     pub(super) fn persist_current_progress_sync(&mut self) {
+        if self.pending_stream_resume.is_some() {
+            return;
+        }
         let Some(progress) = self.current_progress_payload() else {
             return;
         };
@@ -640,6 +691,9 @@ impl AppState {
     /// less likely to lose the last position, without blocking for the full
     /// Drop timeout when the worker is wedged.
     pub(super) fn persist_current_progress_brief(&mut self) {
+        if self.pending_stream_resume.is_some() {
+            return;
+        }
         let Some(progress) = self.current_progress_payload() else {
             return;
         };

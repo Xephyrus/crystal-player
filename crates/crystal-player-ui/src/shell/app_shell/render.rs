@@ -8,11 +8,14 @@ use crate::shell::shortcuts::{
     StopPlayback, ToggleFullscreen, ToggleMute, TogglePlayPause, VolumeDown, VolumeUp,
 };
 use crate::theme::size_px;
+use gpui::{DispatchPhase, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, canvas};
 
 impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let snapshot = self.state.playback_snapshot();
-        self.sync_status_toast();
+        self.sync_load_pending_since(snapshot.is_load_pending);
+        let show_cancel_load = self.show_cancel_load();
+        self.sync_status_toast(cx);
         if self.library_search_active && !self.focus_handle.is_focused(window) {
             self.blur_library_search(window);
         }
@@ -49,10 +52,21 @@ impl Render for AppShell {
         let is_fullscreen = window.is_fullscreen();
         let search_typing = self.is_library_search_typing();
 
+        if self.restore_shell_focus {
+            self.restore_shell_focus = false;
+            cx.focus_self(window);
+        }
+
         self.note_window_geometry(window, cx);
         if is_fullscreen {
-            self.update_immersive_chrome_hotzone(window.mouse_position(), true, cx);
+            self.update_immersive_chrome_hotzone(
+                window.mouse_position(),
+                true,
+                window.bounds(),
+                cx,
+            );
         }
+        self.sync_immersive_chrome_lifecycle(window, cx);
         self.handle_video_target_result(cx);
         self.ensure_progress_pump(cx);
         // ensure_progress_pump builds another snapshot (which may poll a reply
@@ -66,9 +80,8 @@ impl Render for AppShell {
             nav_items.push(build_nav_item(
                 section,
                 is_active,
-                cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                    this.state.navigate_to(section);
-                    cx.notify();
+                cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.navigate_shell(section, window, cx);
                 }),
             ));
         }
@@ -98,9 +111,10 @@ impl Render for AppShell {
             on_toggle: {
                 let weak = weak.clone();
                 Rc::new(
-                    move |_event: &ClickEvent, _window: &mut Window, app: &mut gpui::App| {
+                    move |_event: &ClickEvent, window: &mut Window, app: &mut gpui::App| {
                         let _ = weak.update(app, |this, cx| {
                             this.dispatch(PlaybackCommand::TogglePlayPause, cx);
+                            cx.focus_self(window);
                         });
                     },
                 )
@@ -108,9 +122,10 @@ impl Render for AppShell {
             on_stop: {
                 let weak = weak.clone();
                 Rc::new(
-                    move |_event: &ClickEvent, _window: &mut Window, app: &mut gpui::App| {
+                    move |_event: &ClickEvent, window: &mut Window, app: &mut gpui::App| {
                         let _ = weak.update(app, |this, cx| {
                             this.dispatch(PlaybackCommand::Stop, cx);
+                            cx.focus_self(window);
                         });
                     },
                 )
@@ -118,9 +133,10 @@ impl Render for AppShell {
             on_load_demo: {
                 let weak = weak.clone();
                 Rc::new(
-                    move |_event: &ClickEvent, _window: &mut Window, app: &mut gpui::App| {
+                    move |_event: &ClickEvent, window: &mut Window, app: &mut gpui::App| {
                         let _ = weak.update(app, |this, cx| {
                             this.dispatch(PlaybackCommand::LoadDemo, cx);
+                            cx.focus_self(window);
                         });
                     },
                 )
@@ -128,9 +144,10 @@ impl Render for AppShell {
             on_previous: {
                 let weak = weak.clone();
                 Rc::new(
-                    move |_event: &ClickEvent, _window: &mut Window, app: &mut gpui::App| {
+                    move |_event: &ClickEvent, window: &mut Window, app: &mut gpui::App| {
                         let _ = weak.update(app, |this, cx| {
                             this.dispatch(PlaybackCommand::PlayPrevious, cx);
+                            cx.focus_self(window);
                         });
                     },
                 )
@@ -138,9 +155,10 @@ impl Render for AppShell {
             on_next: {
                 let weak = weak.clone();
                 Rc::new(
-                    move |_event: &ClickEvent, _window: &mut Window, app: &mut gpui::App| {
+                    move |_event: &ClickEvent, window: &mut Window, app: &mut gpui::App| {
                         let _ = weak.update(app, |this, cx| {
                             this.dispatch(PlaybackCommand::PlayNext, cx);
+                            cx.focus_self(window);
                         });
                     },
                 )
@@ -148,9 +166,10 @@ impl Render for AppShell {
             on_seek_back: {
                 let weak = weak.clone();
                 Rc::new(
-                    move |_event: &ClickEvent, _window: &mut Window, app: &mut gpui::App| {
+                    move |_event: &ClickEvent, window: &mut Window, app: &mut gpui::App| {
                         let _ = weak.update(app, |this, cx| {
                             this.dispatch(PlaybackCommand::SeekBy(-10), cx);
+                            cx.focus_self(window);
                         });
                     },
                 )
@@ -158,9 +177,10 @@ impl Render for AppShell {
             on_seek_forward: {
                 let weak = weak.clone();
                 Rc::new(
-                    move |_event: &ClickEvent, _window: &mut Window, app: &mut gpui::App| {
+                    move |_event: &ClickEvent, window: &mut Window, app: &mut gpui::App| {
                         let _ = weak.update(app, |this, cx| {
                             this.dispatch(PlaybackCommand::SeekBy(10), cx);
+                            cx.focus_self(window);
                         });
                     },
                 )
@@ -168,9 +188,10 @@ impl Render for AppShell {
             on_toggle_mute: {
                 let weak = weak.clone();
                 Rc::new(
-                    move |_event: &ClickEvent, _window: &mut Window, app: &mut gpui::App| {
+                    move |_event: &ClickEvent, window: &mut Window, app: &mut gpui::App| {
                         let _ = weak.update(app, |this, cx| {
                             this.dispatch(PlaybackCommand::ToggleMute, cx);
+                            cx.focus_self(window);
                         });
                     },
                 )
@@ -178,9 +199,10 @@ impl Render for AppShell {
             on_volume_down: {
                 let weak = weak.clone();
                 Rc::new(
-                    move |_event: &ClickEvent, _window: &mut Window, app: &mut gpui::App| {
+                    move |_event: &ClickEvent, window: &mut Window, app: &mut gpui::App| {
                         let _ = weak.update(app, |this, cx| {
                             this.dispatch(PlaybackCommand::AdjustVolume(-0.05), cx);
+                            cx.focus_self(window);
                         });
                     },
                 )
@@ -188,9 +210,10 @@ impl Render for AppShell {
             on_volume_up: {
                 let weak = weak.clone();
                 Rc::new(
-                    move |_event: &ClickEvent, _window: &mut Window, app: &mut gpui::App| {
+                    move |_event: &ClickEvent, window: &mut Window, app: &mut gpui::App| {
                         let _ = weak.update(app, |this, cx| {
                             this.dispatch(PlaybackCommand::AdjustVolume(0.05), cx);
+                            cx.focus_self(window);
                         });
                     },
                 )
@@ -198,9 +221,10 @@ impl Render for AppShell {
             on_cycle_speed: {
                 let weak = weak.clone();
                 Rc::new(
-                    move |_event: &ClickEvent, _window: &mut Window, app: &mut gpui::App| {
+                    move |_event: &ClickEvent, window: &mut Window, app: &mut gpui::App| {
                         let _ = weak.update(app, |this, cx| {
                             this.dispatch(PlaybackCommand::CycleSpeedForward, cx);
+                            cx.focus_self(window);
                         });
                     },
                 )
@@ -211,9 +235,9 @@ impl Render for AppShell {
                     move |event: &MouseDownEvent, _window: &mut Window, app: &mut gpui::App| {
                         let position = event.position;
                         let _ = weak.update(app, |this, cx| {
-                            this.track_drag = Some(TrackDrag::Progress);
-                            this.drag_last_position = Some(position);
-                            this.seek_from_position(this.progress_bounds, position, false, cx);
+                            this.scrub
+                                .begin(super::scrub::ScrubTarget::Progress, position);
+                            this.seek_from_position(position, false, true, cx);
                         });
                     },
                 )
@@ -224,9 +248,9 @@ impl Render for AppShell {
                     move |event: &MouseDownEvent, _window: &mut Window, app: &mut gpui::App| {
                         let position = event.position;
                         let _ = weak.update(app, |this, cx| {
-                            this.track_drag = Some(TrackDrag::Volume);
-                            this.drag_last_position = Some(position);
-                            this.volume_from_position(this.volume_bounds, position, cx);
+                            this.scrub
+                                .begin(super::scrub::ScrubTarget::Volume, position);
+                            this.volume_from_position(position, true, cx);
                         });
                     },
                 )
@@ -236,13 +260,61 @@ impl Render for AppShell {
             on_cancel_load: {
                 let weak = weak.clone();
                 Rc::new(
-                    move |_event: &ClickEvent, _window: &mut Window, app: &mut gpui::App| {
+                    move |_event: &ClickEvent, window: &mut Window, app: &mut gpui::App| {
                         let _ = weak.update(app, |this, cx| {
                             this.dispatch(PlaybackCommand::CancelLoad, cx);
+                            cx.focus_self(window);
                         });
                     },
                 )
             },
+            show_cancel_load,
+        };
+
+        // Window-level listeners are independent of the root div's hover state.
+        // The immersive strip legitimately occludes the root hitbox to keep
+        // clicks from passing through to the stage, so its progress/volume
+        // scrubbing must be driven here instead of by root on_mouse_move/up.
+        let scrub_pointer_layer = {
+            let weak = weak.clone();
+            canvas(
+                |_bounds, _window, _cx| {},
+                move |_bounds, (), window, _cx| {
+                    let weak_move = weak.clone();
+                    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, app| {
+                        if phase != DispatchPhase::Bubble {
+                            return;
+                        }
+                        let _ = weak_move.update(app, |this, cx| {
+                            this.handle_scrub_pointer_move(event, cx);
+                            this.update_immersive_chrome_hotzone(
+                                event.position,
+                                window.is_fullscreen(),
+                                window.bounds(),
+                                cx,
+                            );
+                        });
+                    });
+                    let weak_up = weak.clone();
+                    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, app| {
+                        if phase != DispatchPhase::Bubble {
+                            return;
+                        }
+                        let _ = weak_up.update(app, |this, cx| {
+                            this.handle_scrub_pointer_up(event, cx);
+                            this.update_immersive_chrome_hotzone(
+                                event.position,
+                                window.is_fullscreen(),
+                                window.bounds(),
+                                cx,
+                            );
+                        });
+                    });
+                },
+            )
+            .absolute()
+            .size_full()
+            .into_any_element()
         };
 
         div()
@@ -252,88 +324,31 @@ impl Render for AppShell {
             } else {
                 "CrystalPlayerShell"
             })
-            .on_key_down(cx.listener(
-                |this, event: &KeyDownEvent, window, cx| {
-                    this.handle_library_search_key(event, window, cx);
-                },
-            ))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                this.handle_library_search_key(event, window, cx);
+            }))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _event: &MouseDownEvent, window, cx| {
-                    if this.library_search_active {
-                        this.finish_library_search_input(window, cx);
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    if !this.library_search_active {
+                        return;
                     }
+                    // Clicks inside the search field (or its clear control) must
+                    // not blur — that was resetting the caret on every re-focus.
+                    // Exact contains (no scrub hit-pad) so near-miss clicks blur.
+                    if this.library_search_bounds.is_some_and(|bounds| {
+                        super::search_input::point_in_bounds(bounds, event.position)
+                    }) {
+                        return;
+                    }
+                    this.finish_library_search_input(window, cx);
                 }),
             )
-            .on_drop(cx.listener(
-                |this, paths: &ExternalPaths, _window, cx| {
-                    this.open_dropped_files(paths, cx);
-                },
-            ))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _window, cx| {
+                this.open_dropped_files(paths, cx);
+            }))
             .size_full()
             .relative()
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                this.update_immersive_chrome_hotzone(
-                    event.position,
-                    window.is_fullscreen(),
-                    cx,
-                );
-                // Drag can end outside the window (no mouse-up). Finish at the
-                // last position seen while the button was held — never at this
-                // later hover position — and clear the drag.
-                if event.pressed_button != Some(MouseButton::Left) {
-                    if let Some(drag) = this.track_drag.take() {
-                        if let Some(position) = this.drag_last_position.take() {
-                            match drag {
-                                TrackDrag::Progress => {
-                                    this.seek_from_position(
-                                        this.progress_bounds,
-                                        position,
-                                        false,
-                                        cx,
-                                    );
-                                }
-                                TrackDrag::Volume => {
-                                    this.volume_from_position(this.volume_bounds, position, cx);
-                                }
-                            }
-                        }
-                    }
-                    return;
-                }
-                match this.track_drag {
-                    Some(TrackDrag::Progress) => {
-                        this.drag_last_position = Some(event.position);
-                        this.seek_from_position(this.progress_bounds, event.position, true, cx);
-                    }
-                    Some(TrackDrag::Volume) => {
-                        this.drag_last_position = Some(event.position);
-                        this.volume_from_position(this.volume_bounds, event.position, cx);
-                    }
-                    None => {}
-                }
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, event: &MouseUpEvent, _window, cx| {
-                    let drag = this.track_drag.take();
-                    this.drag_last_position = None;
-                    match drag {
-                        Some(TrackDrag::Progress) => {
-                            this.seek_from_position(
-                                this.progress_bounds,
-                                event.position,
-                                false,
-                                cx,
-                            );
-                        }
-                        Some(TrackDrag::Volume) => {
-                            this.volume_from_position(this.volume_bounds, event.position, cx);
-                        }
-                        None => {}
-                    }
-                }),
-            )
             .on_action(cx.listener(|this, _: &TogglePlayPause, _window, cx| {
                 this.dispatch(PlaybackCommand::TogglePlayPause, cx);
             }))
@@ -363,13 +378,17 @@ impl Render for AppShell {
             }))
             .on_action(cx.listener(|this, _: &ToggleFullscreen, window, cx| {
                 // Immersive chrome only makes sense on Player — jump there first.
-                this.state.navigate_to(NavigationSection::Player);
+                this.navigate_shell(NavigationSection::Player, window, cx);
                 window.toggle_fullscreen();
                 cx.focus_self(window);
-                cx.notify();
             }))
-            .on_action(cx.listener(|_this, _: &ExitFullscreen, window, cx| {
+            .on_action(cx.listener(|this, _: &ExitFullscreen, window, cx| {
+                // Esc is global; only touch CancelLoad while fullscreen so a
+                // windowed Esc does not abort loads (or fight Library search).
                 if window.is_fullscreen() {
+                    if this.state.playback_snapshot().is_load_pending {
+                        this.dispatch(PlaybackCommand::CancelLoad, cx);
+                    }
                     window.toggle_fullscreen();
                     cx.focus_self(window);
                     cx.notify();
@@ -391,52 +410,46 @@ impl Render for AppShell {
                 if window.is_fullscreen() {
                     window.toggle_fullscreen();
                 }
-                this.state.navigate_to(NavigationSection::Home);
-                cx.notify();
+                this.navigate_shell(NavigationSection::Home, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &GoPlayer, _window, cx| {
-                this.state.navigate_to(NavigationSection::Player);
-                cx.notify();
+            .on_action(cx.listener(|this, _: &GoPlayer, window, cx| {
+                this.navigate_shell(NavigationSection::Player, window, cx);
             }))
             .on_action(cx.listener(|this, _: &GoLibrary, window, cx| {
                 if window.is_fullscreen() {
                     window.toggle_fullscreen();
                 }
-                this.state.navigate_to(NavigationSection::Library);
-                cx.notify();
+                this.navigate_shell(NavigationSection::Library, window, cx);
             }))
             .on_action(cx.listener(|this, _: &GoPlaylist, window, cx| {
                 if window.is_fullscreen() {
                     window.toggle_fullscreen();
                 }
-                this.state.navigate_to(NavigationSection::Playlist);
-                cx.notify();
+                this.navigate_shell(NavigationSection::Playlist, window, cx);
             }))
             .on_action(cx.listener(|this, _: &GoHistory, window, cx| {
                 if window.is_fullscreen() {
                     window.toggle_fullscreen();
                 }
-                this.state.navigate_to(NavigationSection::History);
-                cx.notify();
+                this.navigate_shell(NavigationSection::History, window, cx);
             }))
             .on_action(cx.listener(|this, _: &GoFavorites, window, cx| {
                 if window.is_fullscreen() {
                     window.toggle_fullscreen();
                 }
-                this.state.navigate_to(NavigationSection::Favorites);
-                cx.notify();
+                this.navigate_shell(NavigationSection::Favorites, window, cx);
             }))
             .on_action(cx.listener(|this, _: &GoSettings, window, cx| {
                 if window.is_fullscreen() {
                     window.toggle_fullscreen();
                 }
-                this.state.navigate_to(NavigationSection::Settings);
-                cx.notify();
+                this.navigate_shell(NavigationSection::Settings, window, cx);
             }))
             .flex()
             .flex_col()
             .bg(theme.bg_primary())
             .text_color(theme.text_primary())
+            .child(scrub_pointer_layer)
             .when(!is_fullscreen, |root| {
                 root.child(super::chrome::title_bar_strip(theme, is_maximized))
             })
@@ -455,611 +468,13 @@ impl Render for AppShell {
                             .child(render_section(
                                 current,
                                 &snapshot,
-                                ContentHandlers {
-                                    on_queue_select: {
-                                        let weak = weak.clone();
-                                        move |index: usize,
-                                          _event: &ClickEvent,
-                                          _window: &mut Window,
-                                          app: &mut gpui::App| {
-                                        let _ = weak.update(app, |this, cx| {
-                                            this.dispatch(
-                                                PlaybackCommand::PlayQueueIndex(index),
-                                                cx,
-                                            );
-                                        });
-                                    }
-                                    },
-                                    on_clear_queue: {
-                                        let weak = weak.clone();
-                                        move |_event: &ClickEvent,
-                                          _window: &mut Window,
-                                          app: &mut gpui::App| {
-                                        let _ = weak.update(app, |this, cx| {
-                                            this.dispatch(PlaybackCommand::ClearQueue, cx);
-                                        });
-                                    }
-                                    },
-                                    on_select_queue_lane: {
-                                        let weak = weak.clone();
-                                        Rc::new(
-                                            move |lane: QueueLane,
-                                                  _event: &ClickEvent,
-                                                  _window: &mut Window,
-                                                  app: &mut gpui::App| {
-                                                let _ = weak.update(app, |this, cx| {
-                                                    this.dispatch(
-                                                        PlaybackCommand::SelectQueueLane(lane),
-                                                        cx,
-                                                    );
-                                                });
-                                            },
-                                        )
-                                    },
-                                    on_queue_remove: {
-                                        let weak = weak.clone();
-                                        Rc::new(
-                                            move |index: usize,
-                                                  _event: &ClickEvent,
-                                                  _window: &mut Window,
-                                                  app: &mut gpui::App| {
-                                                let _ = weak.update(app, |this, cx| {
-                                                    this.dispatch(
-                                                        PlaybackCommand::RemoveQueueIndex(index),
-                                                        cx,
-                                                    );
-                                                });
-                                            },
-                                        )
-                                    },
-                                    on_queue_move: {
-                                        let weak = weak.clone();
-                                        Rc::new(
-                                            move |from: usize,
-                                                  to: usize,
-                                                  _event: &ClickEvent,
-                                                  _window: &mut Window,
-                                                  app: &mut gpui::App| {
-                                                let _ = weak.update(app, |this, cx| {
-                                                    this.dispatch(
-                                                        PlaybackCommand::MoveQueueIndex { from, to },
-                                                        cx,
-                                                    );
-                                                });
-                                            },
-                                        )
-                                    },
-                                    on_queue_play_next: {
-                                        let weak = weak.clone();
-                                        Rc::new(
-                                            move |index: usize,
-                                                  _event: &ClickEvent,
-                                                  _window: &mut Window,
-                                                  app: &mut gpui::App| {
-                                                let _ = weak.update(app, |this, cx| {
-                                                    this.dispatch(
-                                                        PlaybackCommand::PlayQueueIndexNext(index),
-                                                        cx,
-                                                    );
-                                                });
-                                            },
-                                        )
-                                    },
-                                    on_add_library_to_queue: {
-                                        let weak = weak.clone();
-                                        Rc::new(
-                                            move |id: i64,
-                                                  _event: &ClickEvent,
-                                                  _window: &mut Window,
-                                                  app: &mut gpui::App| {
-                                                let _ = weak.update(app, |this, cx| {
-                                                    this.dispatch(
-                                                        PlaybackCommand::QueueLibraryItem {
-                                                            id,
-                                                            play_next: false,
-                                                        },
-                                                        cx,
-                                                    );
-                                                });
-                                            },
-                                        )
-                                    },
-                                    on_play_next_library: {
-                                        let weak = weak.clone();
-                                        Rc::new(
-                                            move |id: i64,
-                                                  _event: &ClickEvent,
-                                                  _window: &mut Window,
-                                                  app: &mut gpui::App| {
-                                                let _ = weak.update(app, |this, cx| {
-                                                    this.dispatch(
-                                                        PlaybackCommand::QueueLibraryItem {
-                                                            id,
-                                                            play_next: true,
-                                                        },
-                                                        cx,
-                                                    );
-                                                });
-                                            },
-                                        )
-                                    },
-                                    on_add_history_to_queue: {
-                                        let weak = weak.clone();
-                                        Rc::new(
-                                            move |id: i64,
-                                                  _event: &ClickEvent,
-                                                  _window: &mut Window,
-                                                  app: &mut gpui::App| {
-                                                let _ = weak.update(app, |this, cx| {
-                                                    this.dispatch(
-                                                        PlaybackCommand::QueueHistoryItem {
-                                                            id,
-                                                            play_next: false,
-                                                        },
-                                                        cx,
-                                                    );
-                                                });
-                                            },
-                                        )
-                                    },
-                                    on_play_next_history: {
-                                        let weak = weak.clone();
-                                        Rc::new(
-                                            move |id: i64,
-                                                  _event: &ClickEvent,
-                                                  _window: &mut Window,
-                                                  app: &mut gpui::App| {
-                                                let _ = weak.update(app, |this, cx| {
-                                                    this.dispatch(
-                                                        PlaybackCommand::QueueHistoryItem {
-                                                            id,
-                                                            play_next: true,
-                                                        },
-                                                        cx,
-                                                    );
-                                                });
-                                            },
-                                        )
-                                    },
-                                    library_query: self.library_query.clone(),
-                                    library_search_active: self.library_search_active,
-                                    library_sort: self.library_sort,
-                                    library_filter: self.library_filter,
-                                    on_library_search: {
-                                        let weak = weak.clone();
-                                        Rc::new(
-                                            move |_event: &ClickEvent,
-                                                  window: &mut Window,
-                                                  app: &mut gpui::App| {
-                                                let _ = weak.update(app, |this, cx| {
-                                                    this.begin_library_search(window, cx);
-                                                });
-                                            },
-                                        )
-                                    },
-                                    on_library_clear_search: {
-                                        let weak = weak.clone();
-                                        Rc::new(
-                                            move |_event: &ClickEvent,
-                                                  _window: &mut Window,
-                                                  app: &mut gpui::App| {
-                                                let _ = weak.update(app, |this, cx| {
-                                                    this.clear_library_search(cx);
-                                                });
-                                            },
-                                        )
-                                    },
-                                    on_library_sort_cycle: {
-                                        let weak = weak.clone();
-                                        Rc::new(
-                                            move |_event: &ClickEvent,
-                                                  _window: &mut Window,
-                                                  app: &mut gpui::App| {
-                                                let _ = weak.update(app, |this, cx| {
-                                                    this.cycle_library_sort(cx);
-                                                });
-                                            },
-                                        )
-                                    },
-                                    on_library_filter_all: {
-                                        let weak = weak.clone();
-                                        Rc::new(
-                                            move |_event: &ClickEvent,
-                                                  _window: &mut Window,
-                                                  app: &mut gpui::App| {
-                                                let _ = weak.update(app, |this, cx| {
-                                                    this.set_library_filter(
-                                                        LibraryFilter::All,
-                                                        cx,
-                                                    );
-                                                });
-                                            },
-                                        )
-                                    },
-                                    on_library_filter_favorites: {
-                                        let weak = weak.clone();
-                                        Rc::new(
-                                            move |_event: &ClickEvent,
-                                                  _window: &mut Window,
-                                                  app: &mut gpui::App| {
-                                                let _ = weak.update(app, |this, cx| {
-                                                    this.set_library_filter(
-                                                        LibraryFilter::Favorites,
-                                                        cx,
-                                                    );
-                                                });
-                                            },
-                                        )
-                                    },
-                                    on_cancel_scan: {
-                                        let weak = weak.clone();
-                                        Rc::new(
-                                            move |_event: &ClickEvent,
-                                                  _window: &mut Window,
-                                                  app: &mut gpui::App| {
-                                                let _ = weak.update(app, |this, cx| {
-                                                    this.dispatch(
-                                                        PlaybackCommand::CancelLibraryScan,
-                                                        cx,
-                                                    );
-                                                });
-                                            },
-                                        )
-                                    },
-                                    on_add_subtitle_file: {
-                                        let weak = weak.clone();
-                                        Rc::new(
-                                            move |_event: &ClickEvent,
-                                                  _window: &mut Window,
-                                                  app: &mut gpui::App| {
-                                                let _ = weak.update(app, |this, cx| {
-                                                    this.begin_add_subtitle_file(cx);
-                                                });
-                                            },
-                                        )
-                                    },
-                                    on_copy_diagnostics: {
-                                        let weak = weak.clone();
-                                        Rc::new(
-                                            move |_event: &ClickEvent,
-                                                  _window: &mut Window,
-                                                  app: &mut gpui::App| {
-                                                let text = crystal_player_application::diagnostics::app_diagnostics()
-                                                    .as_text();
-                                                app.write_to_clipboard(
-                                                    gpui::ClipboardItem::new_string(text),
-                                                );
-                                                let _ = weak.update(app, |this, cx| {
-                                                    this.state.set_status_message(
-                                                        crate::i18n::DIAGNOSTICS_COPIED(),
-                                                    );
-                                                    cx.notify();
-                                                });
-                                            },
-                                        )
-                                    },
-                                    on_open_data_dir: Rc::new(
-                                        move |_event: &ClickEvent,
-                                              _window: &mut Window,
-                                              app: &mut gpui::App| {
-                                            if let Some(dir) = crystal_player_application::diagnostics::app_data_directory() {
-                                                app.reveal_path(&dir);
-                                            }
-                                        },
-                                    ),
-                                    on_toggle_fullscreen: {
-                                        let weak = weak.clone();
-                                        move |_event: &ClickEvent,
-                                          window: &mut Window,
-                                          app: &mut gpui::App| {
-                                        let _ = weak.update(app, |this, cx| {
-                                            this.state.navigate_to(NavigationSection::Player);
-                                            window.toggle_fullscreen();
-                                            cx.focus_self(window);
-                                            cx.notify();
-                                        });
-                                    }
-                                    },
+                                self.build_section_handlers(
+                                    weak.clone(),
                                     is_fullscreen,
-                                    on_video_bounds: {
-                                        let weak = weak.clone();
-                                        Rc::new(
-                                            move |bounds: Bounds<Pixels>,
-                                                  _window: &mut Window,
-                                                  app: &mut gpui::App| {
-                                                let _ = weak.update(app, |this, cx| {
-                                                    this.apply_video_bounds(bounds, cx);
-                                                });
-                                            },
-                                        )
-                                    },
-                                    video_fallback: self.video_attach_latched_failure,
-                                    video_settling: self.video_geometry_settle > 0,
-                                    immersive_chrome_active: self.immersive_chrome_active(),
-                                    immersive_chrome_progress: self.immersive_chrome_progress,
-                                    on_toggle_play: transport.on_toggle.clone(),
-                                    on_scan_music: {
-                                        let weak = weak.clone();
-                                        Rc::new(
-                                            move |_event: &ClickEvent,
-                                                  _window: &mut Window,
-                                                  app: &mut gpui::App| {
-                                                let _ = weak.update(app, |this, cx| {
-                                                    this.dispatch(
-                                                        PlaybackCommand::ScanLibrary(
-                                                            LibraryScanScope::MusicFolder,
-                                                        ),
-                                                        cx,
-                                                    );
-                                                });
-                                            },
-                                        )
-                                    },
-                                    on_scan_demo: {
-                                        let weak = weak.clone();
-                                        Rc::new(
-                                            move |_event: &ClickEvent,
-                                                  _window: &mut Window,
-                                                  app: &mut gpui::App| {
-                                                let _ = weak.update(app, |this, cx| {
-                                                    this.dispatch(
-                                                        PlaybackCommand::ScanLibrary(
-                                                            LibraryScanScope::DemoFolder,
-                                                        ),
-                                                        cx,
-                                                    );
-                                                });
-                                            },
-                                        )
-                                    },
-                                    on_choose_folder: {
-                                        let weak = weak.clone();
-                                        Rc::new(
-                                            move |_event: &ClickEvent,
-                                                  _window: &mut Window,
-                                                  app: &mut gpui::App| {
-                                                let _ = weak.update(app, |this, cx| {
-                                                    this.begin_choose_folder(cx);
-                                                });
-                                            },
-                                        )
-                                    },
-                                    on_open_files: {
-                                        let weak = weak.clone();
-                                        Rc::new(
-                                            move |_event: &ClickEvent,
-                                                  _window: &mut Window,
-                                                  app: &mut gpui::App| {
-                                                let _ = weak.update(app, |this, cx| {
-                                                    this.begin_open_files(cx);
-                                                });
-                                            },
-                                        )
-                                    },
-                                    on_paste_url: {
-                                        let weak = weak.clone();
-                                        Rc::new(
-                                            move |_event: &ClickEvent,
-                                                  _window: &mut Window,
-                                                  app: &mut gpui::App| {
-                                                let text = app
-                                                    .read_from_clipboard()
-                                                    .and_then(|item| item.text())
-                                                    .unwrap_or_default();
-                                                let _ = weak.update(app, |this, cx| {
-                                                    let trimmed = text.trim();
-                                                    if trimmed.is_empty() {
-                                                        this.state.set_library_message(
-                                                            crate::i18n::clipboard_no_text(),
-                                                        );
-                                                    } else {
-                                                        this.url_draft = trimmed.to_owned();
-                                                        this.state.set_library_message(
-                                                            crate::i18n::url_pasted(),
-                                                        );
-                                                    }
-                                                    cx.notify();
-                                                });
-                                            },
-                                        )
-                                    },
-                                    on_play_url: {
-                                        let weak = weak.clone();
-                                        Rc::new(
-                                            move |_event: &ClickEvent,
-                                                  _window: &mut Window,
-                                                  app: &mut gpui::App| {
-                                                let _ = weak.update(app, |this, cx| {
-                                                    let url = this.url_draft.clone();
-                                                    this.dispatch(
-                                                        PlaybackCommand::OpenUrl(url),
-                                                        cx,
-                                                    );
-                                                });
-                                            },
-                                        )
-                                    },
                                     url_draft,
                                     search_input,
-                                      on_play_library: {
-                                        let weak = weak.clone();
-                                        Rc::new(
-                                            move |id: i64,
-                                                  _event: &ClickEvent,
-                                                  _window: &mut Window,
-                                                  app: &mut gpui::App| {
-                                                let _ = weak.update(app, |this, cx| {
-                                                    this.dispatch(
-                                                        PlaybackCommand::PlayLibraryItem(id),
-                                                        cx,
-                                                    );
-                                                });
-                                            },
-                                          )
-                                      },
-                                      on_reveal_library: {
-                                          let weak = weak.clone();
-                                          Rc::new(
-                                              move |id: i64,
-                                                    _event: &ClickEvent,
-                                                    _window: &mut Window,
-                                                    app: &mut gpui::App| {
-                                                  let path = weak
-                                                      .update(app, |this, _| {
-                                                          this.state.library_source_path(id)
-                                                      })
-                                                      .ok()
-                                                      .flatten();
-                                                  let Some(path) = path else {
-                                                      return;
-                                                  };
-                                                  if path.exists() {
-                                                      app.reveal_path(&path);
-                                                  } else {
-                                                      let _ = weak.update(app, |this, cx| {
-                                                          if this
-                                                              .state
-                                                              .discard_missing_library_item(id)
-                                                          {
-                                                              this.reset_status_toast_tracking();
-                                                              this.sync_status_toast();
-                                                              cx.notify();
-                                                          }
-                                                      });
-                                                  }
-                                              },
-                                          )
-                                      },
-                                      on_remove_library: {
-                                          let weak = weak.clone();
-                                          Rc::new(
-                                              move |id: i64,
-                                                    _event: &ClickEvent,
-                                                    _window: &mut Window,
-                                                    app: &mut gpui::App| {
-                                                  let _ = weak.update(app, |this, cx| {
-                                                      this.dispatch(
-                                                          PlaybackCommand::RemoveLibraryItem(id),
-                                                          cx,
-                                                      );
-                                                  });
-                                              },
-                                          )
-                                      },
-                                      on_play_history: {
-                                        let weak = weak.clone();
-                                        Rc::new(
-                                            move |id: i64,
-                                                  _event: &ClickEvent,
-                                                  _window: &mut Window,
-                                                  app: &mut gpui::App| {
-                                                let _ = weak.update(app, |this, cx| {
-                                                    this.dispatch(
-                                                        PlaybackCommand::PlayHistoryItem(id),
-                                                        cx,
-                                                    );
-                                                });
-                                            },
-                                        )
-                                    },
-                                    on_delete_history: {
-                                        let weak = weak.clone();
-                                        Rc::new(
-                                        move |id: i64,
-                                              _event: &ClickEvent,
-                                              _window: &mut Window,
-                                              app: &mut gpui::App| {
-                                            let _ = weak.update(app, |this, cx| {
-                                                this.dispatch(
-                                                    PlaybackCommand::DeleteHistoryItem(id),
-                                                    cx,
-                                                );
-                                            });
-                                        },
-                                    )
-                                    },
-                                    on_clear_history: {
-                                        let weak = weak.clone();
-                                        Rc::new(
-                                        move |_event: &ClickEvent,
-                                              _window: &mut Window,
-                                              app: &mut gpui::App| {
-                                            let _ = weak.update(app, |this, cx| {
-                                                this.dispatch(PlaybackCommand::ClearHistory, cx);
-                                            });
-                                        },
-                                    )
-                                    },
-                                    on_toggle_favorite: {
-                                        let weak = weak.clone();
-                                        Rc::new(
-                                            move |id: i64,
-                                                  _event: &ClickEvent,
-                                                  _window: &mut Window,
-                                                  app: &mut gpui::App| {
-                                                let _ = weak.update(app, |this, cx| {
-                                                    this.dispatch(
-                                                        PlaybackCommand::ToggleFavorite(id),
-                                                        cx,
-                                                    );
-                                                });
-                                            },
-                                        )
-                                    },
-                                    on_settings_command: {
-                                        let weak = weak.clone();
-                                        Rc::new(
-                                            move |command: PlaybackCommand,
-                                                  _event: &ClickEvent,
-                                                  _window: &mut Window,
-                                                  app: &mut gpui::App| {
-                                                let _ = weak.update(app, |this, cx| {
-                                                    this.dispatch(command, cx);
-                                                });
-                                            },
-                                        )
-                                    },
-                                    on_go_player: {
-                                        let weak = weak.clone();
-                                        Rc::new(
-                                        move |_event: &ClickEvent,
-                                              _window: &mut Window,
-                                              app: &mut gpui::App| {
-                                            let _ = weak.update(app, |this, cx| {
-                                                this.state.navigate_to(NavigationSection::Player);
-                                                cx.notify();
-                                            });
-                                        },
-                                    )
-                                    },
-                                    on_go_library: {
-                                        let weak = weak.clone();
-                                        Rc::new(
-                                        move |_event: &ClickEvent,
-                                              _window: &mut Window,
-                                              app: &mut gpui::App| {
-                                            let _ = weak.update(app, |this, cx| {
-                                                this.state.navigate_to(NavigationSection::Library);
-                                                cx.notify();
-                                            });
-                                        },
-                                    )
-                                    },
-                                    on_go_history: {
-                                        let weak = weak.clone();
-                                        Rc::new(
-                                        move |_event: &ClickEvent,
-                                              _window: &mut Window,
-                                              app: &mut gpui::App| {
-                                            let _ = weak.update(app, |this, cx| {
-                                                this.state.navigate_to(NavigationSection::History);
-                                                cx.notify();
-                                            });
-                                        },
-                                    )
-                                    },
-                                    on_load_demo: transport.on_load_demo.clone(),
-                                },
+                                    &transport,
+                                ),
                                 &transport,
                             )),
                     ),

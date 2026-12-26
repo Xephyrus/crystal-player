@@ -4,11 +4,11 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crystal_player_common::app_data_dir;
 use crystal_player_common::{
     DEFAULT_PLAYBACK_SPEED, DEFAULT_VOLUME, MAX_PLAYBACK_SPEED, MAX_VOLUME, MIN_PLAYBACK_SPEED,
     MIN_VOLUME, SETTINGS_FILE_NAME,
 };
-use crystal_player_infrastructure::platform::app_data_dir;
 
 use crate::state::NavigationSection;
 

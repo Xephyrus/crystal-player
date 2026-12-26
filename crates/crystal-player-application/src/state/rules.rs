@@ -98,8 +98,8 @@ pub(super) fn looks_like_url_key(path: &Path) -> bool {
 pub(super) fn sources_match(left: &MediaSource, right: &MediaSource) -> bool {
     match (left, right) {
         (MediaSource::File(a), MediaSource::File(b)) => {
-            crystal_player_infrastructure::normalize_library_path(a)
-                == crystal_player_infrastructure::normalize_library_path(b)
+            crystal_player_common::normalize_library_path(a)
+                == crystal_player_common::normalize_library_path(b)
         }
         (MediaSource::Url(a), MediaSource::Url(b)) => a == b,
         _ => false,

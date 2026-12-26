@@ -39,11 +39,13 @@ pub(crate) fn create_mpv() -> Result<Mpv, EngineError> {
         init.set_option("idle", "yes")?;
         // Keep the last frame/file so Stop/Ended can resume without reloading.
         init.set_option("keep-open", "yes")?;
-        // Seeks must be frame-accurate for the video surface: flush/decode to
-        // the target instead of landing on a nearby keyframe, and do not show
-        // transient skipped frames while the exact frame is prepared.
+        // Precise seeks decode from the prior keyframe to the target (libmpv
+        // flushes decoder buffers). Keep framedrop=yes (mpv default) so frames
+        // *before* the target are not presented — framedrop=no paints those
+        // intermediate frames into the HWND and looks like a shake/flash, and
+        // pairs badly with hwdec on some Windows builds.
         init.set_option("hr-seek", "yes")?;
-        init.set_option("hr-seek-framedrop", "no")?;
+        init.set_option("hr-seek-framedrop", "yes")?;
         init.set_option("osc", "no")?;
         init.set_option("input-default-bindings", "no")?;
         init.set_option("input-vo-keyboard", "no")?;
@@ -333,9 +335,22 @@ pub(crate) fn stop(mpv: &Mpv) -> Result<(), EngineError> {
     Ok(())
 }
 
+/// Unloads the playlist so the engine owns no media (Idle).
+pub(crate) fn clear_media(mpv: &Mpv) -> Result<(), EngineError> {
+    mpv.command("playlist-clear", &[])
+        .map_err(|error| map_mpv_error("playlist-clear", error))?;
+    // `stop` after clear is best-effort: some builds error when nothing is loaded.
+    let _ = mpv.command("stop", &[]);
+    Ok(())
+}
+
 pub(crate) fn seek(mpv: &Mpv, position: Duration) -> Result<(), EngineError> {
     let seconds = position.as_secs_f64();
     let target = format!("{seconds:.3}");
+    // Always exact: libmpv flushes decoders and decodes to the target.
+    // Intermediate frames before the target are not shown when
+    // `hr-seek-framedrop=yes` (see create_mpv). Do not use keyframe-only seeks
+    // for scrubbing — that would desync the progress UI from the painted frame.
     mpv.command("seek", &[&target, "absolute+exact"])
         .map_err(|error| map_mpv_error("seek", error))?;
     Ok(())

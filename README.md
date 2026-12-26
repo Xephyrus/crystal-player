@@ -11,6 +11,43 @@
 
 当前已完成 **Phase 3（播放控制、内存队列、倍速、真实封面）**、**Phase 4 / 4.1（媒体库、扫描、历史/续播、收藏、增量 prune）**、**Phase 5.1（音频闭环：打开文件、会话队列、拖动 seek、进度自动保存、简易 URL）** 与 **Phase 5.2（Windows 视频闭环：HWND `wid` 嵌入、异步媒体加载、Cancel Load）**；此外完成了 **UI 体验升级（简体中文 / English 双语、设置持久化、Lucide 图标、自定义标题栏、统一缩略图、加载动画）**。字幕/多音轨、均衡器、跨平台视频等仍待后续。默认构建使用 `MockEngine`（CI 无需 DLL）；启用 `--features mpv` 且本机有 libmpv 时，走工作线程中的 `MpvEngine`（默认 `vo=null`，检测到真实视频轨后才切到 `vo=gpu` + 子 HWND；媒体加载与视频目标绑定均为非阻塞 `begin_*` / `poll_*`；Windows x64 已通过真实 mpv 的音频、视频嵌入与 UI 冒烟验证，详见 [ADR-002](docs/decisions/ADR-002-VIDEO-RENDERING-STRATEGY.md)）。
 
+## 下载与首次使用（v0.1.0，Windows x64）
+
+> **平台支持：v0.1.0 仅提供 Windows 10/11 x64 发行包。** macOS / Linux 目前没有可用发行版，也不在本版本的发行范围内；源码中的非 Windows 接口不代表这些平台已经完成适配。
+
+### 下载地址
+
+前往 [GitHub Releases](https://github.com/Xephyrus/crystal-player/releases/latest) 下载：
+
+```text
+player-0.1.0-windows-x64.zip
+```
+
+当前是无安装器的免安装包：
+
+1. 将 ZIP 解压到任意可写目录；
+2. 保持 `CrystalPlayer.exe`、`libmpv-2.dll` 和 `resources/` 在同一目录结构内，不要只移动 exe；
+3. 双击 `CrystalPlayer.exe` 启动。
+
+首次启动会在 `%APPDATA%\crystal-player` 创建设置、媒体库数据库与封面缓存；卸载（删除程序目录）不会自动删除该数据目录。也可以把媒体文件拖入窗口，或使用命令行：
+
+```powershell
+CrystalPlayer.exe --open "F:\Media\clip.mp4" "F:\Music\song.mp3"
+```
+
+### 基本操作
+
+- **打开媒体**：点击「打开文件」、把文件拖到窗口，或使用上面的 `--open`；媒体库页面可扫描文件夹。
+- **播放控制**：`Space` 播放 / 暂停，`←` / `→` 后退 / 前进 10 秒，`↑` / `↓` 调整音量，`M` 静音，`S` 停止，`N` / `P` 下一曲 / 上一曲，`[` / `]` 切换倍速。
+- **队列**：媒体加入后可在「播放列表」或播放器右侧切换音频 / 视频队列、重排、移除或下一项播放；非播放器页面底栏文件名在悬停时会以全宽 Tooltip 显示完整名称。
+- **视频**：视频在「播放器」页按原始比例显示；`F` 进入全屏，`Esc` / `F` 退出全屏。视频页面右下角的相机按钮可将当前帧保存为自定义封面。
+- **媒体库、历史与收藏**：媒体库支持搜索、排序、收藏；播放历史保留进度，下次打开可继续播放。
+- **页面导航**：左侧栏切换页面，或使用 `Alt+1`…`Alt+7` 跳转 首页 / 播放器 / 媒体库 / 播放列表 / 历史 / 收藏 / 设置。
+- **字幕 / 音轨**：播放器下方按钮可切换音轨、字幕轨或加载外部字幕。
+- **界面语言与主题**：设置页可切换简体中文 / English、浅色 / 深色 / 跟随系统。
+
+**v0.1.0 已知限制**：仅 Windows x64；无安装器、代码签名或自动更新；macOS / Linux 视频与发行包尚未支持。完整实现状态与边界见下方「当前阶段」与「已知限制」。
+
 ## 目标
 
 - 本地音视频播放、多音轨 / 多字幕
@@ -51,17 +88,19 @@ crystal-player/
 │   ├── 0001_phase4_media_library.sql
 │   ├── 0002_media_item_fingerprints.sql  # size/mtime 增量扫描指纹
 │   ├── 0003_session_queue.sql            # 会话播放队列持久化
-│   └── 0004_session_queue_lane.sql       # 会话条目显式音频 / 视频 lane（旧行 NULL 回退扩展名）
+│   ├── 0004_session_queue_lane.sql       # 会话条目显式音频 / 视频 lane（旧行 NULL 回退扩展名）
+│   └── 0005_thumbnail_custom.sql         # 用户自定义封面标记与旧封面迁移
 ├── docs/                                 # 规划与 ADR
 ├── resources/
 │   ├── audio/                            # 可选本地 Sia-Unstoppable.mp3（不入库；Load Demo 直接流式播放托管 URL）
 │   ├── demo/                             # sample.wav + cover.png（离线 / CI 回退）
 │   ├── icons/app.ico                     # Windows 可执行文件图标
-│   └── images/                           # logo.png / sound.png
+│   └── images/                           # logo.png / thumb-video.png / thumb-audio.png
 └── scripts/
     ├── check.ps1                         # fmt / check / clippy / test；-MpvSmoke 无头冒烟；-UiSmoke 手动 GPU 冒烟
     ├── clean.ps1                         # 清理 target/
     ├── setup-mpv-windows.ps1             # 检查 libmpv DLL + MSVC import library
+    ├── package-windows.cmd / .ps1        # Windows release staging 与 ZIP 打包
     ├── fetch-demo-audio.ps1              # 下载可选 demo MP3（不入库）
     ├── gen-demo-wav.ps1                  # 生成 demo WAV
     └── gen-demo-video.ps1                # 生成 demo MP4（需要 ffmpeg）
@@ -139,7 +178,7 @@ pwsh -File .\scripts\check.ps1 -MpvSmoke
 - **错误文案本地化**：`status_messages::user_error` 把 `PlaybackCommandError`（无媒体、队列越界、引擎初始化 / 加载 / 播放 / 状态 / 音量 / 速度、媒体库不可用 / 存储 / NotFound、URL 校验、扫描前置校验与设置保存错误）映射为当前语言的主提示；已知校验详情完整翻译，非常规底层诊断作为原文后缀保留用于排障。目录选择失败、引擎启动提示、运行时引擎错误、流媒体失败与 Open Files 跳过详情也走同一映射。
 - **拖放 / 命令行**：窗口根元素接受操作系统文件拖放（`ExternalPaths` → `open_dropped_files` → `OpenPaths`）；启动时收集位置参数并经 `open_startup_paths` 走同一校验入队流程，为文件关联 / “打开方式”提供入口。单实例转发与安装包注册的文件关联仍在后续阶段。
 - **音轨与字幕**：Player 舞台下方显示真实后端轨道按钮（`player-audio-track` / `player-subtitle-track`），音轨按钮循环切换；字幕按钮循环「关闭 → 各字幕 → 关闭」；`player-add-subtitle` 打开系统文件选择器，经 mpv `sub-add` 加载外部字幕并自动选中。`MediaEngine::tracks` 返回音轨 / 字幕列表（id、类型、标题、语言、编码、是否选中、是否外部），MPV 通过 `track-list/N/*` 读取。
-- **数据与诊断**：Settings 新增「数据与诊断」卡片，显示应用版本、数据目录、媒体库数据库路径；「复制诊断信息」写入剪贴板并显示本地化提示，「打开数据目录」调用系统文件管理器 reveal。Windows 打包直接双击 `scripts/package-windows.cmd`（或 `scripts/package-windows.ps1`）即可：自动检测 libmpv、清理并 staging `dist/windows-x64`、生成 `version.json` / SHA256 / `CrystalPlayer-<version>-windows-x64.zip`；说明见 [docs/PACKAGING.md](docs/PACKAGING.md)。
+- **数据与诊断**：Settings 新增「数据与诊断」卡片，显示应用版本、数据目录、媒体库数据库路径；「复制诊断信息」写入剪贴板并显示本地化提示，「打开数据目录」调用系统文件管理器 reveal。Windows 打包直接双击 `scripts/package-windows.cmd`（或 `scripts/package-windows.ps1`）即可：自动检测 libmpv、清理并 staging `dist/windows-x64`、生成 `version.json` / SHA256 / `player-<version>-windows-x64.zip`；说明见 [docs/PACKAGING.md](docs/PACKAGING.md)。
 - **容器分类以引擎为准**：未列出的容器扩展名在入队时先按音频处理；一旦引擎实际识别出视频轨，加载成功后该行从音频 lane 移到视频 lane 并选中（不重复），列表 Badge 也更新为视频。会话快照显式保存 lane，避免重启后被扩展名重新误分类。
 - **设置保存反馈**：语言 / 外观 / 连播模式在内存中先应用；若写入 `settings.toml` 失败，控制栏状态区会显示当前语言的本地化错误并提示重启后可能丢失，而不是只写日志。
 - **标题栏**：自绘透明标题栏含品牌「水晶播放器」与最小化 / 最大化·还原 / 关闭按钮；使用标准 Lucide `Minus` / `Square` / `Copy` / `X` 图标（46px 命中区）。关闭按钮通常与其他标题栏按钮一致，仅 hover 时变红；最大化 / 恢复通过 Win32 `IsZoomed` + `ShowWindowAsync(SW_MAXIMIZE / SW_RESTORE)` 实现闭环并同步图标与提示。
@@ -148,10 +187,12 @@ pwsh -File .\scripts\check.ps1 -MpvSmoke
 - **错误 Toast**：状态 / 错误从底部状态文字升级为右上角 Toast 栈（`toast-host`）。错误为红色边框 + `CircleAlert`，普通消息为 accent + `Info`；重复消息合并为 `×N`，最多显示 3 条，较早消息折叠计数 `TOAST_MORE`，可单条关闭或全部关闭。AppState 新增 `status_is_error` 标记，dispatch / pending load / auto-advance / scan / engine runtime 错误均正确分类；Toast 不参与页面布局，不遮住底部控制条。
 - **缺失文件同步**：`MediaLibrary::remove_media_by_path` + `LibraryIoJob::RemoveMediaByPath` 支持删除失效库行；播放 / 恢复库或历史条目、以及在资源管理器 reveal 前检查本地文件，缺失时从 library_cache / history_cache / resume 同步清理并写回 SQLite，返回本地化 `MissingFile` 错误。Library / Favorites 行新增 `library-reveal-{id}`（Lucide FolderOpen）「在文件资源管理器中显示」按钮，用于验证路径并定位文件。
 - **视频当前画面设为封面**：新增 `PlaybackCommand::CaptureFrameAsCover`、`MediaEngine::save_video_frame`（libmpv `screenshot-to-file <path> video`）、`prepare_video_capture_cover_path`（PNG 缓存）与 `LibraryIoJob::SetThumbnail`；Player 传输条新增 `player-capture-cover` 相机按钮，保存后同步当前播放项 / 队列 / Library / History 缩略图并写回数据库。
-- **Seek 稳定性**：libmpv 初始化启用 `hr-seek=yes`、`hr-seek-framedrop=no`，Seek 改为显式命令 `seek <seconds> absolute+exact`（不再设置 time-pos 属性），让解码器 flush 后落到精确帧，减少点击进度条后的画面抖动；GPUI 无 RenderImage 路径，视频帧由 libmpv GPU surface 管理。
+- **Seek 稳定性**：libmpv 初始化启用 `hr-seek=yes`、`hr-seek-framedrop=yes`，Seek 使用 `seek <seconds> absolute+exact`（由 libmpv flush 解码器并落到精确帧；framedrop 丢弃目标前的中间帧，避免画进 HWND 闪抖）。GPUI 无 RenderImage 路径，视频帧由 libmpv GPU surface 管理。
 - **占位图**：`thumb-video.png` / `thumb-audio.png` 由 logo.png / sound.png 裁透明边、缩放至 256×256 的优化 RGBA PNG（约 22KB / 20KB，四角 alpha=0），替换视频 Clapperboard 图标与大尺寸 sound.png 列表占位；音画无封面时都显示对应 PNG 占位，保持透明背景不被压黑。
 - **Idle Player**：没有当前媒体时 Player 舞台居中显示 200px 的 `thumb-video.png`（三角水晶 LOGO，来源 logo.png）而非音频封面 / 文字占位。
-- **队列缩略图 Tooltip**：播放器 / 播放列表队列缩略图 hover 显示文件名（`queue-thumb-{index}`），最长 56 字符后追加 `…`，换行折叠为空格。
+- **队列缩略图 Tooltip**：播放器 / 播放列表队列的**缩略图/标题区域** hover 时，在缩略图**右侧**（对齐标题列，`queue-title-tip-{index}`）显示文件名；提示放在标题区域内部并限制宽度与 56px 高度，最多 3 行、每行最多 11 个字符，超出部分加 `…`，不会覆盖右侧四个操作按钮，也不会伸进视频舞台。缩略图与标题保留 `aria_label`（完整文件名）。
+- **审查修复批次**：mpv 加载失败的 preflight 路径会先 `clear_media`，避免旧音频继续播放而 UI 变 Idle；沉浸条的 scrub 改由窗口级鼠标监听驱动，不再因 `occlude()` 丢 mouse_move/mouse_up；延迟流续播保存不可变 `(source, target)`，pending 期间跳过自动保存/暂停写进度，`Stop` 取消 pending；AutoAdvance / Next / Prev 先验证目标条目再切队列 lane；全屏 Toast 只按实测 Toast 栈矩形在右上角挖孔（不再整宽 140px 黑带）；错误 Toast 不再 3 秒自动消失，普通信息 Toast 保留 3 秒自动过期；`NullMediaScanner.inventory_complete=false` 且测试/生产都显式注入端口；队列 `is_current` 明确为“有引擎媒体时按源匹配，无媒体时为选中的队列行”；搜索反向选区滚动、清除按钮键盘焦点、轨道按钮收缩省略与缩略图索引缓存一并修正。
+- **最新三项修复**：非 Player 页底部播放条文件名改为单行 `truncate()` 省略；数据库迁移 `0005_thumbnail_custom.sql` 增加 `thumbnail_custom` 标志并把旧的 `*.capture.png` 标记为用户封面，自动 `update_thumbnail_path` 不再覆盖自定义封面、扫描/时长回填的 `upsert_scanned_media` 保留自定义缩略图，截图封面改用 `set_user_thumbnail_path` 写入；启动时 `recover_captured_video_covers` 若发现 `<hash>.capture.png` 仍存在，会把被旧版本重置的封面自动恢复为用户封面；Player 顶部标题不再提供 Tooltip（避免与视频 HWND / 舞台绘制叠加）；非 Player 页底部播放条文件名保持单行省略，悬停使用全宽单行 Tooltip 展示完整文件名，不限制宽度、不换行。
 - **视频时长探测**：扫描视频时新增 `probe_video_duration`（`probe_video_file` 写入真实的 `duration`）：Windows 优先通过 Shell `IShellItem2::GetUInt64(PKEY_Media_Duration)` 读取 `System.Media.Duration`（支持 AVI/MP4 等，无需 ffmpeg），非 Windows 或无 Shell 属性时回退解析 `ffmpeg -i` 的 `Duration:`；启动时对 `duration IS NULL` 的既有视频行执行一次慢速 upsert 回填。EFSC-1004.avi 等旧库条目会在下次启动后更新时长，无需重新扫描。
 - **手动移除媒体库条目**：`PlaybackCommand::RemoveLibraryItem(id)` 只从 `media_items` / library cache / favorites 中注销条目并写回 SQLite，**不删除磁盘文件、保留历史记录**；Library / Favorites 行新增 `library-remove-{id}`（Lucide Trash2）按钮，提示「从媒体库移除（不会删除文件）」，完成后 Toast 告知「原文件仍然保留」。
 - **循环播放模式**：`PlaybackAdvanceMode::Loop`（设置页第四个「循环播放」按钮，持久化 `loop`）。队列末尾自动回到第一项继续播放（由 `PendingLoadAction::AutoAdvance { wrap: true }` 在加载成功后 `select(0)`）；单条目队列即单曲循环，播放中段仍按顺序前进。
@@ -207,9 +248,11 @@ pwsh -File .\scripts\clean.ps1
 - **Format**（Ubuntu）：`cargo fmt --check`
 - **Clippy & Test**（Windows）：缓存；不加 `--features mpv` 运行测试
 - **Feature 编译检查**（Windows）：`cargo clippy --workspace --all-targets --locked --features crystal-player-app/mpv -- -D warnings`（只检查，不链接 DLL/libmpv）
+- **Release**（`.github/workflows/release.yml`）：推送 `v*` 标签时运行 Windows x64 构建、打包并上传 `player-<version>-windows-x64.zip` 到对应 GitHub Release；工作流已预留多平台矩阵结构，目前只有 Windows 一个启用项。
 
 ## 当前阶段
 
+- **v0.1.0**：首个公开 Windows x64 发行版；提供免安装 ZIP（EXE + libmpv + resources），此版本仅支持 Windows。
 - Phase 1 / 1.1：骨架与 Mock 联调 — **已完成**
 - Phase 2：libmpv feature、工作线程、音频优先、健壮性收口、ADR-002 — **已完成**
 - Phase 3.1：控制栏进度/音量、Player 占位页、快捷键 — **已完成**

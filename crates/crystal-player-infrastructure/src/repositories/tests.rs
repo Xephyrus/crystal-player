@@ -100,6 +100,53 @@ fn should_update_only_thumbnail_path_preserving_metadata() {
 }
 
 #[test]
+fn should_preserve_user_captured_thumbnail_across_auto_probe_upserts() {
+    let library = SqliteMediaLibrary::open_in_memory().expect("in-memory library");
+    let path = Path::new("F:/movies/clip.mp4");
+    library
+        .upsert_scanned_media(&[scanned("F:/movies/clip.mp4", "Clip", 120)])
+        .expect("seed");
+    let custom = Path::new("F:/covers/abc.capture.png");
+    let automatic = Path::new("F:/covers/auto.jpg");
+    library
+        .set_user_thumbnail_path(path, Some(custom))
+        .expect("set custom cover");
+
+    library
+        .update_thumbnail_path(path, Some(automatic))
+        .expect("automatic refresh");
+    let item = library
+        .find_media_by_path(path)
+        .expect("find")
+        .expect("row");
+    assert_eq!(item.thumbnail, Some(custom.to_path_buf()));
+
+    // Duration backfill / rescan upsert must not replace the user's frame.
+    library
+        .upsert_scanned_media(&[scanned("F:/movies/clip.mp4", "Clip", 121)])
+        .expect("upsert backfill");
+    let item = library
+        .find_media_by_path(path)
+        .expect("find")
+        .expect("row");
+    assert_eq!(item.thumbnail, Some(custom.to_path_buf()));
+    assert_eq!(item.duration, Some(Duration::from_secs(121)));
+
+    // Clearing the custom cover re-enables automatic cover updates.
+    library
+        .set_user_thumbnail_path(path, None)
+        .expect("clear custom cover");
+    library
+        .update_thumbnail_path(path, Some(automatic))
+        .expect("auto refresh after clear");
+    let item = library
+        .find_media_by_path(path)
+        .expect("find")
+        .expect("row");
+    assert_eq!(item.thumbnail, Some(automatic.to_path_buf()));
+}
+
+#[test]
 fn should_record_progress_and_keep_one_history_row_per_path() {
     let library = SqliteMediaLibrary::open_in_memory().expect("in-memory library");
     let path = Path::new("F:/music/a.wav");

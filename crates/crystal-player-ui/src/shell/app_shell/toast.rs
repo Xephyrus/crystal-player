@@ -4,24 +4,27 @@ use super::*;
 use crate::components::icons::{IconName, icon};
 use crate::i18n;
 use crate::theme::{
-    FONT_CAPTION, RADIUS_MD, SPACE_1, SPACE_2, SPACE_3, SPACE_4, Theme, font_size, radius, size_px,
-    space,
+    CONTROL_ICON_SIZE, FONT_CAPTION, ICON_SM, QUEUE_PANEL_MAX_W, RADIUS_MD, SEARCH_CLEAR_HIT,
+    SPACE_1, SPACE_2, SPACE_3, SPACE_4, TOAST_TOP, Theme, font_size, radius, size_px, space,
 };
-use gpui::{AnyElement, IntoElement, StatefulInteractiveElement, div};
+use gpui::{AnyElement, IntoElement, StatefulInteractiveElement, canvas, div};
+use std::time::{Duration, Instant};
 
 const MAX_TOASTS: usize = 3;
 const MAX_TOAST_CHARS: usize = 280;
+/// On-screen lifetime for informational status toasts; error toasts stay until dismissed.
+const TOAST_TTL: Duration = Duration::from_secs(3);
 
 impl AppShell {
     /// Pulls a changed AppState status into the floating toast list.
-    pub(super) fn sync_status_toast(&mut self) {
+    pub(super) fn sync_status_toast(&mut self, cx: &mut Context<Self>) {
         let current = self.state.status_message().map(str::to_owned);
         if current == self.last_seen_status {
             return;
         }
         self.last_seen_status = current.clone();
         if let Some(message) = current {
-            self.push_toast(message, self.state.status_is_error());
+            self.push_toast(message, self.state.status_is_error(), cx);
         }
     }
 
@@ -31,7 +34,7 @@ impl AppShell {
         self.last_seen_status = None;
     }
 
-    fn push_toast(&mut self, message: String, is_error: bool) {
+    fn push_toast(&mut self, message: String, is_error: bool, cx: &mut Context<Self>) {
         let message = shorten_toast(&message);
         push_toast_item(
             &mut self.toasts,
@@ -40,12 +43,51 @@ impl AppShell {
             message,
             is_error,
         );
+        self.arm_toast_dismiss(cx);
+    }
+
+    /// Starts / refreshes the auto-dismiss timer for the current toast set.
+    fn arm_toast_dismiss(&mut self, cx: &mut Context<Self>) {
+        self.expire_toasts();
+        let Some(next_due) = self
+            .toasts
+            .iter()
+            .filter(|toast| !toast.is_error)
+            .map(|toast| TOAST_TTL.saturating_sub(toast.created_at.elapsed()))
+            .min()
+        else {
+            self._toast_dismiss_task = Task::ready(());
+            return;
+        };
+        self._toast_dismiss_task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(next_due).await;
+            let _ = this.update(cx, |this, cx| {
+                this.expire_toasts();
+                if !this.toasts.is_empty() {
+                    this.arm_toast_dismiss(cx);
+                }
+                cx.notify();
+            });
+        });
+    }
+
+    fn expire_toasts(&mut self) {
+        self.toasts
+            .retain(|toast| toast.is_error || toast.created_at.elapsed() < TOAST_TTL);
+        if self.toasts.is_empty() {
+            self.toast_overflow = 0;
+            self.toast_bounds = None;
+        }
     }
 
     pub(super) fn dismiss_toast(&mut self, id: u64, cx: &mut Context<Self>) {
         self.toasts.retain(|toast| toast.id != id);
         if self.toasts.is_empty() {
             self.toast_overflow = 0;
+            self.toast_bounds = None;
+            self._toast_dismiss_task = Task::ready(());
+        } else {
+            self.arm_toast_dismiss(cx);
         }
         cx.notify();
     }
@@ -53,6 +95,8 @@ impl AppShell {
     pub(super) fn clear_toasts(&mut self, cx: &mut Context<Self>) {
         self.toasts.clear();
         self.toast_overflow = 0;
+        self.toast_bounds = None;
+        self._toast_dismiss_task = Task::ready(());
         cx.notify();
     }
 }
@@ -84,6 +128,8 @@ fn push_toast_item(
         .find(|toast| toast.message == message && toast.is_error == is_error)
     {
         existing.count = existing.count.saturating_add(1);
+        // Fresh sighting — restart the TTL so the stack stays readable.
+        existing.created_at = Instant::now();
         return;
     }
     if toasts.len() >= MAX_TOASTS {
@@ -97,6 +143,7 @@ fn push_toast_item(
         message,
         is_error,
         count: 1,
+        created_at: Instant::now(),
     });
 }
 
@@ -110,13 +157,29 @@ pub(super) fn toast_host(
     let mut stack = div()
         .id("toast-host")
         .absolute()
-        .top(size_px(52.0))
+        .top(size_px(TOAST_TOP))
         .right(space(SPACE_4))
-        .w(size_px(360.0))
+        .w(size_px(QUEUE_PANEL_MAX_W))
         .flex()
         .flex_col()
         .gap(space(SPACE_2))
         .occlude();
+    let weak = cx.weak_entity();
+    let measure_bounds = canvas(
+        move |bounds, _window, app| {
+            let _ = weak.update(app, |this, cx| {
+                if this.toast_bounds != Some(bounds) {
+                    this.toast_bounds = Some(bounds);
+                    cx.notify();
+                }
+            });
+        },
+        |_bounds, (), _window, _cx| {},
+    )
+    .absolute()
+    .size_full()
+    .into_any_element();
+    stack = stack.child(measure_bounds);
 
     if overflow > 0 {
         stack = stack.child(
@@ -177,7 +240,7 @@ pub(super) fn toast_host(
             } else {
                 theme.border()
             })
-            .child(icon(icon_name, accent, 18.0))
+            .child(icon(icon_name, accent, CONTROL_ICON_SIZE))
             .child(
                 div()
                     .flex_1()
@@ -204,20 +267,23 @@ pub(super) fn toast_host(
                 .aria_label(i18n::TIP_WINDOW_CLOSE())
                 .focusable()
                 .tab_stop(true)
-                .focus_visible(|style| style.border_1().border_color(theme.accent()))
+                // Reserve a transparent border so focus_visible only recolors.
+                .border_1()
+                .border_color(gpui::rgba(0x0000_0000))
+                .focus_visible(|style| style.border_color(theme.accent()))
                 .flex()
                 .flex_none()
                 .items_center()
                 .justify_center()
-                .w(size_px(24.0))
-                .h(size_px(24.0))
+                .w(size_px(SEARCH_CLEAR_HIT))
+                .h(size_px(SEARCH_CLEAR_HIT))
                 .rounded(radius(RADIUS_MD))
                 .cursor_pointer()
                 .hover(|style| style.bg(theme.bg_tertiary()))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                     this.dismiss_toast(id, cx);
                 }))
-                .child(icon(IconName::X, theme.text_muted(), 14.0)),
+                .child(icon(IconName::X, theme.text_muted(), ICON_SM)),
         );
         stack = stack.child(card);
     }

@@ -6,8 +6,27 @@ use gpui::{Bounds, Pixels, Window};
 #[derive(Debug, Default)]
 pub struct VideoHost;
 
-/// Bottom-right overlay reservation (logical px); unused on stubs.
+/// Bottom overlay reservation (logical px); unused on stubs.
 pub const OVERLAY_CUTOUT_LOGICAL: f32 = 100.0;
+
+/// Stub for overlay cutout geometry on non-Windows platforms.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct OverlayCutouts {
+    pub bottom: f32,
+    pub top: f32,
+    pub top_x: f32,
+    pub top_width: f32,
+}
+
+/// HWND bottom cutout height matching the immersive strip's revealed layout.
+pub fn immersive_chrome_cutout_height(progress: f32) -> f32 {
+    OVERLAY_CUTOUT_LOGICAL * progress.clamp(0.0, 1.0)
+}
+
+/// Slide offset for immersive transport content inside the fixed-height band.
+pub fn immersive_chrome_strip_offset(progress: f32) -> f32 {
+    OVERLAY_CUTOUT_LOGICAL * (1.0 - progress.clamp(0.0, 1.0))
+}
 
 impl VideoHost {
     /// Always fails outside Windows.
@@ -24,7 +43,7 @@ impl VideoHost {
         _bounds: Bounds<Pixels>,
         _scale_factor: f32,
         _visible: bool,
-        _overlay_cutout: f32,
+        _overlays: OverlayCutouts,
     ) -> Result<bool, String> {
         Ok(false)
     }

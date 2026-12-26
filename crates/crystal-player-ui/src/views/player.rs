@@ -6,12 +6,14 @@ use crate::components::player::{
     PlaybackControlHandlers, QueueEditHandlers, stage_playback_controls,
 };
 use crate::i18n;
-use crate::platform::OVERLAY_CUTOUT_LOGICAL;
+use crate::platform::{OVERLAY_CUTOUT_LOGICAL, immersive_chrome_strip_offset};
 use crate::theme::{
-    FONT_BODY, FONT_BRAND, FONT_CAPTION, RADIUS_LG, RADIUS_MD, SPACE_1, SPACE_2, SPACE_3, SPACE_4,
-    SPACE_6, Theme, font_size, radius, size_px, space,
+    COVER_ART, COVER_IDLE, FONT_BODY, FONT_BRAND, FONT_CAPTION, PLAYER_TITLE_ROW_H,
+    QUEUE_PANEL_MAX_W, RADIUS_LG, RADIUS_MD, SIDEBAR_WIDTH, SPACE_1, SPACE_2, SPACE_3, SPACE_4,
+    SPACE_6, STAGE_MIN_H, STAGE_MIN_W, TRACK_CONTROLS_H, Theme, VIDEO_HOST_MIN_H, font_size,
+    radius, size_px, space,
 };
-use crate::views::{ClickHandler, SettingsCommandHandler};
+use crate::views::{ClickHandler, PlayerStageHandlers, QueueHandlers, SettingsCommandHandler};
 use crystal_player_application::{
     MediaTrack, MediaTrackKind, PlaybackCommand, PlaybackSnapshot, QueueLane,
 };
@@ -20,30 +22,28 @@ use gpui::{
     AnyElement, App, ClickEvent, InteractiveElement, IntoElement, ObjectFit, SharedString,
     StatefulInteractiveElement, Window, canvas, div, img, prelude::*, relative,
 };
-use std::rc::Rc;
-
-use super::ContentHandlers;
 
 /// Renders the Player section for the current playback snapshot.
-pub fn player_view<Select, Clear, Fullscreen>(
+pub fn player_view(
     snapshot: &PlaybackSnapshot,
-    handlers: ContentHandlers<Select, Clear, Fullscreen>,
+    queue: QueueHandlers,
+    stage: PlayerStageHandlers,
     transport: &PlaybackControlHandlers,
-) -> impl IntoElement
-where
-    Select: Fn(usize, &ClickEvent, &mut Window, &mut App) + Clone + 'static,
-    Clear: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    Fullscreen: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-{
+) -> impl IntoElement {
     let theme = Theme::current();
-    let title: SharedString = if snapshot.current_media.is_some() {
+    let is_load_pending = snapshot.is_load_pending;
+    let title: SharedString = if is_load_pending {
+        i18n::STATE_LOADING_ELLIPSIS().into()
+    } else if snapshot.current_media.is_some() {
         snapshot.title().into()
     } else {
         i18n::NO_MEDIA().into()
     };
     let has_media = snapshot.current_media.is_some();
-    let has_video = snapshot.has_video() && !handlers.video_fallback;
-    let is_idle_logo = !has_media;
+    let has_video = snapshot.has_video() && !stage.video_fallback;
+    // Keep the stage in the loading chrome during A/V switches — do not flash
+    // the idle logo / 「暂无媒体」 while a load is still in flight.
+    let is_idle_logo = !has_media && !is_load_pending;
     let is_stream = snapshot.is_streaming();
     let stream_url: Option<SharedString> = snapshot.stream_url().map(|url| url.to_owned().into());
     let cover_path = snapshot
@@ -59,8 +59,9 @@ where
             }
         })
         .filter(|path| path.is_file());
-    let is_load_pending = snapshot.is_load_pending;
-    let artwork_label: SharedString = if has_video {
+    let artwork_label: SharedString = if is_load_pending {
+        i18n::STATE_LOADING_ELLIPSIS().into()
+    } else if has_video {
         if snapshot.is_playing() {
             i18n::STATE_PLAYING().into()
         } else {
@@ -83,11 +84,22 @@ where
         QueueLane::Video => i18n::QUEUE_LANE_VIDEO(),
     };
     let queue_heading: SharedString = format!("{lane_label} ({queue_count})").into();
-    let on_video_bounds = handlers.on_video_bounds.clone();
-    let on_toggle_play = handlers.on_toggle_play.clone();
-    let immersive = handlers.is_fullscreen;
-    let on_toggle_fullscreen: ClickHandler = Rc::new(handlers.on_toggle_fullscreen);
-    let on_settings_command = handlers.on_settings_command.clone();
+    let on_video_bounds = stage.on_video_bounds.clone();
+    let on_toggle_play = stage.on_toggle_play.clone();
+    let immersive = stage.is_fullscreen;
+    let on_toggle_fullscreen = stage.on_toggle_fullscreen.clone();
+    let on_settings_command = stage.on_settings_command.clone();
+    let on_add_subtitle_file = stage.on_add_subtitle_file.clone();
+    let video_settling = stage.video_settling;
+    let immersive_chrome_active = stage.immersive_chrome_active;
+    let immersive_chrome_progress = stage.immersive_chrome_progress;
+    let on_clear_queue = queue.on_clear_queue.clone();
+    let on_queue_select = queue.on_queue_select.clone();
+    let queue_edit = QueueEditHandlers {
+        on_remove: queue.on_queue_remove,
+        on_move: queue.on_queue_move,
+        on_play_next: queue.on_queue_play_next,
+    };
 
     div()
         .flex()
@@ -96,19 +108,27 @@ where
         .when(!immersive, |root| {
             root.p(space(SPACE_6)).gap(space(SPACE_4)).child(
                 div()
+                    .relative()
                     .flex()
                     .items_center()
                     .gap(space(SPACE_2))
+                    .w_full()
+                    .h(size_px(PLAYER_TITLE_ROW_H))
                     .min_w(size_px(0.0))
                     .child(
                         div()
+                            .id("player-page-title")
+                            .flex_1()
+                            .min_w(size_px(0.0))
                             .text_size(font_size(FONT_BRAND))
                             .text_color(theme.text_primary())
+                            .truncate()
                             .child(title),
                     )
                     .when(has_video, |row| {
                         row.child(
                             div()
+                                .flex_shrink_0()
                                 .px(space(SPACE_2))
                                 .py(space(SPACE_1))
                                 .rounded(radius(RADIUS_MD))
@@ -121,6 +141,7 @@ where
                     .when(is_stream, |row| {
                         row.child(
                             div()
+                                .flex_shrink_0()
                                 .px(space(SPACE_2))
                                 .py(space(SPACE_1))
                                 .rounded(radius(RADIUS_MD))
@@ -144,7 +165,7 @@ where
             div()
                 .flex()
                 .flex_1()
-                .min_h(size_px(200.0))
+                .min_h(size_px(STAGE_MIN_H))
                 .items_stretch()
                 .gap(space(SPACE_6))
                 .child(
@@ -153,7 +174,7 @@ where
                         .flex_col()
                         .flex_1()
                         .relative()
-                        .min_w(size_px(240.0))
+                        .min_w(size_px(STAGE_MIN_W))
                         .when(!immersive, |col| col.gap(space(SPACE_3)))
                         .child(media_stage(MediaStageProps {
                             theme,
@@ -162,7 +183,7 @@ where
                             has_video,
                             is_load_pending,
                             is_fullscreen: immersive,
-                            is_video_settling: handlers.video_settling,
+                            is_video_settling: video_settling,
                             is_idle_logo,
                             on_bounds: on_video_bounds,
                             on_toggle: on_toggle_play,
@@ -180,20 +201,30 @@ where
                                 on_settings_command.clone(),
                             )
                             .into_any_element();
-                            col.child(stage_playback_controls(
-                                snapshot,
-                                transport,
-                                Some(trailing),
-                                false,
-                            ))
-                            .child(track_controls(
-                                snapshot,
-                                on_settings_command.clone(),
-                                handlers.on_add_subtitle_file.clone(),
-                                theme,
-                            ))
+                            // flex_none + fixed track row: sibling chrome must not
+                            // steal height from the flex_1 stage on A/V switches.
+                            col.child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_none()
+                                    .w_full()
+                                    .gap(space(SPACE_3))
+                                    .child(stage_playback_controls(
+                                        snapshot,
+                                        transport,
+                                        Some(trailing),
+                                        false,
+                                    ))
+                                    .child(track_controls(
+                                        snapshot,
+                                        on_settings_command.clone(),
+                                        on_add_subtitle_file.clone(),
+                                        theme,
+                                    )),
+                            )
                         })
-                        .when(immersive && handlers.immersive_chrome_active, |col| {
+                        .when(immersive && immersive_chrome_active, |col| {
                             let trailing = player_trailing_controls(
                                 true,
                                 snapshot.has_video(),
@@ -202,9 +233,17 @@ where
                                 on_settings_command.clone(),
                             )
                             .into_any_element();
-                            let progress = handlers.immersive_chrome_progress.clamp(0.0, 1.0);
+                            let progress = immersive_chrome_progress.clamp(0.0, 1.0);
                             let content_opacity = ((progress - 0.12) / 0.68).clamp(0.0, 1.0);
-                            let offset = OVERLAY_CUTOUT_LOGICAL * (1.0 - progress);
+                            let offset = immersive_chrome_strip_offset(progress);
+                            // Audio has no HWND letterbox behind the strip — use
+                            // the same solid stage chrome as windowed mode so the
+                            // bar stays readable over cover art. Video keeps the
+                            // transparent strip (cutout reveals dark letterbox).
+                            let audio_scrim = !has_video;
+                            // Outer band is layout-only (no occlude) so stage
+                            // play/pause stays clickable while the strip fades.
+                            // Occlude only the visible control strip.
                             col.child(
                                 div()
                                     .absolute()
@@ -213,7 +252,6 @@ where
                                     .bottom(size_px(0.0))
                                     .h(size_px(OVERLAY_CUTOUT_LOGICAL))
                                     .overflow_hidden()
-                                    .occlude()
                                     .child(
                                         div()
                                             .absolute()
@@ -221,10 +259,19 @@ where
                                             .right(size_px(0.0))
                                             .top(size_px(offset))
                                             .opacity(content_opacity)
+                                            .when(content_opacity > 0.01, |strip| {
+                                                strip.occlude().when(audio_scrim, |s| {
+                                                    s.bg(theme.bg_secondary())
+                                                        .border_t_1()
+                                                        .border_color(theme.border())
+                                                })
+                                            })
                                             .child(stage_playback_controls(
                                                 snapshot,
                                                 transport,
                                                 Some(trailing),
+                                                // Audio uses solid wrapper scrim above;
+                                                // keep immersive=true for layout/id only.
                                                 true,
                                             )),
                                     ),
@@ -238,8 +285,8 @@ where
                             .flex_col()
                             .gap(space(SPACE_2))
                             .min_h(size_px(0.0))
-                            .min_w(size_px(220.0))
-                            .max_w(size_px(360.0))
+                            .min_w(size_px(SIDEBAR_WIDTH))
+                            .max_w(size_px(QUEUE_PANEL_MAX_W))
                             .child(
                                 div()
                                     .flex()
@@ -254,17 +301,15 @@ where
                                     .child(page_text_button(
                                         i18n::BTN_CLEAR_QUEUE(),
                                         theme,
-                                        handlers.on_clear_queue,
+                                        move |event, window, app| {
+                                            on_clear_queue(event, window, app)
+                                        },
                                     )),
                             )
                             .child(crate::components::player::queue_list(
                                 &snapshot.queue,
-                                handlers.on_queue_select,
-                                QueueEditHandlers {
-                                    on_remove: handlers.on_queue_remove.clone(),
-                                    on_move: handlers.on_queue_move.clone(),
-                                    on_play_next: handlers.on_queue_play_next.clone(),
-                                },
+                                on_queue_select,
+                                queue_edit,
                             )),
                     )
                 }),
@@ -349,11 +394,16 @@ fn track_controls(
         on_add_subtitle(event, window, app);
     };
 
+    // Fixed single-row height: chips may appear/disappear when switching
+    // audio↔video or while tracks load, but must not reflow the flex stage.
     div()
         .flex()
-        .flex_wrap()
+        .flex_row()
         .items_center()
         .gap(space(SPACE_2))
+        .w_full()
+        .h(size_px(TRACK_CONTROLS_H))
+        .overflow_hidden()
         .when(!audio.is_empty(), |row| {
             row.child(track_button(
                 "player-audio-track",
@@ -393,9 +443,9 @@ fn track_name(track: &MediaTrack, index: usize) -> SharedString {
         .or(track.language.as_ref())
         .filter(|label| !label.trim().is_empty())
         .cloned()
-        .unwrap_or_else(|| format!("#{}", index + 1));
+        .unwrap_or_else(|| i18n::track_untitled(index));
     if track.external {
-        format!("{label} · ext").into()
+        format!("{label}{}", i18n::TRACK_EXTERNAL_SUFFIX()).into()
     } else {
         label.into()
     }
@@ -413,6 +463,12 @@ fn track_button(
     let tooltip = tooltip.into();
     div()
         .id(id)
+        .flex()
+        .items_center()
+        .flex_shrink(1.0)
+        .min_w(size_px(0.0))
+        .max_w(size_px(220.0))
+        .overflow_hidden()
         .px(space(SPACE_3))
         .py(space(SPACE_2))
         .rounded(radius(RADIUS_MD))
@@ -437,7 +493,7 @@ fn track_button(
                 .on_click(on_click)
         })
         .when(!enabled, |this| this.cursor_default())
-        .child(label)
+        .child(div().min_w(size_px(0.0)).truncate().child(label))
         .into_any_element()
 }
 
@@ -474,8 +530,8 @@ fn media_stage(props: MediaStageProps) -> AnyElement {
         .relative()
         .flex()
         .flex_1()
-        .min_w(size_px(240.0))
-        .min_h(size_px(180.0));
+        .min_w(size_px(STAGE_MIN_W))
+        .min_h(size_px(VIDEO_HOST_MIN_H));
 
     let surface = div()
         .id("player-video-surface")
@@ -487,7 +543,7 @@ fn media_stage(props: MediaStageProps) -> AnyElement {
             radius(RADIUS_LG)
         })
         .bg(if has_video {
-            gpui::rgb(0x000000)
+            theme.video_letterbox()
         } else {
             theme.bg_card()
         })
@@ -496,15 +552,22 @@ fn media_stage(props: MediaStageProps) -> AnyElement {
         })
         .overflow_hidden();
 
-    // Near-invisible occluding fill so GPUI hit-tests the full stage even when
-    // the HWND video plate sits above the compositor (click-through on the host).
+    // Near-invisible occluding fill so GPUI hit-tests the stage even when the
+    // HWND video plate sits above the compositor (click-through on the host).
+    // In fullscreen leave the bottom hot-zone free so the first click reveals
+    // chrome instead of toggling play/pause.
     let toggle_layer = div()
         .id("player-stage-toggle")
         .absolute()
         .top(size_px(0.0))
         .left(size_px(0.0))
-        .size_full()
-        .bg(gpui::rgba(0x0000_0008))
+        .right(size_px(0.0))
+        .bottom(size_px(if is_fullscreen {
+            OVERLAY_CUTOUT_LOGICAL
+        } else {
+            0.0
+        }))
+        .bg(theme.hit_test_fill())
         .occlude()
         .cursor_pointer()
         .on_click(move |event, window, app| on_toggle(event, window, app));
@@ -541,8 +604,8 @@ fn media_stage(props: MediaStageProps) -> AnyElement {
                 .size_full()
                 .child(
                     div()
-                        .w(size_px(if is_idle_logo { 200.0 } else { 320.0 }))
-                        .h(size_px(if is_idle_logo { 200.0 } else { 320.0 }))
+                        .w(size_px(if is_idle_logo { COVER_IDLE } else { COVER_ART }))
+                        .h(size_px(if is_idle_logo { COVER_IDLE } else { COVER_ART }))
                         .max_w(relative(0.9))
                         .max_h(relative(0.9))
                         .rounded(radius(RADIUS_LG))
@@ -571,6 +634,11 @@ fn media_stage(props: MediaStageProps) -> AnyElement {
         }
     };
 
+    // Audio stage: cover (or thumb-audio fallback) is the only surface content.
+    // Do not stack an absolute bounds canvas over it — that blanked artwork.
+    // Fullscreen immersive hot-zone uses window bounds when stage canvas is
+    // absent (see `update_immersive_chrome_hotzone`).
+    let _ = on_bounds;
     shell
         .child(surface.child(cover))
         .child(toggle_layer)
@@ -605,18 +673,11 @@ fn player_trailing_controls(
     on_fullscreen: ClickHandler,
     on_command: SettingsCommandHandler,
 ) -> impl IntoElement {
-    let (fullscreen_id, fullscreen_icon, fullscreen_tip) = if immersive {
-        (
-            "player-inline-exit-fullscreen",
-            IconName::Minimize2,
-            i18n::TIP_EXIT_FULLSCREEN(),
-        )
+    // Stable element id so focus is not dropped when the icon swaps.
+    let (fullscreen_icon, fullscreen_tip) = if immersive {
+        (IconName::Minimize2, i18n::TIP_EXIT_FULLSCREEN())
     } else {
-        (
-            "player-inline-fullscreen",
-            IconName::Maximize,
-            i18n::TIP_FULLSCREEN(),
-        )
+        (IconName::Maximize, i18n::TIP_FULLSCREEN())
     };
     div()
         .flex()
@@ -633,7 +694,7 @@ fn player_trailing_controls(
             },
         ))
         .child(icon_button(
-            fullscreen_id,
+            "player-inline-fullscreen",
             fullscreen_icon,
             fullscreen_tip,
             theme.bg_tertiary(),

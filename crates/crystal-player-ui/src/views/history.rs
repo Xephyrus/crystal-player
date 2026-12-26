@@ -1,12 +1,14 @@
 //! History page: recent playback progress with resume / delete actions.
 
 use super::{ClickHandler, IdClickHandler};
-use crate::components::common::{ThumbSpec, icon_button, media_thumb};
+use crate::components::common::{
+    ThumbSpec, empty_state, icon_button, list_page_chrome, media_thumb,
+};
 use crate::components::icons::IconName;
 use crate::i18n;
 use crate::theme::{
-    FONT_BODY, FONT_BRAND, FONT_CAPTION, RADIUS_MD, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_6,
-    Theme, font_size, radius, size_px, space,
+    FONT_BODY, FONT_CAPTION, HISTORY_ROW_H, RADIUS_MD, SPACE_1, SPACE_2, SPACE_3, Theme, font_size,
+    radius, size_px, space,
 };
 use crystal_player_application::PlaybackSnapshot;
 use gpui::{AnyElement, IntoElement, SharedString, div, prelude::*, uniform_list};
@@ -32,26 +34,7 @@ pub fn history_view(snapshot: &PlaybackSnapshot, handlers: HistoryHandlers) -> i
     let row_handlers = handlers.clone();
 
     let body = if count == 0 {
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .items_center()
-            .justify_center()
-            .gap(space(SPACE_2))
-            .child(
-                div()
-                    .text_size(font_size(FONT_BRAND))
-                    .text_color(theme.text_primary())
-                    .child(i18n::HISTORY_EMPTY_TITLE()),
-            )
-            .child(
-                div()
-                    .text_size(font_size(FONT_CAPTION))
-                    .text_color(theme.text_muted())
-                    .child(i18n::HISTORY_EMPTY_BODY()),
-            )
-            .into_any_element()
+        empty_state(i18n::HISTORY_EMPTY_TITLE(), i18n::HISTORY_EMPTY_BODY()).into_any_element()
     } else {
         uniform_list("history-list", entries.len(), move |range, _window, _cx| {
             range
@@ -67,50 +50,26 @@ pub fn history_view(snapshot: &PlaybackSnapshot, handlers: HistoryHandlers) -> i
         .into_any_element()
     };
 
-    div()
-        .flex()
-        .flex_col()
-        .size_full()
-        .p(space(SPACE_6))
-        .gap(space(SPACE_4))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .text_size(font_size(FONT_BRAND))
-                        .text_color(theme.text_primary())
-                        .child(heading),
-                )
-                .child({
-                    let on_clear = handlers.on_clear_history.clone();
-                    div()
-                        .id("history-clear")
-                        .px(space(SPACE_3))
-                        .py(space(SPACE_2))
-                        .rounded(radius(RADIUS_MD))
-                        .bg(theme.bg_tertiary())
-                        .text_size(font_size(FONT_CAPTION))
-                        .text_color(theme.text_primary())
-                        .opacity(if can_clear { 1.0 } else { 0.4 })
-                        .when(can_clear, |this| {
-                            this.hover(|style| style.opacity(0.9))
-                                .cursor_pointer()
-                                .on_click(move |event, window, cx| on_clear(event, window, cx))
-                        })
-                        .when(!can_clear, |this| this.cursor_default())
-                        .child(i18n::BTN_CLEAR_HISTORY())
-                }),
-        )
-        .child(
-            div()
-                .text_size(font_size(FONT_CAPTION))
-                .text_color(theme.text_muted())
-                .child(i18n::HISTORY_HINT()),
-        )
-        .child(body)
+    let on_clear = handlers.on_clear_history.clone();
+    let clear_button = div()
+        .id("history-clear")
+        .px(space(SPACE_3))
+        .py(space(SPACE_2))
+        .rounded(radius(RADIUS_MD))
+        .bg(theme.bg_tertiary())
+        .text_size(font_size(FONT_CAPTION))
+        .text_color(theme.text_primary())
+        .opacity(if can_clear { 1.0 } else { 0.4 })
+        .when(can_clear, |this| {
+            this.hover(|style| style.opacity(0.9))
+                .cursor_pointer()
+                .on_click(move |event, window, cx| on_clear(event, window, cx))
+        })
+        .when(!can_clear, |this| this.cursor_default())
+        .child(i18n::BTN_CLEAR_HISTORY())
+        .into_any_element();
+
+    list_page_chrome(heading, i18n::HISTORY_HINT(), Some(clear_button), body)
 }
 
 fn history_row(
@@ -147,7 +106,7 @@ fn history_row(
     div()
         .id(SharedString::from(format!("history-{id}")))
         .w_full()
-        .h(size_px(68.0))
+        .h(size_px(HISTORY_ROW_H))
         .pb(space(SPACE_2))
         .child(
             div()
@@ -178,7 +137,7 @@ fn history_row(
                         .pr(space(SPACE_2))
                         .rounded(radius(RADIUS_MD))
                         .border_1()
-                        .border_color(gpui::rgba(0x0000_0000))
+                        .border_color(theme.transparent())
                         .hover(|style| style.bg(theme.bg_tertiary()))
                         .cursor_pointer()
                         .on_click(move |event, window, cx| on_play(id, event, window, cx))

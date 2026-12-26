@@ -117,10 +117,8 @@ fn should_mark_cache_dirty_after_progress_and_favorite_jobs() {
     assert!(!io.take_cache_dirty(), "dirty flag should be consumed once");
 
     io.enqueue_set_favorite(id, true);
-    assert!(
-        io.has_pending_favorite_writes(),
-        "favorite enqueue should mark pending before the worker finishes"
-    );
+    // Do not assert `has_pending_favorite_writes` before the barrier: the worker
+    // can finish (and clear the counter) before this thread observes it.
     io.wait_barrier();
     assert!(
         !io.has_pending_favorite_writes(),

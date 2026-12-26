@@ -2,10 +2,9 @@
 //! probe/cover/upsert lane so UI-visible flushes never wait for file probing.
 
 use crystal_player_domain::{
-    LibraryError, LibraryMedia, MediaLibrary, PlaybackHistoryEntry, PlaybackProgress, ScannedMedia,
-    SessionQueue,
+    LibraryError, LibraryMedia, LocalMediaMetadata, MediaLibrary, PlaybackHistoryEntry,
+    PlaybackProgress, ScannedMedia, SessionQueue,
 };
-use crystal_player_infrastructure::probe_local_media;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -91,7 +90,11 @@ impl LibraryIoQueue {
     /// Starts both lanes on the same [`MediaLibrary`] handle (tests / single DB).
     #[cfg(test)]
     pub(crate) fn start(library: Arc<dyn MediaLibrary>) -> Self {
-        Self::start_lanes(Arc::clone(&library), library)
+        Self::start_lanes(
+            Arc::clone(&library),
+            library,
+            Arc::new(crystal_player_domain::NullLocalMediaMetadata),
+        )
     }
 
     /// Starts the fast lane and slow upsert lane on separate library handles.
@@ -102,6 +105,7 @@ impl LibraryIoQueue {
     pub(crate) fn start_lanes(
         library: Arc<dyn MediaLibrary>,
         upsert_library: Arc<dyn MediaLibrary>,
+        local_metadata: Arc<dyn LocalMediaMetadata>,
     ) -> Self {
         let (tx, rx) = mpsc::channel::<LibraryIoJob>();
         let library_dirty = Arc::new(AtomicBool::new(false));
@@ -156,7 +160,7 @@ impl LibraryIoQueue {
                             }
                         }
                         LibraryIoJob::SetThumbnail { path, thumbnail } => {
-                            match library.update_thumbnail_path(&path, Some(&thumbnail)) {
+                            match library.set_user_thumbnail_path(&path, Some(&thumbnail)) {
                                 Ok(()) => dirty.store(true, Ordering::Release),
                                 Err(error) => {
                                     warn!(%error, path = %path.display(), "failed to persist captured cover")
@@ -186,6 +190,7 @@ impl LibraryIoQueue {
         let upsert_dirty = Arc::clone(&library_dirty);
         let pending_upserts = Arc::new(AtomicUsize::new(0));
         let upsert_pending = Arc::clone(&pending_upserts);
+        let upsert_metadata = Arc::clone(&local_metadata);
         if let Err(error) = std::thread::Builder::new()
             .name("crystal-library-upsert".into())
             .spawn(move || {
@@ -194,7 +199,7 @@ impl LibraryIoQueue {
                         LibraryUpsertJob::Upsert(paths) => {
                             let items: Vec<ScannedMedia> = paths
                                 .iter()
-                                .filter_map(|path| probe_local_media(path))
+                                .filter_map(|path| upsert_metadata.probe_local_media(path))
                                 .collect();
                             if !items.is_empty() {
                                 match upsert_library.upsert_scanned_media(&items) {
@@ -206,9 +211,7 @@ impl LibraryIoQueue {
                             }
                         }
                         LibraryUpsertJob::RefreshThumbnail(path) => {
-                            let Some(thumbnail) =
-                                crystal_player_infrastructure::resolve_cover_path(&path)
-                            else {
+                            let Some(thumbnail) = upsert_metadata.resolve_cover_path(&path) else {
                                 // Keep the icon placeholder; the next startup may retry
                                 // (for example after a codec or Shell provider is installed).
                                 upsert_pending.fetch_sub(1, Ordering::AcqRel);

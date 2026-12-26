@@ -10,13 +10,21 @@ impl AppState {
         let name_counts = count_file_names(items.iter().map(|item| &item.source));
         let thumbnails = self.library_thumbnail_lookup();
         let is_video_lane = self.active_lane == QueueLane::Video;
+        // `is_current` means the engine-owned source when media is loaded.
+        // Before playback (restored session) or after a failed/cancelled load
+        // it denotes the still-selected queue row, which Play will reload.
+        let engine_media = self.engine.current_media();
+        let playing = engine_media.as_ref().or(self.playing_item.as_ref());
         items
             .iter()
             .enumerate()
             .map(|(index, item)| QueueEntryView {
                 index,
                 title: display_title_for_source(&item.source, &item.title, &name_counts),
-                is_current: current == Some(index),
+                is_current: match playing {
+                    Some(playing) => sources_match(&playing.source, &item.source),
+                    None => current == Some(index),
+                },
                 // The lane is authoritative: a file row reaches the video lane
                 // only through an extension match or an engine-confirmed video
                 // track, including unusual containers not in the suffix list.
@@ -34,6 +42,15 @@ impl AppState {
             .collect()
     }
 
+    /// Queue that Next/Prev / transport adjacency should follow.
+    pub(super) fn queue_for_playback(&self) -> &PlaybackQueue {
+        if self.engine.current_media().is_some() && self.lane_for_engine() != self.active_lane {
+            &self.stashed_queue
+        } else {
+            &self.queue
+        }
+    }
+
     pub(super) fn maybe_auto_advance(&mut self) {
         if self.pending_load.is_some() {
             return;
@@ -41,42 +58,53 @@ impl AppState {
         if self.engine.get_state() != PlaybackState::Ended {
             return;
         }
-        // The user may be browsing the other lane; do not start an unrelated
-        // item there when the current lane's media reaches EOF.
-        if self.lane_for_engine() != self.active_lane {
-            return;
-        }
-        let Some(index) = self.queue.current_index() else {
-            return;
-        };
-        if self.auto_advanced_from == Some(index) {
-            return;
-        }
-
-        let (item, wrap) = match self.settings.advance_mode {
-            PlaybackAdvanceMode::Manual => return,
-            PlaybackAdvanceMode::Auto => match self.queue.peek_next().cloned() {
-                Ok(item) => (item, false),
-                Err(_) => return,
-            },
-            PlaybackAdvanceMode::Shuffle => {
-                let Some(item) = shuffle_next_item(&self.queue, index) else {
-                    return;
-                };
-                (item, false)
+        // Advance the playing lane even if the UI is browsing the other tab,
+        // but only after confirming there really is a destination. Switching
+        // first made Manual-at-EOF / last-item-at-Auto bounce the user back to
+        // the playing lane on every snapshot with no navigation to show for it.
+        let playback_lane = self.lane_for_engine();
+        let (index, item, wrap) = {
+            let playback_queue = self.queue_for_playback();
+            let Some(index) = playback_queue.current_index() else {
+                return;
+            };
+            if self.auto_advanced_from == Some(index) {
+                return;
             }
-            PlaybackAdvanceMode::Loop => match self.queue.peek_next().cloned() {
-                Ok(item) => (item, false),
-                Err(_) => match self.queue.items().first().cloned() {
-                    Some(item) => (item, true),
-                    None => return,
+            let (item, wrap) = match self.settings.advance_mode {
+                PlaybackAdvanceMode::Manual => return,
+                PlaybackAdvanceMode::Auto => match playback_queue.peek_next().cloned() {
+                    Ok(item) => (item, false),
+                    Err(_) => return,
                 },
-            },
+                PlaybackAdvanceMode::Shuffle => {
+                    let Some(item) = shuffle_next_item(playback_queue, index) else {
+                        return;
+                    };
+                    (item, false)
+                }
+                PlaybackAdvanceMode::Loop => match playback_queue.peek_next().cloned() {
+                    Ok(item) => (item, false),
+                    Err(_) => match playback_queue.items().first().cloned() {
+                        Some(item) => (item, true),
+                        None => return,
+                    },
+                },
+            };
+            (index, item, wrap)
         };
-
+        let previous_lane = self.active_lane;
+        let switched_lane =
+            self.engine.current_media().is_some() && playback_lane != self.active_lane;
+        if switched_lane {
+            self.activate_lane(playback_lane);
+        }
         // Remember the attempt so a failing next track does not spin forever.
         self.auto_advanced_from = Some(index);
         if let Err(error) = self.begin_media_load(item, PendingLoadAction::AutoAdvance { wrap }) {
+            if switched_lane && self.pending_load.is_none() {
+                self.activate_lane(previous_lane);
+            }
             self.status_message = Some(crate::status_messages::user_error(
                 self.settings.locale,
                 &error,

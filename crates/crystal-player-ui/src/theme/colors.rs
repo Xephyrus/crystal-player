@@ -1,6 +1,6 @@
 //! Color design tokens (dark theme defaults).
 
-use gpui::{Hsla, Rgba, rgb};
+use gpui::{Hsla, Rgba, rgb, rgba};
 
 /// Primary window background.
 pub const BG_PRIMARY: u32 = 0x111318;
@@ -49,9 +49,21 @@ pub const LIGHT_BORDER: u32 = 0xBCC6D4;
 /// normal-text contrast; the dark accent remains the design default).
 pub const LIGHT_ACCENT: u32 = 0x2E6BD6;
 
+/// Opaque black letterbox behind video surfaces (theme-independent).
+pub const VIDEO_LETTERBOX: u32 = 0x000000;
+/// Fully transparent fill / border (`RRGGBBAA`).
+pub const TRANSPARENT_RGBA: u32 = 0x0000_0000;
+/// Near-invisible black so GPUI still hit-tests a stage over HWND video.
+pub const HIT_TEST_FILL_RGBA: u32 = 0x0000_0008;
+
 /// Converts a packed RGB token into GPUI [`Rgba`].
 pub fn token_rgb(value: u32) -> Rgba {
     rgb(value)
+}
+
+/// Converts a packed `RRGGBBAA` token into GPUI [`Rgba`].
+pub fn token_rgba(value: u32) -> Rgba {
+    rgba(value)
 }
 
 /// Converts a packed RGB token into GPUI [`Hsla`].

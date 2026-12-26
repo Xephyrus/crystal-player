@@ -1,16 +1,19 @@
 //! Library page: local media rows plus background folder scanning actions.
 
-use super::{ClickHandler, IdClickHandler};
-use crate::components::common::{TextTooltip, ThumbSpec, icon_button, loading_inline, media_thumb};
+use super::{BoundsHandler, ClickHandler, IdClickHandler};
+use crate::components::common::{
+    TextTooltip, ThumbSpec, empty_state, icon_button, loading_inline, media_thumb,
+};
 use crate::components::icons::{ICON_SIZE, IconName, icon};
 use crate::i18n;
 use crate::theme::{
-    FONT_BODY, FONT_BRAND, FONT_CAPTION, RADIUS_MD, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_6,
-    Theme, font_size, radius, size_px, space,
+    CONTROL_HIT, CONTROL_ICON_SIZE, FONT_BODY, FONT_BRAND, FONT_CAPTION, ICON_MD, ICON_SM,
+    LIBRARY_ROW_H, RADIUS_MD, SCAN_PROGRESS_W, SEARCH_CLEAR_HIT, SEARCH_FIELD_H, SPACE_1, SPACE_2,
+    SPACE_3, SPACE_4, SPACE_6, TRACK_HEIGHT_SCAN, Theme, font_size, radius, size_px, space,
 };
 use crystal_player_application::{LibraryEntryView, PlaybackSnapshot, ScanPhaseView};
 use gpui::{
-    AnyElement, IntoElement, SharedString, StatefulInteractiveElement, div, prelude::*,
+    AnyElement, IntoElement, SharedString, StatefulInteractiveElement, canvas, div, prelude::*,
     uniform_list,
 };
 
@@ -106,6 +109,8 @@ pub struct LibraryViewHandlers {
     pub on_search: ClickHandler,
     /// Clear the search query and leave search mode.
     pub on_clear_search: ClickHandler,
+    /// Report the search field layout bounds for outside-click blur.
+    pub on_search_bounds: BoundsHandler,
     /// Cycle through sort modes.
     pub on_sort_cycle: ClickHandler,
     /// Show all rows.
@@ -142,6 +147,7 @@ pub fn library_view(
         filter,
         on_search,
         on_clear_search,
+        on_search_bounds,
         on_sort_cycle,
         on_filter_all,
         on_filter_favorites,
@@ -197,47 +203,13 @@ pub fn library_view(
     let visible_entries: Vec<LibraryEntryView> = visible.into_iter().cloned().collect();
 
     let body = if total_count == 0 {
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .items_center()
-            .justify_center()
-            .gap(space(SPACE_2))
-            .child(
-                div()
-                    .text_size(font_size(FONT_BRAND))
-                    .text_color(theme.text_primary())
-                    .child(i18n::LIBRARY_EMPTY_TITLE()),
-            )
-            .child(
-                div()
-                    .text_size(font_size(FONT_CAPTION))
-                    .text_color(theme.text_muted())
-                    .child(i18n::LIBRARY_EMPTY_BODY()),
-            )
-            .into_any_element()
+        empty_state(i18n::LIBRARY_EMPTY_TITLE(), i18n::LIBRARY_EMPTY_BODY()).into_any_element()
     } else if count == 0 {
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .items_center()
-            .justify_center()
-            .gap(space(SPACE_2))
-            .child(
-                div()
-                    .text_size(font_size(FONT_BRAND))
-                    .text_color(theme.text_primary())
-                    .child(i18n::LIBRARY_NO_MATCH_TITLE()),
-            )
-            .child(
-                div()
-                    .text_size(font_size(FONT_CAPTION))
-                    .text_color(theme.text_muted())
-                    .child(i18n::LIBRARY_NO_MATCH_BODY()),
-            )
-            .into_any_element()
+        empty_state(
+            i18n::LIBRARY_NO_MATCH_TITLE(),
+            i18n::LIBRARY_NO_MATCH_BODY(),
+        )
+        .into_any_element()
     } else {
         let entries = visible_entries;
         let on_play = on_play_library.clone();
@@ -268,16 +240,6 @@ pub fn library_view(
         .into_any_element()
     };
 
-    let search_text: SharedString = if query.is_empty() {
-        i18n::LIBRARY_SEARCH_PLACEHOLDER().into()
-    } else {
-        query.clone().into()
-    };
-    let search_color = if query.is_empty() && !search_active {
-        theme.text_muted()
-    } else {
-        theme.text_primary()
-    };
     let search_border = if search_active {
         theme.accent()
     } else {
@@ -289,16 +251,9 @@ pub fn library_view(
         theme.bg_secondary()
     };
     let clear_search_id = SharedString::from("library-search-clear");
-    let search_content: AnyElement = if search_active {
-        search_input
-    } else {
-        div()
-            .text_size(font_size(FONT_CAPTION))
-            .line_height(size_px(18.0))
-            .text_color(search_color)
-            .child(search_text)
-            .into_any_element()
-    };
+    // Always paint through the same canvas so focus never swaps a static text
+    // node for a shaped line (that swap was shifting the glyph baseline up).
+    let search_content: AnyElement = search_input;
 
     div()
         .flex()
@@ -325,6 +280,7 @@ pub fn library_view(
                         .child(scan_button(
                             "library-open-files",
                             i18n::BTN_OPEN_FILES(),
+                            None,
                             true,
                             theme,
                             on_open_files,
@@ -332,6 +288,7 @@ pub fn library_view(
                         .child(scan_button(
                             "library-scan-music",
                             i18n::BTN_SCAN_MUSIC(),
+                            None,
                             !scanning,
                             theme,
                             on_scan_music,
@@ -339,6 +296,7 @@ pub fn library_view(
                         .child(scan_button(
                             "library-scan-demo",
                             i18n::BTN_SCAN_DEMO(),
+                            None,
                             !scanning,
                             theme,
                             on_scan_demo,
@@ -346,6 +304,7 @@ pub fn library_view(
                         .child(scan_button(
                             "library-choose-folder",
                             i18n::BTN_CHOOSE_FOLDER(),
+                            None,
                             !scanning,
                             theme,
                             on_choose_folder,
@@ -353,6 +312,7 @@ pub fn library_view(
                         .child(scan_button(
                             "library-cancel-scan",
                             i18n::BTN_CANCEL_SCAN(),
+                            None,
                             scanning,
                             theme,
                             on_cancel_scan,
@@ -381,6 +341,7 @@ pub fn library_view(
                 .child(scan_button(
                     "library-paste-url",
                     i18n::BTN_PASTE_URL(),
+                    None,
                     true,
                     theme,
                     on_paste_url,
@@ -388,6 +349,7 @@ pub fn library_view(
                 .child(scan_button(
                     "library-play-url",
                     i18n::BTN_PLAY_STREAM(),
+                    None,
                     !url_draft.trim().is_empty(),
                     theme,
                     on_play_url,
@@ -427,10 +389,11 @@ pub fn library_view(
                 .child(
                     div()
                         .id("library-search-field")
+                        .relative()
                         .flex()
                         .flex_1()
                         .min_w(size_px(0.0))
-                        .h(size_px(36.0))
+                        .h(size_px(SEARCH_FIELD_H))
                         .items_center()
                         .gap(space(SPACE_2))
                         .pl(space(SPACE_3))
@@ -438,11 +401,27 @@ pub fn library_view(
                         .rounded(radius(RADIUS_MD))
                         .bg(search_bg)
                         .text_size(font_size(FONT_CAPTION))
-                        .line_height(size_px(18.0))
+                        .line_height(size_px(CONTROL_ICON_SIZE))
                         .border_1()
                         .border_color(search_border)
+                        .overflow_hidden()
                         .cursor(gpui::CursorStyle::IBeam)
-                        .on_click(move |event, window, cx| on_search(event, window, cx))
+                        // Root mouse_down ignores hits inside `library_search_bounds`,
+                        // so on_click can begin editing without a blur/refocus fight.
+                        .on_click({
+                            let on_search = on_search.clone();
+                            move |event, window, cx| on_search(event, window, cx)
+                        })
+                        .child(
+                            canvas(
+                                move |bounds, window, cx| {
+                                    on_search_bounds(bounds, window, cx);
+                                },
+                                |_bounds, (), _window, _cx| {},
+                            )
+                            .absolute()
+                            .size_full(),
+                        )
                         .child(icon(
                             IconName::Search,
                             if search_active {
@@ -450,35 +429,40 @@ pub fn library_view(
                             } else {
                                 theme.text_muted()
                             },
-                            16.0,
+                            ICON_MD,
                         ))
                         .child(search_content)
-                        .when(!query.is_empty() || search_active, |row| {
+                        // Always reserve the trailing slot so focus never shrinks
+                        // the canvas; only show the clear control when there is text.
+                        .child({
                             let clear = on_clear_search.clone();
                             let tip: SharedString = i18n::TIP_LIBRARY_CLEAR_SEARCH().into();
                             let tip_view = tip.clone();
-                            row.child(
-                                div()
-                                    .id(clear_search_id)
-                                    .aria_label(tip)
-                                    .focusable()
-                                    .tab_stop(true)
-                                    .focus_visible(|style| {
-                                        style.border_1().border_color(theme.accent())
-                                    })
-                                    .flex()
-                                    .flex_none()
-                                    .items_center()
-                                    .justify_center()
-                                    .w(size_px(24.0))
-                                    .h(size_px(24.0))
-                                    .rounded(radius(RADIUS_MD))
-                                    .cursor_pointer()
-                                    .hover(|style| style.bg(theme.bg_tertiary()))
-                                    .tooltip(move |_, cx| TextTooltip::view(tip_view.clone(), cx))
-                                    .on_click(move |event, window, cx| clear(event, window, cx))
-                                    .child(icon(IconName::X, theme.text_muted(), 14.0)),
-                            )
+                            let show_clear = !query.is_empty();
+                            div()
+                                .id(clear_search_id)
+                                .aria_label(tip)
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .justify_center()
+                                .w(size_px(SEARCH_CLEAR_HIT))
+                                .h(size_px(SEARCH_CLEAR_HIT))
+                                .rounded(radius(RADIUS_MD))
+                                .border_1()
+                                .border_color(theme.transparent())
+                                .when(show_clear, |btn| {
+                                    btn.focusable()
+                                        .tab_stop(true)
+                                        .focus_visible(|style| style.border_color(theme.accent()))
+                                        .cursor_pointer()
+                                        .hover(|style| style.bg(theme.bg_tertiary()))
+                                        .tooltip(move |_, cx| {
+                                            TextTooltip::view(tip_view.clone(), cx)
+                                        })
+                                        .on_click(move |event, window, cx| clear(event, window, cx))
+                                        .child(icon(IconName::X, theme.text_muted(), ICON_SM))
+                                })
                         }),
                 )
                 .child(filter_chip(
@@ -498,6 +482,7 @@ pub fn library_view(
                 .child(scan_button(
                     "library-sort",
                     sort.label(),
+                    Some(i18n::TIP_LIBRARY_SORT()),
                     true,
                     theme,
                     on_sort_cycle,
@@ -546,16 +531,15 @@ fn filter_chip(
 }
 
 fn scan_progress_bar(ratio: f32, theme: Theme) -> impl IntoElement {
-    let width = 160.0;
     div()
-        .w(size_px(width))
-        .h(size_px(4.0))
+        .w(size_px(SCAN_PROGRESS_W))
+        .h(size_px(TRACK_HEIGHT_SCAN))
         .rounded(radius(RADIUS_MD))
         .bg(theme.bg_tertiary())
         .child(
             div()
-                .w(size_px(width * ratio.clamp(0.0, 1.0)))
-                .h(size_px(4.0))
+                .w(size_px(SCAN_PROGRESS_W * ratio.clamp(0.0, 1.0)))
+                .h(size_px(TRACK_HEIGHT_SCAN))
                 .rounded(radius(RADIUS_MD))
                 .bg(theme.accent()),
         )
@@ -673,7 +657,7 @@ pub(super) fn library_row(
 
     div()
         .w_full()
-        .h(size_px(80.0))
+        .h(size_px(LIBRARY_ROW_H))
         .pb(space(SPACE_2))
         .child(
             div()
@@ -703,7 +687,7 @@ pub(super) fn library_row(
                         .pr(space(SPACE_2))
                         .rounded(radius(RADIUS_MD))
                         .border_1()
-                        .border_color(gpui::rgba(0x0000_0000))
+                        .border_color(theme.transparent())
                         .hover(|style| style.bg(theme.bg_tertiary()))
                         .cursor_pointer()
                         .child(thumb_el)
@@ -779,8 +763,8 @@ pub(super) fn library_row(
                         .flex()
                         .items_center()
                         .justify_center()
-                        .w(size_px(32.0))
-                        .h(size_px(32.0))
+                        .w(size_px(CONTROL_HIT))
+                        .h(size_px(CONTROL_HIT))
                         .rounded(radius(RADIUS_MD))
                         .bg(theme.bg_tertiary())
                         .border_1()
@@ -858,10 +842,12 @@ pub(super) fn library_row(
 fn scan_button(
     id: &'static str,
     label: &'static str,
+    tooltip: Option<&'static str>,
     enabled: bool,
     theme: Theme,
     on_click: ClickHandler,
 ) -> impl IntoElement {
+    let tip: Option<SharedString> = tooltip.map(Into::into);
     div()
         .id(id)
         .px(space(SPACE_3))
@@ -883,6 +869,9 @@ fn scan_button(
                 .on_click(move |event, window, cx| on_click(event, window, cx))
         })
         .when(!enabled, |this| this.cursor_default())
+        .when_some(tip, |this, tip| {
+            this.tooltip(move |_, cx| TextTooltip::view(tip.clone(), cx))
+        })
         .child(label)
 }
 

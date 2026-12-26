@@ -30,8 +30,14 @@ struct HostRect {
     width: i32,
     height: i32,
     visible: bool,
-    /// Bottom-right corner hole so GPUI overlays (fullscreen) stay visible.
-    cutout: i32,
+    /// Full-width bottom strip punched for immersive transport chrome.
+    cutout_bottom: i32,
+    /// Full-width top strip punched for fullscreen toast visibility.
+    cutout_top: i32,
+    /// Right-side width of the top toast cutout (logical px scaled).
+    cutout_top_width: i32,
+    /// Left offset of the top cutout (logical px scaled from the host left).
+    cutout_top_x: i32,
 }
 
 /// Owns a Win32 child window used as libmpv's embed target.
@@ -48,6 +54,34 @@ pub struct VideoHost {
 /// while immersive chrome is revealed, so the GPUI transport strip can paint
 /// above libmpv without reserving a permanent black letterbox.
 pub const OVERLAY_CUTOUT_LOGICAL: f32 = 100.0;
+
+/// Rectangular holes punched out of the native video HWND so GPUI overlays can
+/// be seen above it. All values are logical pixels relative to the host.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct OverlayCutouts {
+    /// Full-width bottom strip (immersive transport).
+    pub bottom: f32,
+    /// Height of the top overlay cutout.
+    pub top: f32,
+    /// Left offset of the top cutout.
+    pub top_x: f32,
+    /// Width of the top cutout.
+    pub top_width: f32,
+}
+
+/// HWND bottom cutout height matching the immersive strip's revealed layout.
+///
+/// Must track raw spring `progress` (same as [`immersive_chrome_strip_offset`]),
+/// **not** the delayed content-opacity curve — otherwise the progress track can
+/// sit under HWND paint mid-tween.
+pub fn immersive_chrome_cutout_height(progress: f32) -> f32 {
+    OVERLAY_CUTOUT_LOGICAL * progress.clamp(0.0, 1.0)
+}
+
+/// Slide offset for immersive transport content inside the fixed-height band.
+pub fn immersive_chrome_strip_offset(progress: f32) -> f32 {
+    OVERLAY_CUTOUT_LOGICAL * (1.0 - progress.clamp(0.0, 1.0))
+}
 
 impl VideoHost {
     /// Creates a child of `parent_hwnd` (top-level GPUI window).
@@ -106,21 +140,47 @@ impl VideoHost {
     /// DPI awareness. Returns `Ok(true)` when a Win32 call was issued,
     /// `Ok(false)` when geometry is unchanged, or `Err` when Win32 rejected it.
     ///
-    /// `overlay_cutout` punches a full-width bottom strip (logical px) so an
-    /// overlaid GPUI control bar can show above libmpv while the HWND still
-    /// spans the full stage for keepaspect letterboxing.
+    /// `overlay_cutout_bottom` punches a full-width bottom strip (logical px) so
+    /// an overlaid GPUI control bar can show above libmpv. `overlay_cutout_top`
+    /// punches a right-side top cutout (logical width/height) only under the
+    /// fullscreen toast stack, not a full-width black band. The HWND still spans
+    /// the full stage for keepaspect letterboxing.
     pub fn set_bounds(
         &mut self,
         bounds: Bounds<Pixels>,
         scale_factor: f32,
         visible: bool,
-        overlay_cutout: f32,
+        overlays: OverlayCutouts,
     ) -> Result<bool, String> {
+        let OverlayCutouts {
+            bottom: overlay_cutout_bottom,
+            top: overlay_cutout_top,
+            top_x: overlay_cutout_top_x,
+            top_width: overlay_cutout_top_width,
+        } = overlays;
         let scale = scale_factor.max(0.1);
         let width = (f32::from(bounds.size.width) * scale).round().max(1.0) as i32;
         let height = (f32::from(bounds.size.height) * scale).round().max(1.0) as i32;
-        let cutout = if overlay_cutout > 0.0 && visible {
-            ((overlay_cutout * scale).round() as i32).clamp(0, height.saturating_sub(1))
+        let max_cut = height.saturating_sub(1);
+        let cutout_bottom = if overlay_cutout_bottom > 0.0 && visible {
+            ((overlay_cutout_bottom * scale).round() as i32).clamp(0, max_cut)
+        } else {
+            0
+        };
+        let cutout_top = if overlay_cutout_top > 0.0 && visible {
+            ((overlay_cutout_top * scale).round() as i32)
+                .clamp(0, max_cut.saturating_sub(cutout_bottom))
+        } else {
+            0
+        };
+        let cutout_top_width = if cutout_top > 0 && overlay_cutout_top_width > 0.0 && visible {
+            ((overlay_cutout_top_width * scale).round() as i32).clamp(1, width)
+        } else {
+            0
+        };
+        let cutout_top_x = if cutout_top_width > 0 {
+            let raw = (overlay_cutout_top_x * scale).round() as i32;
+            raw.clamp(0, (width - cutout_top_width).max(0))
         } else {
             0
         };
@@ -130,7 +190,10 @@ impl VideoHost {
             width,
             height,
             visible,
-            cutout,
+            cutout_bottom,
+            cutout_top,
+            cutout_top_width,
+            cutout_top_x,
         };
         if self.last_rect == Some(next) {
             // Geometry unchanged, but mpv may spawn GPU children later — refresh
@@ -148,7 +211,15 @@ impl VideoHost {
         unsafe {
             MoveWindow(self.hwnd, next.x, next.y, next.width, next.height, true)
                 .map_err(|error| format!("MoveWindow failed: {error}"))?;
-            apply_overlay_region(self.hwnd, next.width, next.height, next.cutout)?;
+            apply_overlay_region(
+                self.hwnd,
+                next.width,
+                next.height,
+                next.cutout_bottom,
+                next.cutout_top,
+                next.cutout_top_width,
+                next.cutout_top_x,
+            )?;
             if next.visible {
                 let _ = ShowWindow(self.hwnd, SW_SHOWNA);
                 // Keep the embed surface above GPUI's D3D layer without stealing focus.
@@ -228,7 +299,7 @@ pub fn toggle_maximize_window(window: &Window) -> bool {
     unsafe { ShowWindowAsync(hwnd, command).as_bool() }
 }
 
-/// Full-stage region with an optional full-width bottom strip for GPUI chrome.
+/// Full-stage region with optional full-width top/bottom strips for GPUI chrome.
 ///
 /// Safety: `hwnd` must be a live window on the UI thread. On success
 /// `SetWindowRgn` takes ownership of the created HRGN.
@@ -236,9 +307,12 @@ unsafe fn apply_overlay_region(
     hwnd: HWND,
     width: i32,
     height: i32,
-    cutout: i32,
+    cutout_bottom: i32,
+    cutout_top: i32,
+    cutout_top_width: i32,
+    cutout_top_x: i32,
 ) -> Result<(), String> {
-    if cutout <= 0 {
+    if cutout_bottom <= 0 && cutout_top <= 0 {
         let _ = unsafe { SetWindowRgn(hwnd, None, true) };
         return Ok(());
     }
@@ -247,17 +321,39 @@ unsafe fn apply_overlay_region(
     if full.is_invalid() {
         return Err("CreateRectRgn(full) failed".into());
     }
-    // Full-width bottom strip — immersive transport overlay, not a corner hole.
-    let hole = unsafe { CreateRectRgn(0, (height - cutout).max(0), width, height) };
-    if hole.is_invalid() {
-        let _ = unsafe { DeleteObject(HGDIOBJ(full.0)) };
-        return Err("CreateRectRgn(hole) failed".into());
+    if cutout_bottom > 0 {
+        // Full-width bottom strip — immersive transport overlay.
+        let hole = unsafe { CreateRectRgn(0, (height - cutout_bottom).max(0), width, height) };
+        if hole.is_invalid() {
+            let _ = unsafe { DeleteObject(HGDIOBJ(full.0)) };
+            return Err("CreateRectRgn(bottom hole) failed".into());
+        }
+        let combined = unsafe { CombineRgn(Some(full), Some(full), Some(hole), RGN_DIFF) };
+        let _ = unsafe { DeleteObject(HGDIOBJ(hole.0)) };
+        if combined == RGN_ERROR {
+            let _ = unsafe { DeleteObject(HGDIOBJ(full.0)) };
+            return Err("CombineRgn(bottom) failed".into());
+        }
     }
-    let combined = unsafe { CombineRgn(Some(full), Some(full), Some(hole), RGN_DIFF) };
-    let _ = unsafe { DeleteObject(HGDIOBJ(hole.0)) };
-    if combined == RGN_ERROR {
-        let _ = unsafe { DeleteObject(HGDIOBJ(full.0)) };
-        return Err("CombineRgn(RGN_DIFF) failed".into());
+    if cutout_top > 0 {
+        let hole = unsafe {
+            CreateRectRgn(
+                cutout_top_x,
+                0,
+                (cutout_top_x + cutout_top_width.max(0)).min(width),
+                cutout_top.min(height),
+            )
+        };
+        if hole.is_invalid() {
+            let _ = unsafe { DeleteObject(HGDIOBJ(full.0)) };
+            return Err("CreateRectRgn(top hole) failed".into());
+        }
+        let combined = unsafe { CombineRgn(Some(full), Some(full), Some(hole), RGN_DIFF) };
+        let _ = unsafe { DeleteObject(HGDIOBJ(hole.0)) };
+        if combined == RGN_ERROR {
+            let _ = unsafe { DeleteObject(HGDIOBJ(full.0)) };
+            return Err("CombineRgn(top) failed".into());
+        }
     }
     // SetWindowRgn takes ownership of `full` on success (nonzero return).
     if unsafe { SetWindowRgn(hwnd, Some(full), true) } == 0 {

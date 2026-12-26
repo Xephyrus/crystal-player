@@ -6,7 +6,7 @@ mod navigation;
 mod playback_snapshot;
 mod rules;
 
-pub use app_state::AppState;
+pub use app_state::{AppState, LibraryLanes};
 pub use navigation::{NavigationSection, NavigationState};
 pub use playback_snapshot::{
     HistoryEntryView, LibraryEntryView, PlaybackSnapshot, QueueEntryView, QueueLane, ScanPhaseView,

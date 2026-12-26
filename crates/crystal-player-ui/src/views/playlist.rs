@@ -10,18 +10,14 @@ use crystal_player_application::PlaybackSnapshot;
 use crystal_player_application::QueueLane;
 use gpui::{App, ClickEvent, IntoElement, SharedString, Window, div, prelude::*};
 
-use super::{ClickHandler, ContentHandlers};
+use super::{ClickHandler, QueueHandlers};
 
 /// Renders the Playlist section backed by the in-memory playback queue.
-pub fn playlist_view<Select, Clear, Fullscreen>(
+pub fn playlist_view(
     snapshot: &PlaybackSnapshot,
-    handlers: ContentHandlers<Select, Clear, Fullscreen>,
-) -> impl IntoElement
-where
-    Select: Fn(usize, &ClickEvent, &mut Window, &mut App) + Clone + 'static,
-    Clear: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    Fullscreen: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-{
+    queue: QueueHandlers,
+    on_open_files: ClickHandler,
+) -> impl IntoElement {
     let theme = Theme::current();
     let queue_count = snapshot.queue.len();
     let heading: SharedString = format!("{} ({queue_count})", i18n::PLAYLIST_HEADING()).into();
@@ -37,7 +33,7 @@ where
         snapshot.video_queue_len
     )
     .into();
-    let on_select_lane = handlers.on_select_queue_lane.clone();
+    let on_select_lane = queue.on_select_queue_lane.clone();
     let audio_click = {
         let on_select_lane = on_select_lane.clone();
         move |event: &ClickEvent, window: &mut Window, app: &mut App| {
@@ -104,9 +100,14 @@ where
                             "playlist-open-files",
                             i18n::BTN_OPEN_FILES(),
                             theme,
-                            handlers.on_open_files.clone(),
+                            on_open_files,
                         ))
-                        .child(clear_button(theme, handlers.on_clear_queue)),
+                        .child(action_button(
+                            "playlist-clear-queue",
+                            i18n::BTN_CLEAR_QUEUE(),
+                            theme,
+                            queue.on_clear_queue,
+                        )),
                 ),
         )
         .child(
@@ -124,26 +125,14 @@ where
                 .gap(space(SPACE_2))
                 .child(queue_list(
                     &snapshot.queue,
-                    handlers.on_queue_select,
+                    queue.on_queue_select,
                     QueueEditHandlers {
-                        on_remove: handlers.on_queue_remove.clone(),
-                        on_move: handlers.on_queue_move.clone(),
-                        on_play_next: handlers.on_queue_play_next.clone(),
+                        on_remove: queue.on_queue_remove,
+                        on_move: queue.on_queue_move,
+                        on_play_next: queue.on_queue_play_next,
                     },
                 )),
         )
-}
-
-fn clear_button(
-    theme: Theme,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    action_button(
-        "playlist-clear-queue",
-        i18n::BTN_CLEAR_QUEUE(),
-        theme,
-        std::rc::Rc::new(on_click),
-    )
 }
 
 fn lane_tab(

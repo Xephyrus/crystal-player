@@ -1,7 +1,7 @@
 //! About / diagnostics / data-directory helpers for the desktop shell.
 
+use crystal_player_common::app_data_dir;
 use crystal_player_common::{APP_NAME, APP_VERSION, DATABASE_FILE_NAME, SETTINGS_FILE_NAME};
-use crystal_player_infrastructure::platform::app_data_dir;
 use std::path::PathBuf;
 
 /// Read-only runtime information shown in Settings and copied for support.

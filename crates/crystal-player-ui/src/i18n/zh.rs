@@ -141,6 +141,8 @@ pub const PROMPT_ADD_SUBTITLE: &str = "选择字幕文件";
 pub const TRACK_AUDIO: &str = "音轨";
 pub const TRACK_SUBTITLE: &str = "字幕";
 pub const SUBTITLE_OFF: &str = "字幕：关闭";
+/// Suffix appended to external (file) track labels.
+pub const TRACK_EXTERNAL_SUFFIX: &str = " · 外挂";
 pub const BTN_ADD_SUBTITLE: &str = "加载字幕";
 pub const TIP_CYCLE_AUDIO_TRACK: &str = "切换音轨";
 pub const TIP_CYCLE_SUBTITLE_TRACK: &str = "切换字幕";

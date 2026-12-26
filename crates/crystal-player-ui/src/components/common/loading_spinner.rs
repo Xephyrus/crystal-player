@@ -2,7 +2,10 @@
 
 use crate::components::icons::IconName;
 use crate::i18n;
-use crate::theme::{FONT_CAPTION, RADIUS_LG, SPACE_3, Theme, font_size, radius, size_px, space};
+use crate::theme::{
+    FONT_CAPTION, RADIUS_LG, SETTINGS_CHOICE_MIN_W, SPACE_3, Theme, font_size, radius, size_px,
+    space,
+};
 use gpui::{IntoElement, TimedTransformation, Transformation, div, prelude::*, svg};
 use std::time::Duration;
 
@@ -39,6 +42,9 @@ pub fn loading_inline(theme: Theme, size: f32) -> impl IntoElement {
 }
 
 /// Centered spinner + localized caption (audio cover / empty stage).
+///
+/// Cancel stays on the transport bar / Esc — an X under the spinner reads as
+/// “close dialog” and is intentionally omitted here.
 pub fn loading_spinner(theme: Theme) -> impl IntoElement {
     div()
         .id("media-loading")
@@ -77,7 +83,7 @@ pub fn loading_overlay(theme: Theme) -> impl IntoElement {
                 .gap(space(SPACE_3))
                 .px(space(SPACE_3))
                 .py(space(SPACE_3))
-                .min_w(size_px(120.0))
+                .min_w(size_px(SETTINGS_CHOICE_MIN_W))
                 .rounded(radius(RADIUS_LG))
                 .bg(theme.bg_card())
                 .border_1()

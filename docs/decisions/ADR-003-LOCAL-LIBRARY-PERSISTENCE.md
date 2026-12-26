@@ -18,7 +18,7 @@ must not touch SQLite directly and that scanning must not block the UI thread.
 1. **Storage engine**: SQLite through `rusqlite` with the `bundled` feature. The
    database file is `crystal_player.db` under the per-user app-data directory
    (`%APPDATA%\crystal-player` on Windows; platform paths are centralized in
-   `infrastructure::platform::app_data_dir`).
+   `crystal-player-common::app_data_dir`, re-exported by infrastructure).
 2. **Migrations**: schema files live in `/migrations` and are embedded in the
    binary. `crystal-player-infrastructure/build.rs` reads and validates the
    `NNNN_name.sql` files (positive, contiguous versions), copies them into

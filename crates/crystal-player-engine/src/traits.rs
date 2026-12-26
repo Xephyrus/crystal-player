@@ -42,6 +42,12 @@ pub trait MediaEngine: Send {
     /// Stops playback and resets position to the start when possible.
     fn stop(&mut self) -> Result<(), EngineError>;
 
+    /// Unloads media and returns to [`PlaybackState::Idle`].
+    ///
+    /// Used when a cancelled or abandoned load must not leave the engine owning
+    /// media the application never committed to the queue / sticky overlay.
+    fn clear_media(&mut self) -> Result<(), EngineError>;
+
     /// Seeks to an absolute position.
     fn seek(&mut self, position: Duration) -> Result<(), EngineError>;
 

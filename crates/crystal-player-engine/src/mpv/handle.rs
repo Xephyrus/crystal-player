@@ -174,6 +174,12 @@ impl MediaEngine for MpvEngine {
         Ok(())
     }
 
+    fn clear_media(&mut self) -> Result<(), EngineError> {
+        self.call(|reply| EngineCommand::ClearMedia { reply })?;
+        self.drain_events();
+        Ok(())
+    }
+
     fn seek(&mut self, position: Duration) -> Result<(), EngineError> {
         self.call(|reply| EngineCommand::Seek { position, reply })?;
         self.drain_events();

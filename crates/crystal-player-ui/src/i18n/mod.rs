@@ -148,6 +148,7 @@ bilingual!(
     TRACK_AUDIO,
     TRACK_SUBTITLE,
     SUBTITLE_OFF,
+    TRACK_EXTERNAL_SUFFIX,
     BTN_ADD_SUBTITLE,
     TIP_CYCLE_AUDIO_TRACK,
     TIP_CYCLE_SUBTITLE_TRACK,
@@ -269,6 +270,11 @@ pub fn scan_progress_probing(processed: usize, total: usize) -> String {
     }
 }
 
+/// Fallback label when a track has no title or language (`#1`, `#2`, …).
+pub fn track_untitled(index: usize) -> String {
+    format!("#{}", index + 1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -289,5 +295,10 @@ mod tests {
         assert_eq!(BADGE_STREAM(), "流媒体");
         assert_eq!(playback_state_label(PlaybackState::Playing), "播放中");
         assert_eq!(scan_progress_probing(2, 5), "正在扫描 2/5");
+        assert_eq!(TRACK_EXTERNAL_SUFFIX(), " · 外挂");
+        assert_eq!(track_untitled(0), "#1");
+
+        set_locale(UiLocale::En);
+        assert_eq!(TRACK_EXTERNAL_SUFFIX(), " · ext");
     }
 }

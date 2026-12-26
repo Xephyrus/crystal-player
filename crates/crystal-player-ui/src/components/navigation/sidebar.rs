@@ -3,8 +3,8 @@
 use super::navigation_item;
 use crate::i18n;
 use crate::theme::{
-    FONT_BRAND, FONT_CAPTION, SIDEBAR_WIDTH, SPACE_2, SPACE_3, SPACE_4, Theme, font_size, size_px,
-    space,
+    BRAND_LOGO, FONT_BRAND, FONT_CAPTION, SIDEBAR_WIDTH, SPACE_2, SPACE_3, SPACE_4, Theme,
+    font_size, size_px, space,
 };
 use crystal_player_application::NavigationSection;
 use crystal_player_common::resolve_brand_logo_path;
@@ -43,8 +43,8 @@ pub fn sidebar(current: NavigationSection, items: Vec<AnyElement>) -> impl IntoE
 fn brand_header() -> impl IntoElement {
     let logo = resolve_brand_logo_path().map(|path| {
         img(path)
-            .w(size_px(36.0))
-            .h(size_px(36.0))
+            .w(size_px(BRAND_LOGO))
+            .h(size_px(BRAND_LOGO))
             .object_fit(ObjectFit::Contain)
             .flex_shrink_0()
     });

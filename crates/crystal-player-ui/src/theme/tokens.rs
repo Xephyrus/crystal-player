@@ -1,10 +1,11 @@
 //! Aggregated theme access helpers.
 
 use super::{
-    ACCENT, BG_CARD, BG_PRIMARY, BG_SECONDARY, BG_TERTIARY, BORDER, ERROR, LIGHT_ACCENT,
-    LIGHT_BG_CARD, LIGHT_BG_PRIMARY, LIGHT_BG_SECONDARY, LIGHT_BG_TERTIARY, LIGHT_BORDER,
-    LIGHT_TEXT_MUTED, LIGHT_TEXT_PRIMARY, LIGHT_TEXT_SECONDARY, SUCCESS, TEXT_MUTED, TEXT_PRIMARY,
-    TEXT_SECONDARY, WINDOW_CLOSE, WINDOW_CLOSE_HOVER, token_rgb,
+    ACCENT, BG_CARD, BG_PRIMARY, BG_SECONDARY, BG_TERTIARY, BORDER, ERROR, HIT_TEST_FILL_RGBA,
+    LIGHT_ACCENT, LIGHT_BG_CARD, LIGHT_BG_PRIMARY, LIGHT_BG_SECONDARY, LIGHT_BG_TERTIARY,
+    LIGHT_BORDER, LIGHT_TEXT_MUTED, LIGHT_TEXT_PRIMARY, LIGHT_TEXT_SECONDARY, SUCCESS, TEXT_MUTED,
+    TEXT_PRIMARY, TEXT_SECONDARY, TRANSPARENT_RGBA, VIDEO_LETTERBOX, WINDOW_CLOSE,
+    WINDOW_CLOSE_HOVER, token_rgb, token_rgba,
 };
 use crystal_player_application::UiAppearance;
 use gpui::Rgba;
@@ -145,5 +146,20 @@ impl Theme {
     /// Darker close red used on hover.
     pub fn window_close_hover(self) -> Rgba {
         token_rgb(WINDOW_CLOSE_HOVER)
+    }
+
+    /// Black letterbox behind video (independent of light/dark chrome).
+    pub fn video_letterbox(self) -> Rgba {
+        token_rgb(VIDEO_LETTERBOX)
+    }
+
+    /// Fully transparent fill / border for invisible hit targets.
+    pub fn transparent(self) -> Rgba {
+        token_rgba(TRANSPARENT_RGBA)
+    }
+
+    /// Near-invisible fill so GPUI hit-tests over an HWND video plate.
+    pub fn hit_test_fill(self) -> Rgba {
+        token_rgba(HIT_TEST_FILL_RGBA)
     }
 }

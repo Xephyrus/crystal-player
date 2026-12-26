@@ -4,14 +4,15 @@ use crate::components::common::{TextTooltip, icon_button};
 use crate::components::icons::IconName;
 use crate::i18n;
 use crate::theme::{
-    CONTROL_HIT, FONT_BODY, FONT_CAPTION, PLAYBACK_BAR_HEIGHT, RADIUS_MD, RADIUS_SM, SPACE_1,
-    SPACE_2, SPACE_3, SPACE_4, TRACK_HEIGHT_PROGRESS, TRACK_HEIGHT_VOLUME, Theme, font_size,
-    radius, size_px, space,
+    CLOCK_LABEL_MIN_W, CONTROL_HIT, FONT_BODY, FONT_CAPTION, PLAYBACK_BAR_HEIGHT, RADIUS_MD,
+    RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TITLE_BLOCK_MAX_W, TITLE_BLOCK_MIN_W,
+    TRACK_HEIGHT_PROGRESS, TRACK_HEIGHT_VOLUME, TRACK_HIT_H, Theme, VOLUME_PCT_MIN_W,
+    VOLUME_TRACK_W, font_size, radius, size_px, space,
 };
 use crystal_player_application::PlaybackSnapshot;
 use gpui::{
     App, Bounds, ClickEvent, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, Pixels,
-    Rgba, SharedString, StatefulInteractiveElement, Window, canvas, div, prelude::*, px, relative,
+    Rgba, SharedString, StatefulInteractiveElement, Window, canvas, div, prelude::*, relative,
 };
 use std::rc::Rc;
 
@@ -40,6 +41,8 @@ pub struct PlaybackControlHandlers {
     pub on_progress_bounds: BoundsHandler,
     pub on_volume_bounds: BoundsHandler,
     pub on_cancel_load: ClickHandler,
+    /// Reveal the cancel-load control after a slow pending load (shell-gated).
+    pub show_cancel_load: bool,
 }
 
 /// Layout style for the shared transport chrome.
@@ -97,11 +100,14 @@ fn playback_controls_layout(
     immersive: bool,
 ) -> gpui::AnyElement {
     let theme = Theme::current();
-    let title: SharedString = if snapshot.current_media.is_some() {
+    let title: SharedString = if snapshot.is_load_pending {
+        i18n::STATE_LOADING_ELLIPSIS().into()
+    } else if snapshot.current_media.is_some() {
         snapshot.title().into()
     } else {
         i18n::NO_MEDIA().into()
     };
+    let title_tooltip = title.clone();
     let state_label: SharedString = i18n::snapshot_state_label(snapshot).into();
     let position_label: SharedString = snapshot.position_label().into();
     let duration_label: SharedString = snapshot.duration_label().into();
@@ -120,7 +126,10 @@ fn playback_controls_layout(
     let speed_label: SharedString = format!("{:.2}x", snapshot.speed).into();
     let progress = snapshot.progress_ratio();
     let volume = snapshot.volume.clamp(0.0, 1.0);
-    let can_seek = snapshot.duration.is_some() && snapshot.current_media.is_some();
+    let can_seek = snapshot.duration.is_some()
+        && snapshot.current_media.is_some()
+        && !snapshot.is_load_pending;
+    let can_stop = snapshot.current_media.is_some() && !snapshot.is_load_pending;
     let is_stage = layout == ControlsLayout::StageStrip;
 
     let on_toggle = handlers.on_toggle.clone();
@@ -148,7 +157,7 @@ fn playback_controls_layout(
             div()
                 .text_size(font_size(FONT_CAPTION))
                 .text_color(theme.text_muted())
-                .min_w(size_px(52.0))
+                .min_w(size_px(CLOCK_LABEL_MIN_W))
                 .child(position_label),
         )
         .child(progress_track(
@@ -162,11 +171,12 @@ fn playback_controls_layout(
             div()
                 .text_size(font_size(FONT_CAPTION))
                 .text_color(theme.text_muted())
-                .min_w(size_px(52.0))
+                .min_w(size_px(CLOCK_LABEL_MIN_W))
                 .child(duration_label),
         );
 
-    // Fixed-width cancel slot so pending-load does not shift the transport row.
+    // Fixed-width cancel slot so revealing the button does not shift transport.
+    // Visibility is delayed by the shell until the load has been pending long enough.
     let cancel_slot = div()
         .flex()
         .flex_none()
@@ -174,7 +184,7 @@ fn playback_controls_layout(
         .justify_center()
         .w(size_px(CONTROL_HIT))
         .h(size_px(CONTROL_HIT))
-        .when(snapshot.is_load_pending, {
+        .when(handlers.show_cancel_load, {
             let on_cancel_load = on_cancel_load.clone();
             move |slot| {
                 slot.child(icon_button(
@@ -217,7 +227,7 @@ fn playback_controls_layout(
             IconName::Rewind,
             i18n::TIP_SEEK_BACK(),
             theme.bg_tertiary(),
-            true,
+            can_seek,
             move |e, w, a| on_seek_back(e, w, a),
         ))
         .child(icon_button(
@@ -225,7 +235,7 @@ fn playback_controls_layout(
             IconName::Square,
             i18n::TIP_STOP(),
             theme.bg_tertiary(),
-            true,
+            can_stop,
             move |e, w, a| on_stop(e, w, a),
         ))
         .child(icon_button(
@@ -241,7 +251,7 @@ fn playback_controls_layout(
             IconName::FastForward,
             i18n::TIP_SEEK_FORWARD(),
             theme.bg_tertiary(),
-            true,
+            can_seek,
             move |e, w, a| on_seek_forward(e, w, a),
         ))
         .child(icon_button(
@@ -301,7 +311,7 @@ fn playback_controls_layout(
             div()
                 .text_size(font_size(FONT_CAPTION))
                 .text_color(theme.text_secondary())
-                .min_w(size_px(36.0))
+                .min_w(size_px(VOLUME_PCT_MIN_W))
                 .child(volume_label),
         )
         .when_some(trailing, |row, trailing| row.child(trailing));
@@ -370,12 +380,19 @@ fn playback_controls_layout(
                         .flex()
                         .flex_col()
                         .gap(space(SPACE_1))
-                        .min_w(size_px(160.0))
-                        .max_w(size_px(240.0))
+                        .min_w(size_px(TITLE_BLOCK_MIN_W))
+                        .max_w(size_px(TITLE_BLOCK_MAX_W))
                         .child(
                             div()
+                                .id("playback-bottom-title")
+                                .w_full()
+                                .min_w(size_px(0.0))
                                 .text_size(font_size(FONT_BODY))
                                 .text_color(theme.text_primary())
+                                .truncate()
+                                .tooltip(move |_, cx| {
+                                    TextTooltip::view_full(title_tooltip.clone(), cx)
+                                })
                                 .child(title),
                         )
                         .child(
@@ -405,7 +422,7 @@ fn progress_track(
         .relative()
         .flex_1()
         // Larger hit area; visual track stays TRACK_HEIGHT_PROGRESS via inner fill row.
-        .h(px(14.0))
+        .h(size_px(TRACK_HIT_H))
         .flex()
         .items_center()
         .cursor_pointer()
@@ -416,7 +433,7 @@ fn progress_track(
             div()
                 .relative()
                 .w_full()
-                .h(px(TRACK_HEIGHT_PROGRESS))
+                .h(size_px(TRACK_HEIGHT_PROGRESS))
                 .rounded(radius(RADIUS_SM))
                 .bg(theme.bg_tertiary())
                 .overflow_hidden()
@@ -453,8 +470,8 @@ fn volume_track(
     div()
         .id("volume-track")
         .relative()
-        .w(size_px(88.0))
-        .h(px(14.0))
+        .w(size_px(VOLUME_TRACK_W))
+        .h(size_px(TRACK_HIT_H))
         .flex()
         .items_center()
         .cursor_pointer()
@@ -463,7 +480,7 @@ fn volume_track(
             div()
                 .relative()
                 .w_full()
-                .h(px(TRACK_HEIGHT_VOLUME))
+                .h(size_px(TRACK_HEIGHT_VOLUME))
                 .rounded(radius(RADIUS_SM))
                 .bg(theme.bg_tertiary())
                 .overflow_hidden()

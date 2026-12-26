@@ -1,7 +1,11 @@
 //! Application startup and dependency assembly.
 
-use crystal_player_application::{AppSettings, WindowGeometry};
+use crystal_player_application::{AppSettings, AppState, WindowGeometry};
 use crystal_player_common::{APP_NAME, APP_WINDOW_TITLE};
+use crystal_player_domain::MediaLibrary;
+use crystal_player_engine::create_default_engine;
+use crystal_player_infrastructure::repositories::SqliteMediaLibrary;
+use crystal_player_infrastructure::{FsLocalMediaMetadata, FsMediaScanner};
 use crystal_player_ui::AppShell;
 use crystal_player_ui::theme::{WINDOW_HEIGHT, WINDOW_WIDTH};
 use gpui::{
@@ -10,6 +14,7 @@ use gpui::{
 };
 use std::ffi::OsString;
 use std::path::PathBuf;
+use std::sync::Arc;
 use tracing::info;
 
 /// Opens the main Crystal Player window.
@@ -20,6 +25,7 @@ pub fn open_main_window(cx: &mut App, startup_paths: Vec<PathBuf>) {
 
     let settings = AppSettings::load();
     let window_bounds = restored_window_bounds(&settings, cx);
+    let state = assemble_app_state(settings);
     cx.open_window(
         WindowOptions {
             window_bounds: Some(window_bounds),
@@ -42,7 +48,7 @@ pub fn open_main_window(cx: &mut App, startup_paths: Vec<PathBuf>) {
         |window, cx| {
             window.set_window_title(APP_WINDOW_TITLE);
             let shell = cx.new(|cx| {
-                let shell = AppShell::new(cx);
+                let shell = AppShell::new(state, cx);
                 shell.focus_handle(cx).focus(window, cx);
                 shell
             });
@@ -64,6 +70,31 @@ pub fn open_main_window(cx: &mut App, startup_paths: Vec<PathBuf>) {
     .detach_and_log_err(cx);
 
     cx.activate(true);
+}
+
+/// Composition root: concrete engine + dual SQLite lanes → injected `AppState`.
+fn assemble_app_state(settings: AppSettings) -> AppState {
+    let created = create_default_engine();
+    // Two file connections (WAL) so the slow upsert lane does not hold the
+    // same mutex as progress / session / favorite writes on the fast lane.
+    let library_lanes = match (
+        SqliteMediaLibrary::open_default(),
+        SqliteMediaLibrary::open_default(),
+    ) {
+        (Ok(library), Ok(upsert_library)) => Ok((
+            Arc::new(library) as Arc<dyn MediaLibrary>,
+            Arc::new(upsert_library) as Arc<dyn MediaLibrary>,
+        )),
+        (Err(error), _) | (_, Err(error)) => Err(error),
+    };
+    AppState::bootstrap(
+        created.engine,
+        settings,
+        library_lanes,
+        Arc::new(FsMediaScanner),
+        Arc::new(FsLocalMediaMetadata),
+        created.startup_notice,
+    )
 }
 
 const MIN_RESTORED_WIDTH: f32 = 640.0;

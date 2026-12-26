@@ -222,6 +222,121 @@ fn should_reuse_demo_row_on_stashed_audio_lane_and_switch_lanes() {
 }
 
 #[test]
+fn should_play_next_on_playing_lane_while_browsing_other() {
+    let mut state = AppState::with_engine(Box::new(MockEngine::new().with_video_track(true)));
+    state.push_on_lane(
+        QueueLane::Video,
+        MediaItem::from_file_path(PathBuf::from("F:/clips/a.mp4")),
+        true,
+    );
+    state.push_on_lane(
+        QueueLane::Video,
+        MediaItem::from_file_path(PathBuf::from("F:/clips/b.mp4")),
+        false,
+    );
+    state
+        .execute_playback(PlaybackCommand::PlayQueueIndex(0))
+        .expect("play first video");
+    state.push_on_lane(
+        QueueLane::Audio,
+        MediaItem::from_file_path(PathBuf::from("F:/music/song.wav")),
+        false,
+    );
+    state
+        .execute_playback(PlaybackCommand::SelectQueueLane(QueueLane::Audio))
+        .expect("browse audio while video plays");
+    assert_eq!(state.active_lane(), QueueLane::Audio);
+    let browsing = state.playback_snapshot();
+    assert!(
+        browsing.has_next,
+        "transport follows the playing video lane"
+    );
+    assert!(
+        browsing.queue.iter().all(|row| !row.is_current),
+        "audio browse list must not claim the playing video as current"
+    );
+
+    state
+        .execute_playback(PlaybackCommand::PlayNext)
+        .expect("next should advance the playing video lane");
+    let after = state.playback_snapshot();
+    assert_eq!(after.queue_lane, QueueLane::Video);
+    assert!(after.queue[1].is_current);
+    assert!(
+        after
+            .current_media
+            .as_ref()
+            .is_some_and(|m| matches!(&m.source, MediaSource::File(p) if p.ends_with("b.mp4")))
+    );
+}
+
+#[test]
+fn should_keep_browsed_lane_when_next_has_no_target() {
+    let mut state = AppState::with_engine(Box::new(MockEngine::new().with_video_track(true)));
+    state.push_on_lane(
+        QueueLane::Video,
+        MediaItem::from_file_path(PathBuf::from("F:/clips/only.mp4")),
+        true,
+    );
+    state
+        .execute_playback(PlaybackCommand::PlayQueueIndex(0))
+        .expect("play only video");
+    state.push_on_lane(
+        QueueLane::Audio,
+        MediaItem::from_file_path(PathBuf::from("F:/music/song.wav")),
+        false,
+    );
+    state
+        .execute_playback(PlaybackCommand::SelectQueueLane(QueueLane::Audio))
+        .expect("browse audio while video plays");
+    assert_eq!(state.active_lane(), QueueLane::Audio);
+
+    state
+        .execute_playback(PlaybackCommand::PlayNext)
+        .expect_err("terminal video has no next item");
+    assert_eq!(
+        state.active_lane(),
+        QueueLane::Audio,
+        "a failed Next must not switch the viewed queue lane"
+    );
+}
+
+#[test]
+fn should_keep_browsed_lane_when_manual_mode_reaches_eof() {
+    let mut state = AppState::with_engine(Box::new(MockEngine::new().with_video_track(true)));
+    state.push_on_lane(
+        QueueLane::Video,
+        MediaItem::from_file_path(PathBuf::from("F:/clips/manual.mp4")),
+        true,
+    );
+    state
+        .execute_playback(PlaybackCommand::PlayQueueIndex(0))
+        .expect("play only video");
+    state.settings.advance_mode = crate::PlaybackAdvanceMode::Manual;
+    let duration = state.engine_duration().expect("duration");
+    state
+        .execute_playback(PlaybackCommand::Seek(duration))
+        .expect("reach EOF");
+    state.poll_engine();
+
+    state.push_on_lane(
+        QueueLane::Audio,
+        MediaItem::from_file_path(PathBuf::from("F:/music/browse.wav")),
+        false,
+    );
+    state
+        .execute_playback(PlaybackCommand::SelectQueueLane(QueueLane::Audio))
+        .expect("browse audio after EOF");
+    let snapshot = state.playback_snapshot();
+    assert_eq!(
+        state.active_lane(),
+        QueueLane::Audio,
+        "Manual EOF must not bounce the user back to the playing lane"
+    );
+    assert_eq!(snapshot.queue_lane, QueueLane::Audio);
+}
+
+#[test]
 fn should_switch_viewed_queue_lane_without_losing_either_lane() {
     let mut state = test_state();
     state.push_on_lane(
@@ -331,7 +446,7 @@ fn should_queue_library_items_append_or_play_next() {
             },
         ])
         .expect("seed library");
-    let mut state = AppState::with_engine_and_library(Box::new(MockEngine::new()), library);
+    let mut state = with_fs_library(Box::new(MockEngine::new()), library);
     state.push_on_lane(
         QueueLane::Audio,
         MediaItem::from_file_path(PathBuf::from("F:/music/first.wav")),
@@ -409,7 +524,7 @@ fn should_remove_missing_library_item_when_played() {
             mtime_ms: None,
         }])
         .expect("seed library");
-    let mut state = AppState::with_engine_and_library(
+    let mut state = with_fs_library(
         Box::new(MockEngine::new().with_video_track(true)),
         library.clone(),
     );
@@ -704,6 +819,42 @@ fn should_keep_queue_index_when_adjacent_load_fails() {
 }
 
 #[test]
+fn should_clear_sticky_overlay_when_engine_no_longer_owns_media() {
+    // Simulate mpv's failed-load path: engine Idle with no media while AppState
+    // still held a sticky overlay from the previous track.
+    let mut state = test_state();
+    state
+        .execute_playback(PlaybackCommand::LoadDemo)
+        .expect("load demo");
+    assert!(state.playback_snapshot().current_media.is_some());
+
+    let _ = state.engine.clear_media();
+    state.playing_item = Some(MediaItem {
+        id: "stale".into(),
+        source: MediaSource::Url("https://example.com/stale.mp3".into()),
+        title: "stale".into(),
+        duration: None,
+        thumbnail: None,
+    });
+    state.sync_sticky_media_with_engine_for_test();
+
+    let snapshot = state.playback_snapshot();
+    assert!(snapshot.current_media.is_none());
+    assert_eq!(snapshot.state, PlaybackState::Idle);
+    let selected = state.queue.current_index();
+    assert_eq!(
+        snapshot
+            .queue
+            .iter()
+            .filter(|row| row.is_current)
+            .map(|row| row.index)
+            .collect::<Vec<_>>(),
+        selected.into_iter().collect::<Vec<_>>(),
+        "with no engine media, is_current must mean the selected queue row only"
+    );
+}
+
+#[test]
 fn should_cycle_and_set_playback_speed() {
     let mut state = test_state();
     state
@@ -849,4 +1000,161 @@ fn should_only_resume_meaningful_positions() {
         Some(Duration::from_secs(180)),
         true
     ));
+}
+
+#[test]
+fn should_clear_library_message_on_demand() {
+    let mut state = test_state();
+    state.set_library_message("scan failed");
+    assert!(state.playback_snapshot().library_message.is_some());
+    state.clear_library_message();
+    assert!(state.playback_snapshot().library_message.is_none());
+}
+
+#[test]
+fn should_resume_stream_after_duration_arrives() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let ready = Arc::new(AtomicBool::new(false));
+    let mut state = AppState::with_engine(Box::new(
+        MockEngine::new().with_duration_gate(Arc::clone(&ready)),
+    ));
+    let url = "https://example.com/stream.mp3";
+    state
+        .resume_positions
+        .insert(PathBuf::from(url), Duration::from_secs(42));
+    state
+        .execute_playback(PlaybackCommand::OpenUrl(url.to_owned()))
+        .expect("open stream");
+    assert!(
+        state.pending_stream_resume.is_some(),
+        "stream resume must wait for duration"
+    );
+    assert!(
+        state.engine.get_position() < Duration::from_secs(1),
+        "must not seek to the saved resume point before duration is known"
+    );
+
+    ready.store(true, Ordering::SeqCst);
+    let _ = state.playback_snapshot();
+    assert!(state.pending_stream_resume.is_none());
+    let resumed = state.engine.get_position();
+    assert!(
+        resumed >= Duration::from_secs(42) && resumed < Duration::from_secs(43),
+        "expected resume near 42s, got {resumed:?}"
+    );
+}
+
+#[test]
+fn should_not_clobber_user_seek_with_deferred_stream_resume() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let ready = Arc::new(AtomicBool::new(false));
+    let mut state = AppState::with_engine(Box::new(
+        MockEngine::new().with_duration_gate(Arc::clone(&ready)),
+    ));
+    let url = "https://example.com/stream.mp3";
+    state
+        .resume_positions
+        .insert(PathBuf::from(url), Duration::from_secs(42));
+    state
+        .execute_playback(PlaybackCommand::OpenUrl(url.to_owned()))
+        .expect("open stream");
+    assert!(state.pending_stream_resume.is_some());
+
+    state
+        .execute_playback(PlaybackCommand::Seek(Duration::from_secs(10)))
+        .expect("user seek while resume is deferred");
+    assert!(
+        state.pending_stream_resume.is_none(),
+        "user seek must cancel deferred stream resume"
+    );
+
+    ready.store(true, Ordering::SeqCst);
+    let _ = state.playback_snapshot();
+    let position = state.engine.get_position();
+    assert!(
+        position >= Duration::from_secs(10) && position < Duration::from_secs(11),
+        "deferred resume must not overwrite the user seek, got {position:?}"
+    );
+}
+
+#[test]
+fn should_keep_original_stream_resume_target_while_autosave_is_pending() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let ready = Arc::new(AtomicBool::new(false));
+    let mut state = AppState::with_engine(Box::new(
+        MockEngine::new().with_duration_gate(Arc::clone(&ready)),
+    ));
+    let url = "https://example.com/stream-resume.mp3";
+    state
+        .resume_positions
+        .insert(PathBuf::from(url), Duration::from_secs(42));
+    state
+        .execute_playback(PlaybackCommand::OpenUrl(url.to_owned()))
+        .expect("open stream");
+    assert!(state.pending_stream_resume.is_some());
+
+    // Emulate playback reaching 6s and an autosave / pause writing progress while
+    // mpv has not published duration yet.
+    state
+        .engine
+        .seek(Duration::from_secs(6))
+        .expect("move mock stream position");
+    state.persist_current_progress();
+    state.persist_current_progress_brief();
+    assert_eq!(
+        state.resume_positions.get(&PathBuf::from(url)),
+        Some(&Duration::from_secs(42)),
+        "pending stream resume must not be overwritten by autosave/pause"
+    );
+
+    // Even if another path mutates the resume map, the pending target is
+    // immutable and must still win when duration arrives.
+    state
+        .resume_positions
+        .insert(PathBuf::from(url), Duration::from_secs(6));
+    ready.store(true, Ordering::SeqCst);
+    let _ = state.playback_snapshot();
+    assert!(state.pending_stream_resume.is_none());
+    let resumed = state.engine.get_position();
+    assert!(
+        resumed >= Duration::from_secs(42) && resumed < Duration::from_secs(43),
+        "expected original 42s target, got {resumed:?}"
+    );
+}
+
+#[test]
+fn should_cancel_deferred_stream_resume_on_stop() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let ready = Arc::new(AtomicBool::new(false));
+    let mut state = AppState::with_engine(Box::new(
+        MockEngine::new().with_duration_gate(Arc::clone(&ready)),
+    ));
+    let url = "https://example.com/stream-stop.mp3";
+    state
+        .resume_positions
+        .insert(PathBuf::from(url), Duration::from_secs(42));
+    state
+        .execute_playback(PlaybackCommand::OpenUrl(url.to_owned()))
+        .expect("open stream");
+    assert!(state.pending_stream_resume.is_some());
+
+    state
+        .execute_playback(PlaybackCommand::Stop)
+        .expect("stop stream while resume is pending");
+    assert!(state.pending_stream_resume.is_none());
+    ready.store(true, Ordering::SeqCst);
+    let snapshot = state.playback_snapshot();
+    assert_eq!(snapshot.state, PlaybackState::Stopped);
+    assert!(
+        state.engine.get_position() < Duration::from_secs(1),
+        "stopped stream must not seek back to the old resume target"
+    );
 }

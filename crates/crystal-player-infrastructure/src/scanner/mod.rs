@@ -11,62 +11,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-/// Audio-only containers. Keep these disjoint from [`VIDEO_EXTENSIONS`] so
-/// `probe_local_media` / library kind badges do not mis-classify video files
-/// (e.g. `.mp4` / `.webm`) as audio when lofty probing fails.
-const AUDIO_EXTENSIONS: &[&str] = &[
-    "mp3", "flac", "wav", "m4a", "m4b", "aac", "ogg", "opus", "wma", "aiff", "aif", "ape", "mka",
-];
-/// Common video containers accepted by Open Files and folder scans (the engine
-/// still validates playability when a file is opened).
-const VIDEO_EXTENSIONS: &[&str] = &[
-    "mp4", "m4v", "mkv", "webm", "avi", "mov", "wmv", "flv", "mpg", "mpeg", "ts", "m2ts", "ogv",
-];
-/// Document/image/archive/code extensions that are clearly not playable media.
-/// Used only as a fast skip for explicit Open Files selections; anything else
-/// (including uncommon video containers) is handed to the engine for validation.
-const NON_MEDIA_EXTENSIONS: &[&str] = &[
-    "txt", "md", "json", "toml", "yaml", "yml", "xml", "html", "htm", "css", "js", "mjs", "cjs",
-    "jsx", "tsx", "rs", "py", "c", "h", "cc", "cpp", "hpp", "java", "cs", "go", "sh", "bat", "cmd",
-    "ps1", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf", "csv", "log", "ini", "cfg",
-    "conf", "nfo", "srt", "ass", "ssa", "vtt", "lrc", "jpg", "jpeg", "png", "gif", "webp", "bmp",
-    "tif", "tiff", "svg", "ico", "heic", "avif", "zip", "rar", "7z", "tar", "gz", "bz2", "xz",
-    "exe", "dll", "sys", "lnk", "torrent",
-];
+pub use crystal_player_common::{
+    has_audio_extension, has_openable_media_extension, has_video_extension, is_non_media_extension,
+};
+pub use crystal_player_domain::{ScanPhase, ScanProgress};
+
 const MAX_ERRORS: usize = 10;
-
-/// Which phase a library folder scan is currently in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ScanPhase {
-    /// Walking directories and collecting audio/video candidates.
-    Enumerating,
-    /// Probing candidate files for metadata.
-    Probing,
-}
-
-/// Coalescable progress snapshot emitted by a background folder scan.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ScanProgress {
-    /// Current scan phase.
-    pub phase: ScanPhase,
-    /// Candidates found so far (or the total once probing starts).
-    pub candidates: usize,
-    /// Candidate files already processed while probing.
-    pub processed: usize,
-    /// File or directory currently being inspected.
-    pub current_path: Option<PathBuf>,
-}
-
-impl Default for ScanProgress {
-    fn default() -> Self {
-        Self {
-            phase: ScanPhase::Enumerating,
-            candidates: 0,
-            processed: 0,
-            current_path: None,
-        }
-    }
-}
 
 /// Recursively scans `root` for recognized audio and video files and extracts
 /// basic metadata (audio via lofty, video via stem/cover resolution).
@@ -238,38 +188,6 @@ fn collect_media_candidates<F, C>(
             });
         }
     }
-}
-
-/// Returns whether `path` has a known audio-container extension.
-pub fn has_audio_extension(path: &Path) -> bool {
-    path.extension()
-        .and_then(|extension| extension.to_str())
-        .map(str::to_ascii_lowercase)
-        .is_some_and(|extension| AUDIO_EXTENSIONS.contains(&extension.as_str()))
-}
-
-/// Returns whether `path` has a known video-container extension.
-pub fn has_video_extension(path: &Path) -> bool {
-    path.extension()
-        .and_then(|extension| extension.to_str())
-        .map(str::to_ascii_lowercase)
-        .is_some_and(|extension| VIDEO_EXTENSIONS.contains(&extension.as_str()))
-}
-
-/// Returns whether Open Files should attempt to load `path` (audio or video).
-pub fn has_openable_media_extension(path: &Path) -> bool {
-    has_audio_extension(path) || has_video_extension(path)
-}
-
-/// Returns whether `path` has a clearly non-media extension (documents, images,
-/// archives, source/config files). Open Files uses this only to skip obvious
-/// non-media; unknown extensions are still attempted by the engine so uncommon
-/// audio/video containers are not rejected by an allow-list.
-pub fn is_non_media_extension(path: &Path) -> bool {
-    path.extension()
-        .and_then(|extension| extension.to_str())
-        .map(str::to_ascii_lowercase)
-        .is_some_and(|extension| NON_MEDIA_EXTENSIONS.contains(&extension.as_str()))
 }
 
 /// Probes a single local audio file into a [`ScannedMedia`] row.

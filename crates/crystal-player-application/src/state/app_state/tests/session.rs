@@ -23,8 +23,7 @@ fn should_skip_missing_local_files_when_restoring_session() {
         })
         .expect("save session");
 
-    let mut restored =
-        AppState::with_engine_and_library(Box::new(MockEngine::new()), library.clone());
+    let mut restored = with_fs_library(Box::new(MockEngine::new()), library.clone());
     let snapshot = restored.playback_snapshot();
     assert_eq!(snapshot.queue.len(), 1);
     assert_eq!(snapshot.queue[0].title, "Keep");
@@ -40,7 +39,7 @@ fn should_skip_missing_local_files_when_restoring_session() {
 #[test]
 fn should_open_https_url_into_queue() {
     let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
-    let mut state = AppState::with_engine_and_library(Box::new(MockEngine::new()), library);
+    let mut state = with_fs_library(Box::new(MockEngine::new()), library);
     state
         .execute_playback(PlaybackCommand::OpenUrl(
             "https://example.com/stream.mp3".into(),
@@ -75,8 +74,7 @@ fn should_report_failed_stream_load_without_polluting_queue() {
 fn should_restore_session_queue_without_autoplay() {
     let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
     {
-        let mut state =
-            AppState::with_engine_and_library(Box::new(MockEngine::new()), library.clone());
+        let mut state = with_fs_library(Box::new(MockEngine::new()), library.clone());
         state
             .execute_playback(PlaybackCommand::OpenUrl(
                 "https://example.com/one.mp3".into(),
@@ -89,8 +87,7 @@ fn should_restore_session_queue_without_autoplay() {
             .expect("open second");
         state.persist_session_queue_sync();
     }
-    let mut restored =
-        AppState::with_engine_and_library(Box::new(MockEngine::new()), library.clone());
+    let mut restored = with_fs_library(Box::new(MockEngine::new()), library.clone());
     let snapshot = restored.playback_snapshot();
     assert_eq!(snapshot.queue.len(), 2);
     assert!(!snapshot.is_playing());
@@ -127,7 +124,7 @@ fn should_hydrate_restored_queue_thumbnail_from_library() {
         })
         .expect("save session");
 
-    let mut state = AppState::with_engine_and_library(Box::new(MockEngine::new()), library);
+    let mut state = with_fs_library(Box::new(MockEngine::new()), library);
     let snapshot = state.playback_snapshot();
     assert_eq!(snapshot.queue.len(), 1);
     assert_eq!(
@@ -149,7 +146,7 @@ fn should_persist_and_restore_both_queue_lanes() {
     fs::write(&video, b"video").expect("write video");
     let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
 
-    let mut first = AppState::with_engine_and_library(Box::new(MockEngine::new()), library.clone());
+    let mut first = with_fs_library(Box::new(MockEngine::new()), library.clone());
     first.push_on_lane(
         QueueLane::Audio,
         MediaItem::from_file_path(audio.clone()),
@@ -168,7 +165,7 @@ fn should_persist_and_restore_both_queue_lanes() {
     assert_eq!(saved_current, Some(0), "active video lane comes first");
     library.save_session_queue(&session).expect("save session");
 
-    let mut restored = AppState::with_engine_and_library(Box::new(MockEngine::new()), library);
+    let mut restored = with_fs_library(Box::new(MockEngine::new()), library);
     let video_view = restored.playback_snapshot();
     assert_eq!(video_view.queue_lane, QueueLane::Video);
     assert_eq!(video_view.queue.len(), 1);
@@ -194,7 +191,7 @@ fn should_restore_explicit_video_lane_for_unusual_container() {
     fs::write(&video, b"video").expect("write video");
     let library = Arc::new(SqliteMediaLibrary::open_in_memory().expect("in-memory library"));
 
-    let mut first = AppState::with_engine_and_library(Box::new(MockEngine::new()), library.clone());
+    let mut first = with_fs_library(Box::new(MockEngine::new()), library.clone());
     first.push_on_lane(
         QueueLane::Audio,
         MediaItem::from_file_path(audio.clone()),
@@ -210,7 +207,7 @@ fn should_restore_explicit_video_lane_for_unusual_container() {
     assert_eq!(session.entries[1].lane, Some(SessionQueueLane::Audio));
     library.save_session_queue(&session).expect("save session");
 
-    let mut restored = AppState::with_engine_and_library(Box::new(MockEngine::new()), library);
+    let mut restored = with_fs_library(Box::new(MockEngine::new()), library);
     let snapshot = restored.playback_snapshot();
     assert_eq!(snapshot.queue_lane, QueueLane::Video);
     assert_eq!(snapshot.queue.len(), 1);
@@ -239,7 +236,7 @@ fn should_keep_optimistic_favorite_while_write_is_pending() {
             mtime_ms: None,
         }])
         .expect("seed library");
-    let mut state = AppState::with_engine_and_library(Box::new(MockEngine::new()), library.clone());
+    let mut state = with_fs_library(Box::new(MockEngine::new()), library.clone());
     // Resolve id without consuming a post-toggle dirty flag.
     let id = state.playback_snapshot().library[0].id;
 
@@ -280,7 +277,7 @@ fn should_toggle_favorites_in_snapshot_and_store() {
             mtime_ms: None,
         }])
         .expect("seed library");
-    let mut state = AppState::with_engine_and_library(Box::new(MockEngine::new()), library.clone());
+    let mut state = with_fs_library(Box::new(MockEngine::new()), library.clone());
     let id = state.playback_snapshot().library[0].id;
     assert!(!state.playback_snapshot().library[0].is_favorite);
 
@@ -322,7 +319,7 @@ fn should_reuse_view_caches_until_library_or_history_changes() {
             duration: Some(Duration::from_secs(120)),
         })
         .expect("seed progress");
-    let mut state = AppState::with_engine_and_library(Box::new(MockEngine::new()), library);
+    let mut state = with_fs_library(Box::new(MockEngine::new()), library);
     let first = state.playback_snapshot();
     assert_eq!(first.library.len(), 1);
     assert_eq!(first.history.len(), 1);

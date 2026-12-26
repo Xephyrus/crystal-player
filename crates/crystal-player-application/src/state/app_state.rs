@@ -2,24 +2,17 @@
 
 use crystal_player_common::{
     DEMO_MEDIA_URL, MAX_PLAYBACK_SPEED, MAX_VOLUME, MIN_PLAYBACK_SPEED, MIN_VOLUME,
-    cycle_playback_speed, resolve_demo_cover_path, resolve_demo_media_path,
+    absolute_library_path, cycle_playback_speed, default_music_dir, has_video_extension,
+    is_filesystem_root, is_non_media_extension, normalize_library_path, resolve_demo_cover_path,
+    resolve_demo_media_path,
 };
 use crystal_player_domain::{
-    LibraryError, LibraryMedia, MediaItem, MediaLibrary, MediaSource, PlaybackHistoryEntry,
-    PlaybackProgress, PlaybackQueue, PlaybackState, QueueError, SessionQueue, SessionQueueEntry,
-    SessionQueueLane,
+    LibraryError, LibraryMedia, LocalMediaMetadata, MediaItem, MediaLibrary, MediaScanner,
+    MediaSource, NullLocalMediaMetadata, NullMediaScanner, PlaybackHistoryEntry, PlaybackProgress,
+    PlaybackQueue, PlaybackState, QueueError, ScanPhase, ScanProgress, SessionQueue,
+    SessionQueueEntry, SessionQueueLane,
 };
-use crystal_player_engine::{EngineError, MediaEngine, VideoTarget, create_default_engine};
-use crystal_player_infrastructure::absolute_library_path;
-use crystal_player_infrastructure::has_video_extension;
-use crystal_player_infrastructure::is_filesystem_root;
-use crystal_player_infrastructure::is_non_media_extension;
-use crystal_player_infrastructure::normalize_library_path;
-use crystal_player_infrastructure::platform::default_music_dir;
-use crystal_player_infrastructure::repositories::SqliteMediaLibrary;
-use crystal_player_infrastructure::scanner::{
-    ScanPhase, ScanProgress, scan_media_folder_with_progress,
-};
+use crystal_player_engine::{EngineError, MediaEngine, VideoTarget};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -50,6 +43,9 @@ use self::loading::{PendingLoad, PendingLoadAction};
 use self::queue::shuffled_next_index;
 use self::queue::{count_file_names, display_title_for_source};
 
+/// Fast + slow media-library ports (progress / session vs upsert).
+pub type LibraryLanes = (Arc<dyn MediaLibrary>, Arc<dyn MediaLibrary>);
+
 /// Coordinates navigation and playback for the desktop shell.
 pub struct AppState {
     navigation: NavigationState,
@@ -69,12 +65,18 @@ pub struct AppState {
     playing_item: Option<MediaItem>,
     /// Optional media-library store (disk in production, in-memory in tests).
     library: Option<Arc<dyn MediaLibrary>>,
+    /// Folder scan port (composed at process startup).
+    media_scanner: Arc<dyn MediaScanner>,
+    /// Local probe / cover-art port (composed at process startup).
+    local_metadata: Arc<dyn LocalMediaMetadata>,
     /// Cached library rows for UI snapshots.
     library_cache: Vec<LibraryMedia>,
     /// Cached history rows for UI snapshots.
     history_cache: Vec<PlaybackHistoryEntry>,
     /// Precomputed immutable view rows reused by every snapshot until data changes.
     library_view_cache: Arc<[LibraryEntryView]>,
+    /// Normalized library path -> cached thumbnail, rebuilt with the view cache.
+    thumbnail_lookup_cache: HashMap<String, Option<PathBuf>>,
     history_view_cache: Arc<[HistoryEntryView]>,
     /// Saved resume positions keyed by normalized source path / raw URL key.
     resume_positions: HashMap<PathBuf, Duration>,
@@ -104,6 +106,9 @@ pub struct AppState {
     video_target_result: Option<Result<(), String>>,
     /// In-flight non-blocking media load plus the action to finish on success.
     pending_load: Option<PendingLoad>,
+    /// Stream resume deferred until mpv publishes duration after load finish.
+    /// Captures the original target so autosave cannot overwrite it.
+    pending_stream_resume: Option<PendingStreamResume>,
     /// User preferences (locale / appearance / advance modes).
     settings: AppSettings,
 }
@@ -113,9 +118,15 @@ struct ScanCompletion {
     message: String,
 }
 
+#[derive(Debug, Clone)]
+struct PendingStreamResume {
+    source: MediaSource,
+    target: Duration,
+}
+
 impl Default for AppState {
     fn default() -> Self {
-        Self::new()
+        Self::with_engine(Box::new(crystal_player_engine::MockEngine::new()))
     }
 }
 
@@ -134,32 +145,39 @@ impl std::fmt::Debug for AppState {
 }
 
 impl AppState {
-    /// Creates application state with the process-default media engine.
-    pub fn new() -> Self {
-        let created = create_default_engine();
-        let mut state = Self::with_engine(created.engine);
-        state.settings = AppSettings::load();
+    /// Process composition entry: engine, settings, and optional dual library lanes.
+    ///
+    /// Concrete SQLite / libmpv construction belongs in `crystal-player-app`
+    /// (or tests); this method only wires injected ports into the coordinator.
+    pub fn bootstrap(
+        engine: Box<dyn MediaEngine>,
+        settings: AppSettings,
+        library_lanes: Result<LibraryLanes, LibraryError>,
+        media_scanner: Arc<dyn MediaScanner>,
+        local_metadata: Arc<dyn LocalMediaMetadata>,
+        engine_startup_notice: Option<String>,
+    ) -> Self {
+        let mut state = Self::with_engine(engine);
+        state.media_scanner = media_scanner;
+        state.local_metadata = local_metadata;
+        state.settings = settings;
         state.navigation.navigate_to(state.settings.last_section);
         let _ = state.engine.set_volume(state.settings.volume);
         let _ = state.engine.set_muted(state.settings.is_muted);
         let _ = state.engine.set_speed(state.settings.playback_speed);
-        if let Some(notice) = created.startup_notice {
+        if let Some(notice) = engine_startup_notice {
             state.status_message = Some(crate::status_messages::engine_startup_notice(
                 state.settings.locale,
                 notice,
             ));
         }
-        // Two file connections (WAL) so the slow upsert lane does not hold the
-        // same mutex as progress / session / favorite writes on the fast lane.
-        match (
-            SqliteMediaLibrary::open_default(),
-            SqliteMediaLibrary::open_default(),
-        ) {
-            (Ok(library), Ok(upsert_library)) => {
-                state.attach_library_lanes(Arc::new(library), Arc::new(upsert_library));
+        match library_lanes {
+            Ok((library, upsert_library)) => {
+                state.attach_library_lanes(library, upsert_library);
+                state.recover_captured_video_covers();
                 state.enqueue_missing_video_thumbnails();
             }
-            (Err(error), _) | (_, Err(error)) => {
+            Err(error) => {
                 warn!(%error, "media library unavailable at startup");
                 if state.status_message.is_none() {
                     state.status_message = Some(crate::status_messages::user_error(
@@ -187,9 +205,12 @@ impl AppState {
             auto_advanced_from: None,
             playing_item: None,
             library: None,
+            media_scanner: Arc::new(NullMediaScanner),
+            local_metadata: Arc::new(NullLocalMediaMetadata),
             library_cache: Vec::new(),
             history_cache: Vec::new(),
             library_view_cache: Arc::from([]),
+            thumbnail_lookup_cache: HashMap::new(),
             history_view_cache: Arc::from([]),
             resume_positions: HashMap::new(),
             favorite_ids: HashSet::new(),
@@ -205,6 +226,7 @@ impl AppState {
             video_target_pending: false,
             video_target_result: None,
             pending_load: None,
+            pending_stream_resume: None,
             settings: AppSettings::default(),
         }
     }
@@ -212,6 +234,11 @@ impl AppState {
     /// Returns a copy of the current user settings.
     pub fn settings(&self) -> &AppSettings {
         &self.settings
+    }
+
+    /// Cover / probe port for background UI work (session-owned Arc).
+    pub fn local_metadata(&self) -> Arc<dyn LocalMediaMetadata> {
+        Arc::clone(&self.local_metadata)
     }
 
     fn persist_settings(&mut self) -> Result<(), PlaybackCommandError> {
@@ -226,12 +253,37 @@ impl AppState {
         }
     }
 
-    /// Creates application state with injected media engine and library store.
+    /// Creates application state with injected media engine and library store,
+    /// using no-op scan/metadata ports.
+    ///
+    /// This constructor is safe for UI tests that do not need filesystem work;
+    /// use [`Self::with_engine_and_library_ports`] or [`Self::bootstrap`] when
+    /// scanning / probing must be real. Port wiring must not depend on
+    /// `cfg(test)` — integration tests compile this crate without that flag.
     pub fn with_engine_and_library(
         engine: Box<dyn MediaEngine>,
         library: Arc<dyn MediaLibrary>,
     ) -> Self {
+        Self::with_engine_and_library_ports(
+            engine,
+            library,
+            Arc::new(NullMediaScanner),
+            Arc::new(NullLocalMediaMetadata),
+        )
+    }
+
+    /// Creates application state with explicit library, scanner and metadata
+    /// adapters. Composition roots and integration tests should use this rather
+    /// than relying on test-only wiring.
+    pub fn with_engine_and_library_ports(
+        engine: Box<dyn MediaEngine>,
+        library: Arc<dyn MediaLibrary>,
+        media_scanner: Arc<dyn MediaScanner>,
+        local_metadata: Arc<dyn LocalMediaMetadata>,
+    ) -> Self {
         let mut state = Self::with_engine(engine);
+        state.media_scanner = media_scanner;
+        state.local_metadata = local_metadata;
         state.attach_library(library);
         state
     }
@@ -249,6 +301,7 @@ impl AppState {
         self.library_io = Some(LibraryIoQueue::start_lanes(
             Arc::clone(&library),
             upsert_library,
+            Arc::clone(&self.local_metadata),
         ));
         self.library = Some(library);
         self.reload_library_cache();
@@ -281,6 +334,28 @@ impl AppState {
         }
         for path in thumbnail_paths {
             io.enqueue_refresh_thumbnail(path);
+        }
+    }
+
+    /// Restores previously captured `<hash>.capture.png` covers if a build
+    /// overwrote the DB thumbnail with an automatic first-frame extraction.
+    fn recover_captured_video_covers(&self) {
+        let Some(io) = self.library_io.as_ref() else {
+            return;
+        };
+        for media in &self.library_cache {
+            if !has_video_extension(&media.source_path) {
+                continue;
+            }
+            let Some(capture) = self
+                .local_metadata
+                .prepare_video_capture_cover_path(&media.source_path)
+            else {
+                continue;
+            };
+            if capture.is_file() && media.thumbnail.as_deref() != Some(capture.as_path()) {
+                io.enqueue_set_thumbnail(media.source_path.clone(), capture);
+            }
         }
     }
 
@@ -442,6 +517,11 @@ impl AppState {
         self.library_message = Some(message.into());
     }
 
+    /// Clears sticky library/history status copy (e.g. on section change).
+    pub fn clear_library_message(&mut self) {
+        self.library_message = None;
+    }
+
     /// Returns the active navigation section.
     pub fn current_section(&self) -> NavigationSection {
         self.navigation.current()
@@ -462,6 +542,12 @@ impl AppState {
     pub fn set_status_message(&mut self, message: impl Into<String>) {
         self.status_message = Some(message.into());
         self.status_is_error = false;
+    }
+
+    /// Stores a user-visible error status (toast / banner treat as error).
+    pub fn set_status_error(&mut self, message: impl Into<String>) {
+        self.status_message = Some(message.into());
+        self.status_is_error = true;
     }
 
     /// Whether the current status should be presented as an error.
@@ -526,6 +612,9 @@ impl AppState {
     fn poll_engine(&mut self) {
         self.engine.poll();
         self.poll_pending_load();
+        if self.pending_stream_resume.is_some() {
+            self.apply_saved_resume_position();
+        }
         if let Some(result) = self.engine.poll_video_target() {
             self.video_target_pending = false;
             match result {
@@ -563,8 +652,8 @@ impl AppState {
             queue_lane: self.active_lane,
             audio_queue_len: self.lane_len(QueueLane::Audio),
             video_queue_len: self.lane_len(QueueLane::Video),
-            has_previous: self.queue.has_previous(),
-            has_next: self.queue.has_next(),
+            has_previous: self.queue_for_playback().has_previous(),
+            has_next: self.queue_for_playback().has_next(),
             library: self.library_view_cache.clone(),
             history: self.history_view_cache.clone(),
             is_scanning: self.scan_receiver.is_some(),
@@ -596,18 +685,40 @@ impl AppState {
     }
 
     fn play_adjacent(&mut self, forward: bool) -> Result<(), PlaybackCommandError> {
-        let item = if forward {
-            self.queue.peek_next()?.clone()
-        } else {
-            self.queue.peek_previous()?.clone()
+        // Next/Prev always follow the playing lane, even while the UI browses
+        // the other playlist tab — but resolve the destination before changing
+        // the viewed lane so a missing next/previous item is a true no-op.
+        let playback_lane = self
+            .engine
+            .current_media()
+            .is_some()
+            .then(|| self.lane_for_engine());
+        let item = {
+            let playback_queue = self.queue_for_playback();
+            if forward {
+                playback_queue.peek_next()?.clone()
+            } else {
+                playback_queue.peek_previous()?.clone()
+            }
         };
+        let previous_lane = self.active_lane;
+        let switched_lane = playback_lane.is_some_and(|lane| lane != self.active_lane);
+        if let Some(lane) = playback_lane {
+            self.activate_lane(lane);
+        }
         self.auto_advanced_from = None;
         // Load first so a failure leaves the queue selection unchanged.
-        self.begin_media_load(item, PendingLoadAction::PlayAdjacent { forward })
+        let result = self.begin_media_load(item, PendingLoadAction::PlayAdjacent { forward });
+        if result.is_err() && switched_lane && self.pending_load.is_none() {
+            self.activate_lane(previous_lane);
+        }
+        result
     }
 
     /// Engine snapshots omit cover paths and may only know the file-stem title;
-    /// overlay metadata from the sticky playing item and the selected queue row.
+    /// overlay metadata from the sticky playing item, selected queue row, and
+    /// library thumbnail cache so the stage does not flash a placeholder when
+    /// the queue row already has art.
     fn current_media_with_cover(&self) -> Option<MediaItem> {
         let mut media = self.engine.current_media()?;
         for overlay in [self.playing_item.as_ref(), self.queue.current()]
@@ -616,6 +727,14 @@ impl AppState {
         {
             if sources_match(&media.source, &overlay.source) {
                 apply_media_overlay(&mut media, overlay);
+            }
+        }
+        if media.thumbnail.is_none() {
+            if let MediaSource::File(path) = &media.source {
+                let key = normalize_library_path(path);
+                if let Some(thumb) = self.thumbnail_lookup_cache.get(&key).cloned().flatten() {
+                    media.thumbnail = Some(thumb);
+                }
             }
         }
         Some(media)

@@ -1,25 +1,18 @@
 //! Favorites page: library rows whose star is enabled.
 
-use super::IdClickHandler;
+use super::FavoritesHandlers;
 use super::library::library_row;
+use crate::components::common::{empty_state, list_page_chrome};
 use crate::i18n;
-use crate::theme::{
-    FONT_BRAND, FONT_CAPTION, SPACE_2, SPACE_4, SPACE_6, Theme, font_size, size_px, space,
-};
+use crate::theme::size_px;
 use crystal_player_application::PlaybackSnapshot;
-use gpui::{AnyElement, IntoElement, SharedString, div, prelude::*, uniform_list};
+use gpui::{AnyElement, IntoElement, SharedString, prelude::*, uniform_list};
 
 /// Renders favorited library items with the same play/star row as Library.
 pub fn favorites_view(
     snapshot: &PlaybackSnapshot,
-    on_play_library: IdClickHandler,
-    on_toggle_favorite: IdClickHandler,
-    on_add_library_to_queue: IdClickHandler,
-    on_play_next_library: IdClickHandler,
-    on_reveal_library: IdClickHandler,
-    on_remove_library: IdClickHandler,
+    handlers: FavoritesHandlers,
 ) -> impl IntoElement {
-    let theme = Theme::current();
     let favorites: Vec<_> = snapshot
         .library
         .iter()
@@ -29,34 +22,15 @@ pub fn favorites_view(
     let heading: SharedString = format!("{} ({count})", i18n::PAGE_FAVORITES()).into();
 
     let body = if count == 0 {
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .items_center()
-            .justify_center()
-            .gap(space(SPACE_2))
-            .child(
-                div()
-                    .text_size(font_size(FONT_BRAND))
-                    .text_color(theme.text_primary())
-                    .child(i18n::FAVORITES_EMPTY_TITLE()),
-            )
-            .child(
-                div()
-                    .text_size(font_size(FONT_CAPTION))
-                    .text_color(theme.text_muted())
-                    .child(i18n::FAVORITES_EMPTY_BODY()),
-            )
-            .into_any_element()
+        empty_state(i18n::FAVORITES_EMPTY_TITLE(), i18n::FAVORITES_EMPTY_BODY()).into_any_element()
     } else {
         let entries: Vec<_> = favorites.iter().map(|entry| (*entry).clone()).collect();
-        let on_play = on_play_library.clone();
-        let on_favorite = on_toggle_favorite.clone();
-        let on_add = on_add_library_to_queue.clone();
-        let on_next = on_play_next_library.clone();
-        let on_reveal = on_reveal_library.clone();
-        let on_remove = on_remove_library.clone();
+        let on_play = handlers.on_play_library.clone();
+        let on_favorite = handlers.on_toggle_favorite.clone();
+        let on_add = handlers.on_add_library_to_queue.clone();
+        let on_next = handlers.on_play_next_library.clone();
+        let on_reveal = handlers.on_reveal_library.clone();
+        let on_remove = handlers.on_remove_library.clone();
         uniform_list(
             "favorites-list",
             entries.len(),
@@ -83,23 +57,5 @@ pub fn favorites_view(
         .into_any_element()
     };
 
-    div()
-        .flex()
-        .flex_col()
-        .size_full()
-        .p(space(SPACE_6))
-        .gap(space(SPACE_4))
-        .child(
-            div()
-                .text_size(font_size(FONT_BRAND))
-                .text_color(theme.text_primary())
-                .child(heading),
-        )
-        .child(
-            div()
-                .text_size(font_size(FONT_CAPTION))
-                .text_color(theme.text_muted())
-                .child(i18n::FAVORITES_HINT()),
-        )
-        .child(body)
+    list_page_chrome(heading, i18n::FAVORITES_HINT(), None, body)
 }

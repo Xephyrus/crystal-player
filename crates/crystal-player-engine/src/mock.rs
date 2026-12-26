@@ -33,6 +33,10 @@ pub struct MockEngine {
     tracks: Vec<MediaTrack>,
     /// Wall-clock anchor used to compute live position while playing.
     playing_since: Option<Instant>,
+    /// When `Some(false)`, [`Self::get_duration`] returns `None` even if a
+    /// duration was stored on load — simulates streams that publish duration
+    /// after load finish.
+    duration_ready: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl Default for MockEngine {
@@ -55,6 +59,7 @@ impl MockEngine {
             has_video_track: false,
             tracks: Vec::new(),
             playing_since: None,
+            duration_ready: None,
         }
     }
 
@@ -62,6 +67,15 @@ impl MockEngine {
     /// behavior. Used by lane-classification tests.
     pub fn with_video_track(mut self, has_video_track: bool) -> Self {
         self.has_video_track = has_video_track;
+        self
+    }
+
+    /// Holds duration back until the shared flag becomes `true`.
+    pub fn with_duration_gate(
+        mut self,
+        ready: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> Self {
+        self.duration_ready = Some(ready);
         self
     }
 
@@ -274,6 +288,19 @@ impl MediaEngine for MockEngine {
         Ok(())
     }
 
+    fn clear_media(&mut self) -> Result<(), EngineError> {
+        self.freeze_position();
+        self.playing_since = None;
+        self.current_media = None;
+        self.duration = None;
+        self.position = Duration::ZERO;
+        self.has_video_track = false;
+        self.tracks.clear();
+        self.state = PlaybackState::Idle;
+        debug!("mock engine cleared media");
+        Ok(())
+    }
+
     fn seek(&mut self, position: Duration) -> Result<(), EngineError> {
         if self.current_media.is_none() {
             return Err(EngineError::InvalidState("no media loaded".to_owned()));
@@ -338,6 +365,13 @@ impl MediaEngine for MockEngine {
     }
 
     fn get_duration(&self) -> Option<Duration> {
+        if self
+            .duration_ready
+            .as_ref()
+            .is_some_and(|ready| !ready.load(std::sync::atomic::Ordering::SeqCst))
+        {
+            return None;
+        }
         self.duration
     }
 

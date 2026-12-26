@@ -8,6 +8,7 @@ pub mod database;
 pub mod filesystem;
 pub mod metadata;
 pub mod platform;
+pub mod ports;
 pub mod repositories;
 pub mod scanner;
 
@@ -16,6 +17,7 @@ pub use filesystem::{
     normalize_library_path_str,
 };
 pub use metadata::{prepare_video_capture_cover_path, resolve_cover_path};
+pub use ports::{FsLocalMediaMetadata, FsMediaScanner};
 pub use repositories::SqliteMediaLibrary;
 pub use scanner::{
     ScanPhase, ScanProgress, has_audio_extension, has_openable_media_extension,

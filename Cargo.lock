@@ -814,7 +814,9 @@ version = "0.1.0"
 dependencies = [
  "crystal-player-application",
  "crystal-player-common",
+ "crystal-player-domain",
  "crystal-player-engine",
+ "crystal-player-infrastructure",
  "crystal-player-ui",
  "gpui",
  "gpui_platform",

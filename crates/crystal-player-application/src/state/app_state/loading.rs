@@ -62,9 +62,16 @@ impl AppState {
         let Some(pending) = self.pending_load.take() else {
             return;
         };
-        if pending.cancelled && result.is_err() {
+        if pending.cancelled {
+            // Honor cancel for Ok and Err alike — never run the post-load action.
+            // Ok means FileLoaded raced ahead of cancel: unload so the engine
+            // does not keep media the queue never accepted.
             self.status_message = Some(crate::status_messages::load_canceled(self.settings.locale));
             self.status_is_error = false;
+            if result.is_ok() {
+                let _ = self.engine.clear_media();
+            }
+            self.sync_sticky_media_with_engine();
         } else if let Some(missing_path) = match &pending.item.source {
             MediaSource::File(path) if result.is_err() && !path.exists() => Some(path.clone()),
             _ => None,
@@ -73,6 +80,7 @@ impl AppState {
             // asynchronous decoder open. Clean the library/history rows just
             // like the synchronous missing-file path.
             self.remove_missing_media(&missing_path);
+            self.sync_sticky_media_with_engine();
             let error: PlaybackCommandError =
                 LibraryError::MissingFile(missing_path.clone()).into();
             let message = crate::status_messages::user_error(self.settings.locale, &error);
@@ -107,6 +115,7 @@ impl AppState {
         // Brief wait so next/prev / OpenPaths are less likely to lose the prior
         // track's position on a process kill (same policy as pause/stop).
         self.persist_current_progress_brief();
+        self.pending_stream_resume = None;
         let source = item.source.clone();
         self.pending_load = Some(PendingLoad {
             item,
@@ -334,9 +343,13 @@ impl AppState {
                         },
                     );
                 }
+                // Exhausted candidates: drop sticky overlay if the engine no
+                // longer owns media (mpv clears on failed loadfile).
+                self.sync_sticky_media_with_engine();
                 Err(error)
             }
             PendingLoadAction::OpenUrl => {
+                self.sync_sticky_media_with_engine();
                 let detail = crate::status_messages::user_error(self.settings.locale, &error);
                 self.library_message = Some(crate::status_messages::stream_failed(
                     self.settings.locale,
@@ -344,7 +357,35 @@ impl AppState {
                 ));
                 Err(error)
             }
-            _ => Err(error),
+            _ => {
+                self.sync_sticky_media_with_engine();
+                Err(error)
+            }
         }
+    }
+
+    /// Drops `playing_item` when the engine no longer owns matching media so
+    /// snapshots / queue highlights cannot claim a source that was unloaded.
+    fn sync_sticky_media_with_engine(&mut self) {
+        match self.engine.current_media() {
+            None => {
+                self.playing_item = None;
+                self.pending_stream_resume = None;
+            }
+            Some(media) => {
+                if self
+                    .playing_item
+                    .as_ref()
+                    .is_some_and(|playing| !sources_match(&playing.source, &media.source))
+                {
+                    self.playing_item = None;
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sync_sticky_media_with_engine_for_test(&mut self) {
+        self.sync_sticky_media_with_engine();
     }
 }

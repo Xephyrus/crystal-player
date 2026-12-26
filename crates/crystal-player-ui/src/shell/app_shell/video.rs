@@ -1,7 +1,7 @@
 //! Video host orchestration for AppShell (async attach/detach, bounds, fallback).
 
 use super::*;
-use crate::platform::OVERLAY_CUTOUT_LOGICAL;
+use crate::platform::{OVERLAY_CUTOUT_LOGICAL, OverlayCutouts, immersive_chrome_cutout_height};
 
 const IMMERSIVE_CHROME_TICK_MS: u64 = 16;
 const IMMERSIVE_CHROME_ENTER_STIFFNESS: f32 = 320.0;
@@ -94,14 +94,17 @@ impl AppShell {
 
     /// Reveals / hides immersive transport chrome from the pointer position.
     ///
-    /// The hot-zone is the bottom [`OVERLAY_CUTOUT_LOGICAL`] of the video stage.
-    /// When revealed, [`Self::sync_video_host`] punches a matching HWND strip so
-    /// GPUI can paint over libmpv; when hidden the plate is full-bleed (no
-    /// reserved black bar).
+    /// The hot-zone is the bottom [`OVERLAY_CUTOUT_LOGICAL`] of the Player stage
+    /// (audio cover or video surface). Prefer the stage canvas rect; when it is
+    /// not yet reported (common right after a fullscreen jump on audio), fall
+    /// back to `window_bounds` so music fullscreen still reveals the strip.
+    /// For video, revealed chrome also punches a matching HWND strip via
+    /// [`Self::sync_video_host`].
     pub(super) fn update_immersive_chrome_hotzone(
         &mut self,
         position: Point<Pixels>,
         is_fullscreen: bool,
+        window_bounds: Bounds<Pixels>,
         cx: &mut Context<Self>,
     ) {
         if !is_fullscreen {
@@ -115,9 +118,28 @@ impl AppShell {
             }
             return;
         }
-        let Some(stage) = self.video_host_bounds else {
+        // Immersive strip only exists on the Player page (audio or video).
+        if self.state.current_section() != NavigationSection::Player {
+            if self.immersive_chrome_active() {
+                self.immersive_chrome_target = false;
+                self.immersive_chrome_progress = 0.0;
+                self.immersive_chrome_velocity = 0.0;
+                self.immersive_chrome_generation = self.immersive_chrome_generation.wrapping_add(1);
+                self._immersive_chrome_task = Task::ready(());
+                cx.notify();
+            }
             return;
-        };
+        }
+        // Keep the strip revealed for the whole scrub so unmounting mid-drag
+        // cannot leave stale volume/progress bounds behind.
+        if self.scrub.is_dragging() {
+            if !self.immersive_chrome_target {
+                self.immersive_chrome_target = true;
+                self.start_immersive_chrome_tween(cx);
+            }
+            return;
+        }
+        let stage = self.video_host_bounds.unwrap_or(window_bounds);
         let left = f32::from(stage.origin.x);
         let top = f32::from(stage.origin.y);
         let right = left + f32::from(stage.size.width);
@@ -130,6 +152,21 @@ impl AppShell {
             self.immersive_chrome_target = inside;
             self.start_immersive_chrome_tween(cx);
         }
+    }
+
+    /// Clears scrub state and restores shell focus when immersive chrome finishes hiding.
+    pub(super) fn sync_immersive_chrome_lifecycle(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let active = self.immersive_chrome_active();
+        if self.last_immersive_chrome_active && !active {
+            self.clear_track_scrub_state();
+            cx.focus_self(window);
+            cx.notify();
+        }
+        self.last_immersive_chrome_active = active;
     }
 
     /// Hides the embed plate and drops cached bounds when the window chrome
@@ -170,6 +207,10 @@ impl AppShell {
         self.immersive_chrome_velocity = 0.0;
         self.immersive_chrome_generation = self.immersive_chrome_generation.wrapping_add(1);
         self._immersive_chrome_task = Task::ready(());
+        // Progress / volume tracks remount at new window coords. Drop scrub
+        // state so a leftover fullscreen pointer cannot map onto the windowed
+        // track and jump volume to 100% (or seek to the end).
+        self.clear_track_scrub_state();
         if let Some(host) = self.video_host.as_mut() {
             host.prepare_for_geometry_jump();
         }
@@ -192,7 +233,7 @@ impl AppShell {
             }
             (VideoTargetRequest::Attach(_), Err(error)) => {
                 warn!(%error, "SetVideoTarget failed");
-                self.state.set_library_message(
+                self.state.set_status_error(
                     crystal_player_application::status_messages::video_embed_failed(
                         crate::i18n::locale(),
                         error,
@@ -235,7 +276,7 @@ impl AppShell {
             warn!(%error, "begin video target update failed");
             match request {
                 VideoTargetRequest::Attach(_) => {
-                    self.state.set_library_message(
+                    self.state.set_status_error(
                         crystal_player_application::status_messages::video_embed_failed(
                             crate::i18n::locale(),
                             error,
@@ -282,12 +323,37 @@ impl AppShell {
         // strip so the overlaid transport bar can paint above the plate.
         let settling = self.video_geometry_settle > 0;
         let show_host = !load_pending && !settling;
+        // Cutout height must match the strip's layout height (`progress * H`),
+        // not content opacity — otherwise mid-tween controls sit under HWND.
         let chrome_cutout = if window.is_fullscreen() {
-            // Follow the same spring value as the bar translate/opacity so the
-            // revealed strip never appears before the bar or lingers after it.
-            OVERLAY_CUTOUT_LOGICAL * self.immersive_chrome_progress.clamp(0.0, 1.0)
+            immersive_chrome_cutout_height(self.immersive_chrome_progress)
         } else {
             0.0
+        };
+        // Fullscreen toasts sit top-right above the GPUI layer. Punch only the
+        // toast stack's measured rectangle (never a full-width black band).
+        let (cutout_top, cutout_top_x, cutout_top_width) = if window.is_fullscreen() {
+            if !self.toasts.is_empty() {
+                match (self.toast_bounds, self.video_host_bounds) {
+                    (Some(toast), Some(host)) => {
+                        let height =
+                            (f32::from(toast.bottom()) - f32::from(host.origin.y)).max(0.0);
+                        let x = (f32::from(toast.origin.x) - f32::from(host.origin.x)).max(0.0);
+                        (height, x, f32::from(toast.size.width).max(0.0))
+                    }
+                    _ => (0.0, 0.0, 0.0),
+                }
+            } else {
+                (0.0, 0.0, 0.0)
+            }
+        } else {
+            (0.0, 0.0, 0.0)
+        };
+        let overlays = OverlayCutouts {
+            bottom: chrome_cutout,
+            top: cutout_top,
+            top_x: cutout_top_x,
+            top_width: cutout_top_width,
         };
         if !has_video {
             self.video_attach_latched_failure = false;
@@ -306,7 +372,8 @@ impl AppShell {
                 (self.video_host.as_mut(), self.video_host_bounds)
             {
                 // A pending / failed detach must never cover other pages.
-                if let Err(error) = host.set_bounds(bounds, scale, false, 0.0) {
+                if let Err(error) = host.set_bounds(bounds, scale, false, OverlayCutouts::default())
+                {
                     warn!(%error, "failed to hide video host during detach");
                 }
             }
@@ -317,7 +384,8 @@ impl AppShell {
             // so returning can show the same video surface without re-init.
             self.video_attach_latched_failure = false;
             if let (Some(host), Some(bounds)) = (self.video_host.as_mut(), self.video_host_bounds) {
-                if let Err(error) = host.set_bounds(bounds, scale, false, 0.0) {
+                if let Err(error) = host.set_bounds(bounds, scale, false, OverlayCutouts::default())
+                {
                     warn!(%error, "failed to hide video host");
                 }
             }
@@ -332,7 +400,7 @@ impl AppShell {
         if self.video_target_request.is_some() {
             // Keep a pending attach host geometry in sync without another RPC.
             if let (Some(host), Some(bounds)) = (self.video_host.as_mut(), self.video_host_bounds) {
-                if let Err(error) = host.set_bounds(bounds, scale, show_host, chrome_cutout) {
+                if let Err(error) = host.set_bounds(bounds, scale, show_host, overlays) {
                     warn!(%error, "failed to show pending video host");
                 }
             }
@@ -348,7 +416,7 @@ impl AppShell {
         if self.video_geometry_settle > 0 {
             self.video_geometry_settle = self.video_geometry_settle.saturating_sub(1);
             if let Some(host) = self.video_host.as_mut() {
-                let _ = host.set_bounds(bounds, scale, false, 0.0);
+                let _ = host.set_bounds(bounds, scale, false, OverlayCutouts::default());
             }
             cx.notify();
             return;
@@ -357,7 +425,7 @@ impl AppShell {
         let Some(parent) = parent_hwnd_from_window(window) else {
             if !self.video_attach_latched_failure {
                 warn!("could not read parent HWND for video host");
-                self.state.set_library_message(
+                self.state.set_status_error(
                     crystal_player_application::status_messages::video_embed_unavailable(
                         crate::i18n::locale(),
                     ),
@@ -394,7 +462,7 @@ impl AppShell {
                 Err(error) => {
                     if !self.video_attach_latched_failure {
                         warn!(%error, "failed to create video host");
-                        self.state.set_library_message(
+                        self.state.set_status_error(
                             crystal_player_application::status_messages::video_host_failed(
                                 crate::i18n::locale(),
                                 error,
@@ -412,7 +480,7 @@ impl AppShell {
             let Some(host) = self.video_host.as_mut() else {
                 return;
             };
-            match host.set_bounds(bounds, scale, show_host, chrome_cutout) {
+            match host.set_bounds(bounds, scale, show_host, overlays) {
                 Ok(_) => host.hwnd_u64(),
                 Err(error) => {
                     warn!(%error, "failed to show video host");

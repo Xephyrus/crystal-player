@@ -58,6 +58,7 @@ impl AppState {
             }
             PlaybackCommand::Stop => {
                 self.persist_current_progress_brief();
+                self.pending_stream_resume = None;
                 self.engine.stop()?;
             }
             PlaybackCommand::TogglePlayPause => {
@@ -77,6 +78,10 @@ impl AppState {
                     return Err(PlaybackCommandError::NoMedia);
                 }
                 self.auto_advanced_from = None;
+                // User seek wins over a deferred stream resume that is still
+                // waiting for duration — otherwise the later resume seek would
+                // clobber this position when duration finally arrives.
+                self.pending_stream_resume = None;
                 self.engine.seek(position)?;
             }
             PlaybackCommand::SeekBy(delta_secs) => {
@@ -84,6 +89,7 @@ impl AppState {
                     return Err(PlaybackCommandError::NoMedia);
                 }
                 self.auto_advanced_from = None;
+                self.pending_stream_resume = None;
                 let current = self.engine.get_position();
                 let target = relative_seek_target(current, self.engine.get_duration(), delta_secs);
                 self.engine.seek(target)?;

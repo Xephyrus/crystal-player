@@ -181,7 +181,12 @@ impl MediaLibrary for SqliteMediaLibrary {
                      ON CONFLICT(source_path) DO UPDATE SET \
                       title = excluded.title, artist = excluded.artist, \
                       album = excluded.album, duration_ms = excluded.duration_ms, \
-                      thumbnail_path = excluded.thumbnail_path, \
+                      thumbnail_path = CASE \
+                        WHEN media_items.thumbnail_custom = 1 \
+                          AND media_items.thumbnail_path IS NOT NULL \
+                        THEN media_items.thumbnail_path \
+                        ELSE excluded.thumbnail_path \
+                      END, \
                       updated_at_ms = excluded.updated_at_ms, \
                       file_size_bytes = excluded.file_size_bytes, \
                       mtime_ms = excluded.mtime_ms",
@@ -250,7 +255,28 @@ impl MediaLibrary for SqliteMediaLibrary {
         connection
             .execute(
                 "UPDATE media_items SET thumbnail_path = ?2, updated_at_ms = ?3 \
-                 WHERE source_path = ?1",
+                 WHERE source_path = ?1 AND thumbnail_custom = 0",
+                params![
+                    path_to_db_string(source_path),
+                    thumbnail.map(path_to_db_string),
+                    now_ms(),
+                ],
+            )
+            .map_err(storage_error)?;
+        Ok(())
+    }
+
+    fn set_user_thumbnail_path(
+        &self,
+        source_path: &Path,
+        thumbnail: Option<&Path>,
+    ) -> Result<(), LibraryError> {
+        let connection = self.lock()?;
+        connection
+            .execute(
+                "UPDATE media_items SET thumbnail_path = ?2, \
+                 thumbnail_custom = CASE WHEN ?2 IS NULL THEN 0 ELSE 1 END, \
+                 updated_at_ms = ?3 WHERE source_path = ?1",
                 params![
                     path_to_db_string(source_path),
                     thumbnail.map(path_to_db_string),

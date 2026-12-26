@@ -1,9 +1,9 @@
 //! Deterministic async media-load state-machine tests (no libmpv required).
 
 use crystal_player_application::{AppState, NavigationSection, PlaybackCommand};
+use crystal_player_common::absolute_library_path;
 use crystal_player_domain::{MediaItem, MediaSource, PlaybackState};
 use crystal_player_engine::{EngineError, MediaEngine, MockEngine};
-use crystal_player_infrastructure::absolute_library_path;
 use std::fs;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -87,6 +87,10 @@ impl MediaEngine for DeferredLoadEngine {
 
     fn stop(&mut self) -> Result<(), EngineError> {
         self.inner.stop()
+    }
+
+    fn clear_media(&mut self) -> Result<(), EngineError> {
+        self.inner.clear_media()
     }
 
     fn seek(&mut self, position: Duration) -> Result<(), EngineError> {
@@ -188,6 +192,34 @@ fn should_cancel_pending_load_without_running_its_action() {
     assert_eq!(state.current_section(), NavigationSection::Home);
     assert_eq!(state.status_message(), Some("已取消加载。"));
     assert_eq!(control.lock().expect("control").requests.len(), 1);
+}
+
+#[test]
+fn should_discard_cancelled_load_even_when_worker_returns_ok() {
+    let (engine, control) = DeferredLoadEngine::new();
+    let mut state = AppState::with_engine(Box::new(engine));
+    state
+        .dispatch_playback(PlaybackCommand::LoadDemo)
+        .expect("begin async LoadDemo");
+    // Worker finishes successfully before AppState observes cancel.
+    complete_deferred_load(&control, true);
+    state
+        .dispatch_playback(PlaybackCommand::CancelLoad)
+        .expect("cancel after worker success");
+    let cancelled = state.playback_snapshot();
+    assert!(!cancelled.is_load_pending);
+    assert!(
+        cancelled.queue.is_empty(),
+        "cancelled Ok must not run the post-load queue action"
+    );
+    assert_eq!(state.current_section(), NavigationSection::Home);
+    assert_eq!(state.status_message(), Some("已取消加载。"));
+    assert_ne!(cancelled.state, PlaybackState::Playing);
+    assert!(
+        cancelled.current_media.is_none(),
+        "cancelled Ok must unload engine media the queue never accepted"
+    );
+    assert_eq!(cancelled.state, PlaybackState::Idle);
 }
 
 #[test]
