@@ -51,14 +51,71 @@ jobs:
           cache-targets: true
           cache-all-crates: true
 
-      # Pinned shinchiro libmpv archive; the action generates the MSVC import
-      # library required by libmpv2-sys and exposes MPV_LIB_DIR.
-      - name: Install libmpv (Windows)
+      # Pinned shinchiro libmpv archive. The archive only ships a MinGW import
+      # library, so generate the MSVC mpv.lib from the DLL exports with the
+      # Visual Studio tools preinstalled on windows-latest.
+      - name: Prepare libmpv (Windows)
         if: matrix.platform == 'windows-x64'
-        uses: PostPerfection/setup-libmpv@78c6abd9f5a4bde5b3950439d1e71a3a81c5c11c
-        with:
-          mpv-release: "20261210"
-          mpv-archive: "mpv-dev-x86_64-20261210-git-afd386480c.7z"
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $prefix = Join-Path $env:GITHUB_WORKSPACE 'libmpv'
+          New-Item -ItemType Directory -Force -Path $prefix | Out-Null
+          $archive = Join-Path $env:RUNNER_TEMP 'mpv-dev.7z'
+          $url = 'https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-dev-x86_64-20261210-git-afd386480c.7z'
+          & curl.exe -fsSL -o $archive $url
+          if ($LASTEXITCODE -ne 0) { throw 'failed to download libmpv' }
+          $seven = if (Get-Command '7z.exe' -ErrorAction SilentlyContinue) {
+            (Get-Command '7z.exe').Source
+          } else {
+            'C:\Program Files\7-Zip\7z.exe'
+          }
+          & $seven x -y "-o$prefix" $archive | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'failed to extract libmpv' }
+          $dll = Get-ChildItem -LiteralPath $prefix -Recurse -Filter 'libmpv-2.dll' -File |
+            Select-Object -First 1
+          if (-not $dll) { throw 'libmpv-2.dll was not found in the archive' }
+          if ($dll.DirectoryName -ne $prefix) {
+            Copy-Item -LiteralPath $dll.FullName -Destination (Join-Path $prefix 'libmpv-2.dll') -Force
+            $dll = Get-Item -LiteralPath (Join-Path $prefix 'libmpv-2.dll')
+          }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products '*' `
+            -requires 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64' `
+            -property installationPath | Select-Object -First 1
+          if (-not $vs) { throw 'Visual Studio C++ tools were not found' }
+          $msvc = Get-ChildItem -LiteralPath (Join-Path $vs 'VC\Tools\MSVC') -Directory |
+            Sort-Object Name -Descending | Select-Object -First 1
+          $bin = Join-Path $msvc.FullName 'bin\Hostx64\x64'
+          $dumpbin = Join-Path $bin 'dumpbin.exe'
+          $lib = Join-Path $bin 'lib.exe'
+          $lines = & $dumpbin /nologo /exports $dll.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'dumpbin failed' }
+          $names = [System.Collections.Generic.List[string]]::new()
+          $inExports = $false
+          foreach ($line in $lines) {
+            if ($line -match '^\s*ordinal\s+hint\s+RVA\s+name') {
+              $inExports = $true
+              continue
+            }
+            if ($inExports -and $line -match '^\s*\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+(\S+)') {
+              $name = $Matches[1]
+              if ($name -match '^mpv_[A-Za-z0-9_]+$') { $names.Add($name) }
+            }
+          }
+          if ($names.Count -lt 20) {
+            throw "unexpected libmpv export table: $($names.Count) mpv_* names"
+          }
+          $def = Join-Path $prefix 'libmpv-2.def'
+          $defBody = "LIBRARY libmpv-2.dll`r`nEXPORTS`r`n" + ($names -join "`r`n")
+          [IO.File]::WriteAllText($def, $defBody, [Text.UTF8Encoding]::new($false))
+          $outlib = Join-Path $prefix 'mpv.lib'
+          & $lib /nologo "/def:$def" /machine:x64 "/out:$outlib"
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $outlib)) {
+            throw 'failed to generate mpv.lib'
+          }
+          "MPV_LIBRARY_DIR=$prefix" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "Prepared libmpv at $prefix with $($names.Count) exports"
 
       - name: Run tests
         shell: pwsh
@@ -68,7 +125,6 @@ jobs:
         if: matrix.platform == 'windows-x64'
         shell: pwsh
         run: |
-          if ($env:MPV_LIB_DIR) { $env:MPV_LIBRARY_DIR = $env:MPV_LIB_DIR }
           pwsh -NoProfile -File .\scripts\package-windows.ps1
 
       - name: Upload workflow artifact
